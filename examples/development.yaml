@@ -41,6 +41,7 @@ challenges:
 security:
   allowed_algorithms:
   - ES256
+  - ES384
   - RS256
   rate_limits:
     enabled: false

@@ -20,6 +20,7 @@ security:
   hsts_max_age_seconds: 63072000
   allowed_algorithms:
   - ES256
+  - ES384
   - RS256
   min_rsa_key_size: 2048
   allowed_ec_curves:

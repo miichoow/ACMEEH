@@ -143,9 +143,13 @@ Cryptographic policies, rate limiting, and identifier restrictions.
      - Description
    * - ``allowed_algorithms``
      - string[]
-     - ``[ES256, RS256]``
+     - ``[ES256, ES384, RS256]``
      - Allowed JWS signing algorithms. Supported values: ``RS256``, ``RS384``, ``RS512``,
-       ``ES256``, ``ES384``, ``ES512``
+       ``ES256``, ``ES384``, ``ES512``. ``ES384`` is in the default because lego 5.9 and
+       later generate P-384 account keys by default and so sign with ``ES384``; without it
+       they fail at registration with ``badSignatureAlgorithm``. An EC account key is only
+       accepted if its curve is also listed in ``allowed_ec_curves`` (default
+       ``[P-256, P-384]``), so keep ``P-384`` there when you keep ``ES384`` here.
    * - ``min_rsa_key_size``
      - integer
      - ``2048``
@@ -1876,7 +1880,7 @@ A comprehensive configuration file showing all commonly used sections:
        propagation_wait_seconds: 30
 
    security:
-     allowed_algorithms: [ES256, RS256]
+     allowed_algorithms: [ES256, ES384, RS256]
      rate_limits:
        enabled: true
      identifier_policy:

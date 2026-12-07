@@ -79,7 +79,7 @@
           "type": "array",
           "items": { "type": "string", "enum": ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] },
           "minItems": 1,
-          "default": ["ES256", "RS256"]
+          "default": ["ES256", "ES384", "RS256"]
         },
         "min_rsa_key_size": {
           "type": "integer",
