@@ -225,12 +225,12 @@ CSR profiles can restrict this further per account with the ``ML-DSA-44``, ``ML-
 
 Things to know before enabling it:
 
-* Only the *subject* key is post-quantum. The ``internal`` and ``hsm`` backends still sign the
-  certificate with their RSA or EC CA key, so the chain is not post-quantum.
+* This setting covers the *subject* key. For a fully post-quantum chain, also give the
+  ``internal`` backend an ML-DSA CA key (see the CA backends guide). The ``hsm`` backend
+  only supports RSA and EC CA keys.
 * ML-DSA keys sign only. RFC 9881 forbids ``key_encipherment``, ``data_encipherment`` and
-  ``key_agreement`` in their certificates, and the default CA profile sets
-  ``key_encipherment``. Issue ML-DSA certificates from a profile whose ``key_usages`` is
-  ``[digital_signature]`` (see ``ca.profiles``).
+  ``key_agreement`` in their certificates, so the ``internal`` and ``hsm`` backends drop those
+  usages from the profile for ML-DSA keys.
 * TLS clients must support ML-DSA certificates (for example OpenSSL 3.5 or later). Mainstream
   browsers do not yet.
 * The ``acme_proxy`` backend forwards the CSR to the upstream CA, which will reject it unless it
@@ -821,7 +821,8 @@ ca.internal
    * - ``hash_algorithm``
      - string
      - ``sha256``
-     - Hash algorithm for certificate signing. Supported values: ``sha256``, ``sha384``, ``sha512``
+     - Hash algorithm for certificate signing. Supported values: ``sha256``, ``sha384``, ``sha512``.
+       Ignored when the CA key is ML-DSA, Ed25519 or Ed448.
 
 ca.acme_proxy
 ^^^^^^^^^^^^^
@@ -1535,7 +1536,8 @@ crl
    * - ``hash_algorithm``
      - string
      - ``sha256``
-     - CRL signing hash algorithm. Supported values: ``sha256``, ``sha384``, ``sha512``
+     - CRL signing hash algorithm. Supported values: ``sha256``, ``sha384``, ``sha512``.
+       Ignored when the CA key is ML-DSA, Ed25519 or Ed448.
 
 metrics
 -------

@@ -185,13 +185,99 @@ Configuration
      - Serial number generation: ``database`` (sequential) or ``random``
    * - ``hash_algorithm``
      - ``sha256``
-     - Signature hash algorithm
+     - Signature hash algorithm for RSA and EC CA keys. Not used with ML-DSA, Ed25519 or Ed448
+       CA keys, which hash internally.
 
 .. warning::
 
    **Security Note**
 
    The private key file must be readable only by the ACMEEH process. Set file permissions to ``0600`` or ``0400``.
+
+Post-Quantum CA Key (ML-DSA)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The CA key can be ML-DSA-44, ML-DSA-65 or ML-DSA-87 (FIPS 204). ACMEEH detects the key type
+from the PEM file; no extra setting is needed. Issued certificates and the CRL are then signed
+with ML-DSA, and ``hash_algorithm`` is ignored (logged at startup).
+
+Combined with ML-DSA CSR keys (see :ref:`mldsa-csr-keys`), this gives a fully post-quantum
+chain. An ML-DSA CA can also sign RSA and EC leaf keys.
+
+Generate a root with OpenSSL 3.5 or later:
+
+.. code-block:: bash
+
+   openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only \
+     -out root-ca-key.pem
+   openssl req -x509 -new -key root-ca-key.pem -days 3650 -out root-ca.pem \
+     -subj "/CN=Example PQ Root CA" \
+     -addext "basicConstraints=critical,CA:TRUE" \
+     -addext "keyUsage=critical,keyCertSign,cRLSign,digitalSignature"
+   chmod 600 root-ca-key.pem
+
+.. important::
+
+   Keep ``-provparam ml-dsa.output_formats=seed-only``. By default OpenSSL writes ML-DSA private
+   keys in a PKCS#8 form that holds both the seed and the expanded key, which the
+   ``cryptography`` library cannot read; ACMEEH then refuses to start and says so. Convert an
+   existing key with
+   ``openssl pkey -in old-key.pem -out root-ca-key.pem -provparam ml-dsa.output_formats=seed-only``.
+
+Or with Python and ``cryptography`` 51 or later, if your OpenSSL is older:
+
+.. code-block:: python
+
+   from datetime import UTC, datetime, timedelta
+
+   from cryptography import x509
+   from cryptography.hazmat.primitives import serialization
+   from cryptography.hazmat.primitives.asymmetric import mldsa
+   from cryptography.x509.oid import NameOID
+
+   key = mldsa.MLDSA65PrivateKey.generate()
+   name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Example PQ Root CA")])
+   now = datetime.now(UTC)
+   cert = (
+       x509.CertificateBuilder()
+       .subject_name(name).issuer_name(name)
+       .public_key(key.public_key())
+       .serial_number(x509.random_serial_number())
+       .not_valid_before(now).not_valid_after(now + timedelta(days=3650))
+       .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+       .add_extension(
+           x509.KeyUsage(digital_signature=True, content_commitment=False,
+                         key_encipherment=False, data_encipherment=False,
+                         key_agreement=False, key_cert_sign=True, crl_sign=True,
+                         encipher_only=False, decipher_only=False),
+           critical=True,
+       )
+       .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                      critical=False)
+       .sign(key, None)  # ML-DSA: no separate hash
+   )
+   open("root-ca.pem", "wb").write(cert.public_bytes(serialization.Encoding.PEM))
+   open("root-ca-key.pem", "wb").write(key.private_bytes(
+       serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+       serialization.NoEncryption()))
+
+Things to know:
+
+* Every relying party must support ML-DSA signatures to validate these certificates (for
+  example OpenSSL 3.5 or later). Mainstream browsers and many TLS stacks do not yet. Use a
+  separate post-quantum CA for clients you control rather than replacing an existing root.
+* ML-DSA signatures and keys are large (ML-DSA-65: 3,309-byte signature, 1,952-byte public key),
+  so certificates, chains and CRLs grow accordingly.
+* The ``hsm`` backend does not support ML-DSA keys yet (``key_type`` is ``ec`` or ``rsa``).
+
+Key Usages and Signature-Only Keys
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Profiles are shared by every key type, and the default profile sets ``key_encipherment`` for RSA
+keys. When the *subject* key can only sign (ML-DSA, Ed25519, Ed448), the ``internal`` and
+``hsm`` backends leave out ``key_encipherment``, ``data_encipherment``, ``key_agreement``,
+``encipher_only`` and ``decipher_only``, which RFC 9881 and RFC 8410 forbid for those keys.
+RSA and EC certificates are unchanged.
 
 Serial Numbers
 ^^^^^^^^^^^^^^
@@ -398,7 +484,8 @@ Configuration
      - Key ID (alternative to ``key_label``)
    * - ``key_type``
      - ``ec``
-     - Key type: ``ec`` or ``rsa``
+     - Key type: ``ec`` or ``rsa``. ML-DSA keys in an HSM are not supported yet; use the
+       ``internal`` backend for a post-quantum CA key.
    * - ``hash_algorithm``
      - ``sha256``
      - Hash algorithm: sha256, sha384, sha512

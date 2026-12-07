@@ -18,6 +18,8 @@ from cryptography.x509 import (
     RevokedCertificateBuilder,
 )
 
+from acmeeh.ca.cert_utils import signing_hash
+
 if TYPE_CHECKING:
     from cryptography import x509
 
@@ -294,7 +296,10 @@ class CRLManager:
                 rev_builder.build(),
             )
 
-        crl = builder.sign(self._root_key, hash_alg)  # type: ignore[arg-type]
+        crl = builder.sign(
+            self._root_key,
+            signing_hash(self._root_key, hash_alg),  # type: ignore[arg-type]
+        )
         der_bytes = crl.public_bytes(serialization.Encoding.DER)
 
         log.info(

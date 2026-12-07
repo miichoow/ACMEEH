@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from cryptography.x509.oid import NameOID
 
 from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
-from acmeeh.ca.cert_utils import build_eku, build_key_usage
+from acmeeh.ca.cert_utils import build_eku, build_key_usage, key_usages_for
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -591,9 +591,10 @@ class HsmCABackend(CABackend):
             critical=True,
         )
 
-        if profile.key_usages:
+        key_usages = key_usages_for(csr.public_key(), profile.key_usages)
+        if key_usages:
             builder = builder.add_extension(
-                build_key_usage(profile.key_usages),
+                build_key_usage(key_usages),
                 critical=True,
             )
 

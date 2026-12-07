@@ -12,6 +12,7 @@ points for future implementation).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 import os
@@ -26,7 +27,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509.oid import NameOID
 
 from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
-from acmeeh.ca.cert_utils import build_eku, build_key_usage
+from acmeeh.ca.cert_utils import build_eku, build_key_usage, key_usages_for, signing_hash
 from acmeeh.ca.ct import encode_sct_list
 
 _HASH_ALGORITHMS = {
@@ -49,6 +50,27 @@ if TYPE_CHECKING:
     from acmeeh.core.types import RevocationReason
 
 log = logging.getLogger(__name__)
+
+# DER-encoded ML-DSA-44/65/87 algorithm OIDs (2.16.840.1.101.3.4.3.17/18/19)
+_MLDSA_OID_DER = (
+    bytes.fromhex("0609608648016503040311"),
+    bytes.fromhex("0609608648016503040312"),
+    bytes.fromhex("0609608648016503040313"),
+)
+
+
+def _is_mldsa_pkcs8(key_pem: bytes) -> bool:
+    """Return True if *key_pem* is a PKCS#8 PEM key whose algorithm is ML-DSA.
+
+    Used only to explain a load failure, so any decoding problem means False.
+    """
+    try:
+        lines = key_pem.decode("ascii").splitlines()
+        body = "".join(line for line in lines if line and not line.startswith("-----"))
+        head = base64.b64decode(body, validate=True)[:32]  # AlgorithmIdentifier
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return any(oid in head for oid in _MLDSA_OID_DER)
 
 
 class InternalCABackend(CABackend):
@@ -102,11 +124,17 @@ class InternalCABackend(CABackend):
             self._load_chain(internal.chain_path)
 
         log.info(
-            "Internal CA backend loaded (cert=%s, key=%s, chain=%s)",
+            "Internal CA backend loaded (cert=%s, key=%s, chain=%s, key type=%s)",
             internal.root_cert_path,
             internal.root_key_path,
             internal.chain_path or "none",
+            type(self._root_key).__name__,
         )
+        if self._signing_hash() is None:
+            log.info(
+                "Internal CA key hashes internally; ca.internal.hash_algorithm (%s) is not used",
+                internal.hash_algorithm,
+            )
 
     def _load_root_cert(self, cert_path: str | None) -> None:
         """Load the root CA certificate from disk.
@@ -153,9 +181,11 @@ class InternalCABackend(CABackend):
         if not key_path:
             msg = "ca.internal.root_key_path is required for the internal CA backend"
             raise CAError(msg)
+        key_pem = b""
         try:
+            key_pem = Path(key_path).read_bytes()
             self._root_key = serialization.load_pem_private_key(
-                Path(key_path).read_bytes(),
+                key_pem,
                 password=None,
             )
         except FileNotFoundError:
@@ -163,6 +193,12 @@ class InternalCABackend(CABackend):
             raise CAError(msg) from None
         except Exception as exc:  # noqa: BLE001
             msg = f"Failed to load root private key from {key_path}: {exc}"
+            if _is_mldsa_pkcs8(key_pem):
+                msg += (
+                    ". This is an ML-DSA key: only the seed-only PKCS#8 form is "
+                    "supported. Convert it with: openssl pkey -in KEY -out KEY.seed "
+                    "-provparam ml-dsa.output_formats=seed-only"
+                )
             raise CAError(msg) from exc
 
     @staticmethod
@@ -213,6 +249,12 @@ class InternalCABackend(CABackend):
         except Exception as exc:  # noqa: BLE001
             msg = f"Failed to load chain from {chain_path}: {exc}"
             raise CAError(msg) from exc
+
+    def _signing_hash(self) -> hashes.HashAlgorithm | None:
+        """Return the hash to sign with: ``None`` for Ed25519/Ed448/ML-DSA root keys."""
+        if self._root_key is None:
+            return self._hash_algorithm
+        return signing_hash(self._root_key, self._hash_algorithm)
 
     @property
     def root_cert(self) -> x509.Certificate | None:
@@ -336,7 +378,7 @@ class InternalCABackend(CABackend):
                 # Sign with root key (standard flow)
                 cert = builder.sign(
                     self._root_key,
-                    self._hash_algorithm,  # type: ignore[arg-type]
+                    self._signing_hash(),
                 )
 
         except CAError:
@@ -493,10 +535,11 @@ class InternalCABackend(CABackend):
             critical=True,
         )
 
-        # Key usage from profile
-        if profile.key_usages:
+        # Key usage from profile, minus usages the subject key type forbids
+        key_usages = key_usages_for(csr.public_key(), profile.key_usages)
+        if key_usages:
             builder = builder.add_extension(
-                build_key_usage(profile.key_usages),
+                build_key_usage(key_usages),
                 critical=True,
             )
 
@@ -575,7 +618,7 @@ class InternalCABackend(CABackend):
         )
         precert = precert_builder.sign(
             self._root_key,
-            self._hash_algorithm,  # type: ignore[arg-type]
+            self._signing_hash(),
         )
         precert_der = precert.public_bytes(serialization.Encoding.DER)
 
@@ -597,7 +640,7 @@ class InternalCABackend(CABackend):
             # Fall back to standard signing (no poison, no SCTs)
             return builder.sign(
                 self._root_key,
-                self._hash_algorithm,  # type: ignore[arg-type]
+                self._signing_hash(),
             )
 
         log.info(
@@ -621,7 +664,7 @@ class InternalCABackend(CABackend):
         # Step 5: Sign final certificate
         final_cert = final_builder.sign(
             self._root_key,
-            self._hash_algorithm,  # type: ignore[arg-type]
+            self._signing_hash(),
         )
 
         log.info(
