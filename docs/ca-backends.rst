@@ -41,14 +41,19 @@ All CA backends extend the ``CABackend`` abstract base class defined in
 Abstract Methods (must implement)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-sign(csr, \*, profile, validity_days, serial_number=None, ct_submitter=None) -> IssuedCertificate
-"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+sign(csr, \*, profile, validity_days, serial_number=None, ct_submitter=None, replaces=None) -> IssuedCertificate
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
 
 Sign a parsed ``x509.CertificateSigningRequest`` object and return an ``IssuedCertificate``.
 The ``profile`` parameter selects the certificate profile (key usages, extended key usages).
 ``validity_days`` controls the certificate lifetime. ``serial_number`` may be
 pre-assigned by the caller; if ``None``, the backend generates one. ``ct_submitter``
 is an optional Certificate Transparency submitter used by backends that support CT pre-certificate flow.
+``replaces`` is the PEM chain of the certificate being renewed when the ACME client
+created the order with an RFC 9773 ``replaces`` field, and ``None`` otherwise. Backends
+in front of another CA can forward it (the ``acme_proxy`` backend does); the others ignore it.
+The parameter is optional: ACMEEH only passes ``replaces`` to a ``sign()`` that declares it
+(or accepts ``**kwargs``), so custom backends written before it existed keep working.
 
 revoke(\*, serial_number, certificate_pem, reason=None) -> None
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
@@ -519,6 +524,7 @@ Behavioral Notes
 
 - The ``profile`` and ``validity_days`` parameters are accepted by the ``sign()`` method but are ignored --- the upstream CA determines the validity period, and the upstream certificate profile comes from ``upstream_profile`` (the same one for every order), not from ACMEEH's ``ca.profiles``.
 - Certificate Transparency logging is handled entirely by the upstream CA, not by ACMEEH.
+- **ARI renewals.** When an ACME client renews through ACMEEH with an RFC 9773 ``replaces`` field, the proxy sends the replaced certificate upstream as ``replaces`` too, so the upstream CA links the renewal to it (Let's Encrypt exempts such orders from some rate limits). This needs ACMEOW >= 1.3.0 and an upstream directory that advertises ``renewalInfo``; otherwise ``replaces`` is simply not sent. It is best-effort: if the upstream CA rejects it with a client error (e.g. ``alreadyReplaced``, or a certificate it did not issue because ACMEEH used a different CA backend at the time) or no ARI certID can be computed from the old certificate, a warning is logged and the order is created again without it. Rate-limit, server and network errors are not retried this way.
 - All operations (sign and revoke) are serialized with a thread lock for safety, since the underlying ACME client library is not thread-safe.
 - Revocation is best-effort: failures are logged but do not raise errors back to the caller.
 - EAB credentials (``eab_kid`` and ``eab_hmac_key``) are configured on the ACMEOW client via ``set_external_account_binding()`` before account registration. If the upstream CA requires EAB, both fields must be set.
@@ -560,8 +566,9 @@ Implementation
            ...
 
        def sign(self, csr, *, profile, validity_days,
-                serial_number=None, ct_submitter=None):
+                serial_number=None, ct_submitter=None, replaces=None):
            # csr is a parsed x509.CertificateSigningRequest object
+           # replaces is the PEM of the certificate being renewed (ARI), or None
            # Sign the CSR and return an IssuedCertificate
            return IssuedCertificate(
                pem_chain=cert_pem,

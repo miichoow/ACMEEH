@@ -15,11 +15,13 @@ to propagate the event (e.g. to an external CA or CRL publisher).
 from __future__ import annotations
 
 import abc
+import inspect
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime
 
     from cryptography import x509
@@ -105,6 +107,7 @@ class CABackend(abc.ABC):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter=None,
+        replaces: str | None = None,
     ) -> IssuedCertificate:
         """Sign a CSR and return the issued certificate.
 
@@ -128,6 +131,14 @@ class CABackend(abc.ABC):
             it to CT logs, collect SCTs, and embed them in the final
             certificate.  Backends that do not support pre-cert CT may
             ignore this parameter.
+        replaces:
+            PEM chain of the certificate this issuance renews, when the
+            ACME client created the order with an RFC 9773 ``replaces``
+            field; ``None`` otherwise.  Backends backed by an upstream CA
+            may forward it (e.g. as ARI ``replaces``); others ignore it.
+            Optional for custom backends: callers go through
+            :func:`call_sign`, which omits it for a ``sign()`` that does
+            not accept it.
 
         Returns
         -------
@@ -194,3 +205,38 @@ class CABackend(abc.ABC):
             If the backend is misconfigured.
 
         """
+
+
+def _accepts_kwarg(func: Callable[..., Any], name: str) -> bool:
+    """Whether *func* can be called with keyword argument *name*."""
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def call_sign(
+    backend: CABackend,
+    csr: x509.CertificateSigningRequest,
+    *,
+    replaces: str | None = None,
+    **kwargs: Any,
+) -> IssuedCertificate:
+    """Call ``backend.sign()``, passing ``replaces`` only where supported.
+
+    ``replaces`` was added to :meth:`CABackend.sign` after custom
+    (``ext:``) backends were already written against the older
+    signature.  Passing it to one of those would raise ``TypeError``, so
+    it is dropped (with a debug log) for a ``sign()`` that accepts
+    neither ``replaces`` nor ``**kwargs``.
+    """
+    if replaces is not None:
+        if _accepts_kwarg(backend.sign, "replaces"):
+            kwargs["replaces"] = replaces
+        else:
+            log.debug(
+                "CA backend %s.sign() does not accept 'replaces'; not passing it",
+                type(backend).__name__,
+            )
+    return backend.sign(csr, **kwargs)

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from acmeeh.config.settings import AriSettings
+    from acmeeh.models.certificate import Certificate
     from acmeeh.repositories.certificate import CertificateRepository
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,45 @@ def _serial_from_rfc9773_cert_id(cert_id: str) -> str | None:
     return format(int.from_bytes(octets, "big"), "x") if octets else None
 
 
+def serial_from_cert_id(cert_id: str) -> str | None:
+    """Map an ARI certID to the stored serial number (lowercase hex).
+
+    Accepts the RFC 9773 form (``base64url(AKI) "." base64url(serial)``),
+    the pre-RFC draft form (the whole ``"AKI.serial"`` string base64url
+    encoded) and, for existing callers, a bare serial.  Returns ``None``
+    when *cert_id* cannot name a certificate.
+    """
+    serial_hex = _serial_from_rfc9773_cert_id(cert_id)
+    if serial_hex is not None:
+        return serial_hex
+    if "." in cert_id:
+        return None  # looks like an RFC 9773 certID but is malformed
+    try:
+        decoded = base64.urlsafe_b64decode(cert_id + "==").decode("ascii")
+    except Exception:  # noqa: BLE001
+        return cert_id
+    parts = decoded.split(".")
+    if len(parts) != 2:  # noqa: PLR2004
+        return None
+    return parts[1]
+
+
+def find_cert_by_cert_id(
+    cert_repo: CertificateRepository,
+    cert_id: str,
+) -> Certificate | None:
+    """Find the certificate an ARI certID (or a bare serial) refers to.
+
+    Falls back to looking *cert_id* up verbatim as a serial, which is how
+    renewal orders were matched before RFC 9773 certIDs were parsed.
+    """
+    serial_hex = serial_from_cert_id(cert_id)
+    cert = cert_repo.find_by_serial(serial_hex) if serial_hex else None
+    if cert is None and serial_hex != cert_id:
+        cert = cert_repo.find_by_serial(cert_id)
+    return cert
+
+
 class RenewalInfoService:
     """Computes ARI renewal windows for certificates."""
 
@@ -70,20 +110,9 @@ class RenewalInfoService:
             Renewal info with suggestedWindow, or None if cert not found.
 
         """
-        serial_hex = _serial_from_rfc9773_cert_id(cert_id)
-        if serial_hex is None and "." in cert_id:
-            return None  # looks like an RFC 9773 certID but is malformed
+        serial_hex = serial_from_cert_id(cert_id)
         if serial_hex is None:
-            # Not RFC 9773: the pre-RFC form (the whole "AKI.serial" string base64url
-            # encoded), or the serial itself.  Kept for existing callers.
-            try:
-                decoded = base64.urlsafe_b64decode(cert_id + "==").decode("ascii")
-                parts = decoded.split(".")
-                if len(parts) != 2:
-                    return None
-                serial_hex = parts[1]
-            except Exception:  # noqa: BLE001
-                serial_hex = cert_id
+            return None
 
         cert = self._certs.find_by_serial(serial_hex)
         if cert is None:

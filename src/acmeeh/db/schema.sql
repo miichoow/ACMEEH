@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS orders (
     not_after           TIMESTAMPTZ,
     error               JSONB,
     certificate_id      UUID,
+    replaces            TEXT,
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
 
@@ -458,6 +459,20 @@ BEGIN
     ) THEN
         ALTER TABLE certificates
             ADD COLUMN san_values JSONB;
+    END IF;
+END;
+$$;
+
+-- ARI (RFC 9773): certID of the certificate a renewal order replaces
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'orders'
+          AND column_name = 'replaces'
+    ) THEN
+        ALTER TABLE orders
+            ADD COLUMN replaces TEXT;
     END IF;
 END;
 $$;

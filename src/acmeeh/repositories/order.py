@@ -38,6 +38,7 @@ class OrderRepository(BaseRepository[Order]):
             not_after=row.get("not_after"),
             error=row.get("error"),
             certificate_id=row.get("certificate_id"),
+            replaces=row.get("replaces"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -55,6 +56,7 @@ class OrderRepository(BaseRepository[Order]):
             "not_after": entity.not_after,
             "error": Jsonb(entity.error) if entity.error is not None else None,
             "certificate_id": entity.certificate_id,
+            "replaces": entity.replaces,
         }
 
     def find_by_account(
@@ -223,6 +225,20 @@ class OrderRepository(BaseRepository[Order]):
                 from_status.value,
                 to_status.value,
             )
+        return self._row_to_entity(row) if row else None
+
+    def set_replaces(self, order_id: UUID, replaces: str) -> Order | None:
+        """Record the ARI certID an order replaces, unless one is already set.
+
+        Returns the updated order, or ``None`` when the order already
+        carries a ``replaces`` value (or does not exist).
+        """
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "UPDATE orders SET replaces = %s WHERE id = %s AND replaces IS NULL RETURNING *",
+            (replaces, order_id),
+            as_dict=True,
+        )
         return self._row_to_entity(row) if row else None
 
     def link_authorization(self, order_id: UUID, authz_id: UUID) -> None:

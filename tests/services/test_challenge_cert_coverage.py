@@ -2091,6 +2091,74 @@ class TestFinalizeOrderCTSubmitter:
         # Verify CT submitter was passed
         sign_kwargs = ca_backend.sign.call_args[1]
         assert sign_kwargs["ct_submitter"] is ct_submitter
+        # Not a renewal order: no replaces kwarg at all
+        assert "replaces" not in sign_kwargs
+
+
+# ---------------------------------------------------------------------------
+# finalize_order — ARI replaces forwarded to the CA backend
+# ---------------------------------------------------------------------------
+
+
+class TestFinalizeReplaces:
+    """A renewal order hands the replaced certificate's PEM to the backend."""
+
+    OLD_PEM = "-----BEGIN CERTIFICATE-----\nOLD\n-----END CERTIFICATE-----\n"
+
+    def _finalize(self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db, *, owner):
+        from dataclasses import replace as dc_replace
+
+        svc = CertificateService(
+            certificate_repo=cert_repo,
+            order_repo=cert_order_repo,
+            ca_settings=ca_settings,
+            ca_backend=ca_backend,
+            db=mock_db,
+        )
+        account_id = uuid4()
+        idents = (Identifier(type=IdentifierType.DNS, value="example.com"),)
+        order = dc_replace(
+            _make_order(account_id=account_id, status=OrderStatus.READY, identifiers=idents),
+            replaces="oldserial",
+        )
+        processing = dc_replace(order, status=OrderStatus.PROCESSING)
+        cert_order_repo.find_by_id.side_effect = [
+            order,
+            dc_replace(order, status=OrderStatus.VALID),
+        ]
+        cert_order_repo.transition_status.return_value = processing
+
+        old_cert = MagicMock()
+        old_cert.account_id = account_id if owner == "same" else uuid4()
+        old_cert.pem_chain = self.OLD_PEM
+        cert_repo.find_by_serial.side_effect = lambda s: old_cert if s == "oldserial" else None
+
+        uow_mock = MagicMock()
+        uow_mock.__enter__ = MagicMock(return_value=uow_mock)
+        uow_mock.__exit__ = MagicMock(return_value=False)
+        uow_mock.insert.return_value = {"id": str(uuid4())}
+        uow_mock.update_where.return_value = {"id": str(uuid4())}
+
+        csr = _build_csr(_gen_ec_key(), ["example.com"])
+        with patch("acmeeh.services.certificate.UnitOfWork", return_value=uow_mock):
+            svc.finalize_order(order.id, _csr_der(csr), account_id)
+        return ca_backend.sign.call_args[1]
+
+    def test_replaced_pem_passed_to_backend(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db
+    ):
+        kwargs = self._finalize(
+            cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db, owner="same"
+        )
+        assert kwargs["replaces"] == self.OLD_PEM
+
+    def test_other_accounts_certificate_not_passed(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db
+    ):
+        kwargs = self._finalize(
+            cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db, owner="other"
+        )
+        assert "replaces" not in kwargs
 
 
 # ---------------------------------------------------------------------------

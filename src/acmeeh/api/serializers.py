@@ -113,6 +113,8 @@ def serialize_order(
         result["certificate"] = urls.certificate_url(order.certificate_id)
     if order.error:
         result["error"] = order.error
+    if order.replaces:
+        result["replaces"] = order.replaces  # RFC 9773 §5
 
     return result
 

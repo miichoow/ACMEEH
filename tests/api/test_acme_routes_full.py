@@ -96,6 +96,7 @@ def _mock_order(
     status=OrderStatus.PENDING,
     identifiers=None,
     certificate_id=None,
+    replaces=None,
 ):
     order = MagicMock()
     order.id = order_id or uuid4()
@@ -106,6 +107,7 @@ def _mock_order(
     order.not_after = None
     order.certificate_id = certificate_id
     order.error = None
+    order.replaces = replaces
     if identifiers is None:
         ident = MagicMock()
         ident.type = IdentifierType.DNS
@@ -713,7 +715,7 @@ class TestNewOrder:
 
     def test_new_order_with_replaces(self):
         acct = _mock_account()
-        order = _mock_order(account_id=acct.id)
+        order = _mock_order(account_id=acct.id, replaces="some-cert-id")
         authz_id = uuid4()
         container = _container()
         container.account_service.find_by_id.return_value = acct
@@ -731,6 +733,7 @@ class TestNewOrder:
                     content_type="application/jose+json",
                 )
         assert resp.status_code == 201
+        assert resp.get_json()["replaces"] == "some-cert-id"
         container.order_service.create_renewal_order.assert_called_once()
 
     # -- missing identifiers ------------------------------------------------

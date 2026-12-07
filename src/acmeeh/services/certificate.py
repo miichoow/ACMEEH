@@ -27,7 +27,7 @@ from acmeeh.app.errors import (
     UNAUTHORIZED,
     AcmeProblem,
 )
-from acmeeh.ca.base import CAError
+from acmeeh.ca.base import CAError, call_sign
 from acmeeh.core.state import log_transition
 from acmeeh.core.types import (
     NotificationType,
@@ -36,6 +36,7 @@ from acmeeh.core.types import (
 )
 from acmeeh.db.unit_of_work import UnitOfWork
 from acmeeh.logging import security_events
+from acmeeh.services.renewal_info import find_cert_by_cert_id
 
 if TYPE_CHECKING:
     from pypgkit import Database
@@ -265,6 +266,7 @@ class CertificateService:
         )
         pk_fingerprint = hashlib.sha256(pub_key_der).hexdigest()
         san_vals = _extract_san_values(csr)
+        replaces_pem = self._replaced_certificate_pem(order)
 
         if self._backend.deferred:
             # Deferred signing: run in a background thread so the HTTP
@@ -281,6 +283,7 @@ class CertificateService:
                     pk_fingerprint,
                     san_vals,
                 ),
+                kwargs={"replaces_pem": replaces_pem},
                 daemon=True,
             )
             t.start()
@@ -295,7 +298,36 @@ class CertificateService:
             serial_number,
             pk_fingerprint,
             san_vals,
+            replaces_pem=replaces_pem,
         )
+
+    def _replaced_certificate_pem(self, order: Order) -> str | None:
+        """Return the PEM of the certificate an ARI renewal order replaces.
+
+        ``None`` when the order is not a renewal, or when the replaced
+        certificate cannot be found or belongs to another account (the
+        order was checked at creation; this guards against later changes).
+        A lookup failure never blocks issuance: ``replaces`` is advisory.
+        """
+        if not order.replaces:
+            return None
+        try:
+            cert = find_cert_by_cert_id(self._certs, order.replaces)
+        except Exception:  # noqa: BLE001
+            log.warning(
+                "Could not look up certificate replaced by order %s",
+                order.id,
+                exc_info=True,
+            )
+            return None
+        if cert is None or cert.account_id != order.account_id:
+            log.debug(
+                "Order %s replaces '%s', but no matching certificate for its account",
+                order.id,
+                order.replaces,
+            )
+            return None
+        return cert.pem_chain
 
     def _complete_signing(  # noqa: PLR0913
         self,
@@ -306,6 +338,8 @@ class CertificateService:
         serial_number: int,
         pk_fingerprint: str,
         san_vals: list[str] | None,
+        *,
+        replaces_pem: str | None = None,
     ) -> Order:
         """Sign the CSR and store the certificate.
 
@@ -318,12 +352,14 @@ class CertificateService:
 
         # Call CA backend to sign
         try:
-            result = self._backend.sign(
+            result = call_sign(
+                self._backend,
                 csr,
                 profile=profile,
                 validity_days=validity_days,
                 serial_number=serial_number,
                 ct_submitter=self._ct_submitter,
+                replaces=replaces_pem,
             )
         except CAError as exc:
             log.error(

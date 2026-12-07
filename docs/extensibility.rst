@@ -909,7 +909,8 @@ Quick reference:
            ...
 
        def sign(self, csr, *, profile, validity_days,
-                serial_number=None, ct_submitter=None):
+                serial_number=None, ct_submitter=None, replaces=None):
+           # replaces: PEM of the certificate being renewed (ARI), or None
            return IssuedCertificate(
                pem_chain="-----BEGIN CERTIFICATE-----\n...",
                not_before=datetime.utcnow(),

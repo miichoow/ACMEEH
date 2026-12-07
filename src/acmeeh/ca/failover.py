@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
+from acmeeh.ca.base import CABackend, CAError, IssuedCertificate, call_sign
 
 if TYPE_CHECKING:
     from cryptography import x509
@@ -66,6 +66,7 @@ class FailoverCABackend(CABackend):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter=None,
+        replaces: str | None = None,
     ) -> IssuedCertificate:
         """Try signing with each backend in order."""
         last_error: CAError | None = None
@@ -73,12 +74,14 @@ class FailoverCABackend(CABackend):
             if not self._healthy.get(name, True):
                 continue
             try:
-                result = backend.sign(
+                result = call_sign(
+                    backend,
                     csr,
                     profile=profile,
                     validity_days=validity_days,
                     serial_number=serial_number,
                     ct_submitter=ct_submitter,
+                    replaces=replaces,
                 )
                 log.debug("CA backend '%s' signed successfully", name)
                 return result

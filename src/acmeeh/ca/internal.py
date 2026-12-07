@@ -232,6 +232,7 @@ class InternalCABackend(CABackend):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter: CTPreCertSubmitter | None = None,
+        replaces: str | None = None,  # noqa: ARG002
     ) -> IssuedCertificate:
         """Sign a CSR with the internal root CA.
 

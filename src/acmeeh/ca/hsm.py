@@ -467,6 +467,7 @@ class HsmCABackend(CABackend):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter: Any = None,  # noqa: ARG002
+        replaces: str | None = None,  # noqa: ARG002
     ) -> IssuedCertificate:
         """Sign a CSR using the HSM.
 

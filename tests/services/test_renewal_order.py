@@ -7,7 +7,8 @@ create_order() — and RenewalInfoService.should_renew().
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import base64
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -57,6 +58,14 @@ class StubOrderRepo:
 
     def find_by_account(self, account_id):
         return [o for o in self._orders.values() if o.account_id == account_id]
+
+    def set_replaces(self, order_id, replaces):
+        order = self._orders.get(order_id)
+        if order is None or order.replaces is not None:
+            return None
+        order = replace(order, replaces=replaces)
+        self._orders[order_id] = order
+        return order
 
 
 class StubAuthzRepo:
@@ -367,6 +376,68 @@ class TestCreateRenewalOrder:
         assert id_map["api.example.com"] == IdentifierType.DNS
         assert id_map["10.0.0.1"] == IdentifierType.IP
         assert id_map["192.168.1.100"] == IdentifierType.IP
+
+    def test_replaces_is_persisted(self):
+        """The replaces value is written to the repository, not only returned."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial006", san_values=["a.example.com"]))
+
+        svc = _make_service()
+        order, _ = svc.create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id="serial006",
+            cert_repo=cert_repo,
+        )
+
+        assert svc._orders.find_by_id(order.id).replaces == "serial006"
+
+    def test_rfc9773_cert_id_is_resolved(self):
+        """A standard RFC 9773 certID (AKI.serial) finds the stored certificate."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="abc123", san_values=["b.example.com"]))
+
+        def b64url(data: bytes) -> str:
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+        # DER INTEGER value octets: 0xabc123 has its high bit set -> leading 0x00
+        cert_id = f"{b64url(b'some-aki')}.{b64url(bytes.fromhex('00abc123'))}"
+
+        svc = _make_service()
+        order, _ = svc.create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id=cert_id,
+            cert_repo=cert_repo,
+        )
+
+        assert order.replaces == cert_id
+        assert order.identifiers[0].value == "b.example.com"
+
+    def test_dedup_order_keeps_existing_replaces(self):
+        """An order that already replaces a certificate is not overwritten."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial007", san_values=["c.example.com"]))
+
+        svc = _make_service()
+        first, _ = svc.create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id="serial007",
+            cert_repo=cert_repo,
+        )
+        # Simulate create_order() returning the same pending order (dedup).
+        svc._orders.find_pending_for_dedup = lambda *_: svc._orders.find_by_id(first.id)
+        cert_repo.add(_make_cert(account_id, serial="serial008", san_values=["c.example.com"]))
+
+        second, _ = svc.create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id="serial008",
+            cert_repo=cert_repo,
+        )
+
+        assert second.id == first.id
+        assert second.replaces == "serial007"
 
 
 # ---------------------------------------------------------------------------

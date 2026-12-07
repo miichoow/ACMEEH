@@ -356,6 +356,116 @@ class TestUpstreamProfile:
         assert client.create_order.call_args.kwargs == {}
 
 
+class _FakeServerError(Exception):
+    def __init__(self, status_code):
+        super().__init__(f"HTTP {status_code}")
+        self.status_code = status_code
+
+
+class _FakeConfigError(Exception):
+    pass
+
+
+class _FakeNetworkError(Exception):
+    pass
+
+
+@pytest.fixture()
+def fake_acmeow_exceptions():
+    """Stand-in ``acmeow.exceptions`` so tests do not depend on ACMEOW."""
+    module = MagicMock()
+    module.AcmeServerError = _FakeServerError
+    module.AcmeConfigurationError = _FakeConfigError
+    module.AcmeAuthorizationError = type("AcmeAuthorizationError", (Exception,), {})
+    with patch.dict("sys.modules", {"acmeow.exceptions": module}):
+        yield module
+
+
+class TestReplaces:
+    OLD_PEM = "-----BEGIN CERTIFICATE-----\nOLD\n-----END CERTIFICATE-----\n"
+
+    def _backend(self, *, supports_ari=True, create_order_side_effect=None):
+        cert_pem = _make_self_signed_cert_pem(["example.com"])
+        client = MagicMock()
+        client.supports_ari = supports_ari
+        client.get_certificate.return_value = (cert_pem, None)
+        client.create_order.side_effect = create_order_side_effect
+        backend = AcmeProxyBackend(_make_ca_settings())
+        backend._client = client
+        backend._handler = MagicMock()
+        backend._identifier_cls = MagicMock()
+        backend._challenge_type = "dns-01"
+        return backend, client
+
+    def _sign(self, backend, profile, replaces):
+        return backend.sign(
+            _make_test_csr(["example.com"]),
+            profile=profile,
+            validity_days=90,
+            replaces=replaces,
+        )
+
+    def test_replaces_sent_when_upstream_supports_ari(self, profile):
+        backend, client = self._backend()
+        self._sign(backend, profile, self.OLD_PEM)
+        assert client.create_order.call_args.kwargs == {"replaces": self.OLD_PEM}
+
+    def test_replaces_not_sent_without_ari(self, profile):
+        backend, client = self._backend(supports_ari=False)
+        self._sign(backend, profile, self.OLD_PEM)
+        assert client.create_order.call_args.kwargs == {}
+
+    def test_replaces_not_sent_with_old_acmeow(self, profile):
+        # ACMEOW < 1.3 has no supports_ari attribute at all.
+        backend, client = self._backend()
+        del client.supports_ari
+        self._sign(backend, profile, self.OLD_PEM)
+        assert client.create_order.call_args.kwargs == {}
+
+    def test_no_replaces_for_new_issuance(self, profile):
+        backend, client = self._backend()
+        self._sign(backend, profile, None)
+        assert client.create_order.call_args.kwargs == {}
+
+    def test_replaces_combined_with_profile(self, profile):
+        backend, client = self._backend()
+        backend._proxy = _make_proxy_settings(upstream_profile="tlsserver")
+        self._sign(backend, profile, self.OLD_PEM)
+        assert client.create_order.call_args.kwargs == {
+            "profile": "tlsserver",
+            "replaces": self.OLD_PEM,
+        }
+
+    @pytest.mark.parametrize(
+        "error",
+        [_FakeServerError(409), _FakeServerError(400), _FakeConfigError("no AKI")],
+    )
+    def test_rejected_replaces_retries_without_it(self, profile, fake_acmeow_exceptions, error):
+        backend, client = self._backend(create_order_side_effect=[error, None])
+        result = self._sign(backend, profile, self.OLD_PEM)
+
+        assert isinstance(result, IssuedCertificate)
+        assert client.create_order.call_count == 2
+        assert client.create_order.call_args_list[0].kwargs == {"replaces": self.OLD_PEM}
+        assert client.create_order.call_args_list[1].kwargs == {}
+
+    @pytest.mark.parametrize(
+        "error",
+        [_FakeServerError(429), _FakeServerError(503), _FakeNetworkError("down")],
+    )
+    def test_unrelated_errors_are_not_retried(self, profile, fake_acmeow_exceptions, error):
+        backend, client = self._backend(create_order_side_effect=error)
+        with pytest.raises(CAError, match="Upstream ACME error"):
+            self._sign(backend, profile, self.OLD_PEM)
+        assert client.create_order.call_count == 1
+
+    def test_error_without_replaces_is_not_retried(self, profile, fake_acmeow_exceptions):
+        backend, client = self._backend(create_order_side_effect=_FakeServerError(400))
+        with pytest.raises(CAError):
+            self._sign(backend, profile, None)
+        assert client.create_order.call_count == 1
+
+
 # ---------------------------------------------------------------------------
 # Sign tests
 # ---------------------------------------------------------------------------

@@ -204,6 +204,7 @@ class ExternalCABackend(CABackend):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter=None,
+        replaces: str | None = None,  # noqa: ARG002
     ) -> IssuedCertificate:
         """Forward a CSR to the external CA for signing.
 

@@ -234,6 +234,7 @@ class AcmeProxyBackend(CABackend):
         validity_days: int,  # noqa: ARG002
         serial_number: int | None = None,  # noqa: ARG002
         ct_submitter: Any = None,  # noqa: ARG002
+        replaces: str | None = None,
     ) -> IssuedCertificate:
         """Forward a CSR to the upstream ACME CA.
 
@@ -254,6 +255,10 @@ class AcmeProxyBackend(CABackend):
         ct_submitter:
             Accepted for interface compatibility but ignored -- CT
             submission is managed by the upstream ACME CA.
+        replaces:
+            PEM of the certificate being renewed.  Sent upstream as the
+            RFC 9773 ``replaces`` field when the upstream CA supports
+            ARI; see :meth:`_create_upstream_order`.
 
         Returns
         -------
@@ -288,6 +293,7 @@ class AcmeProxyBackend(CABackend):
                 cert_pem = self._execute_upstream_flow(
                     identifiers,
                     csr_der,
+                    replaces=replaces,
                 )
             except CAError:
                 raise
@@ -321,6 +327,8 @@ class AcmeProxyBackend(CABackend):
         self,
         identifiers: list[tuple[str, str]],
         csr_der: bytes,
+        *,
+        replaces: str | None = None,
     ) -> str:
         """Run the full upstream ACME order-challenge-finalize flow.
 
@@ -330,6 +338,8 @@ class AcmeProxyBackend(CABackend):
             List of ``(type, value)`` tuples (``"dns"`` or ``"ip"``).
         csr_der:
             DER-encoded certificate signing request.
+        replaces:
+            PEM of the certificate being renewed, if any.
 
         Returns
         -------
@@ -343,17 +353,7 @@ class AcmeProxyBackend(CABackend):
         ]
 
         # 1. Create order with the upstream CA
-        order_kwargs: dict[str, Any] = {}
-        if self._proxy.upstream_profile:
-            order_kwargs["profile"] = self._proxy.upstream_profile
-        log.info(
-            "ACME proxy: creating order for %d identifier(s)%s",
-            len(acme_ids),
-            f" with profile '{self._proxy.upstream_profile}'"
-            if self._proxy.upstream_profile
-            else "",
-        )
-        self._client.create_order(acme_ids, **order_kwargs)
+        self._create_upstream_order(acme_ids, replaces)
 
         # 2. Complete challenges via the configured handler
         log.info(
@@ -373,6 +373,61 @@ class AcmeProxyBackend(CABackend):
         cert_pem, _ = self._client.get_certificate()
         log.info("ACME proxy: certificate issued successfully")
         return cert_pem  # type: ignore[return-value]
+
+    def _upstream_supports_ari(self) -> bool:
+        """Whether the upstream CA advertises ARI and ACMEOW can send it.
+
+        ``AcmeClient.supports_ari`` (and ``create_order(replaces=...)``)
+        exist from ACMEOW 1.3.0; older clients report no support.
+        """
+        return getattr(self._client, "supports_ari", False) is True
+
+    def _create_upstream_order(
+        self,
+        acme_ids: list[Any],
+        replaces: str | None,
+    ) -> None:
+        """Create the upstream order, linking it to a replaced certificate.
+
+        ``replaces`` is best-effort: it only buys rate-limit exemptions
+        upstream, so it must never cost the client its renewal.  When the
+        upstream CA rejects it with a client error (e.g. ``alreadyReplaced``,
+        or a certificate it did not issue because ACMEEH switched CA
+        backends) or ACMEOW cannot derive an ARI certID from the old
+        certificate, the order is created again without it.
+        """
+        order_kwargs: dict[str, Any] = {}
+        if self._proxy.upstream_profile:
+            order_kwargs["profile"] = self._proxy.upstream_profile
+        if replaces is not None:
+            if self._upstream_supports_ari():
+                order_kwargs["replaces"] = replaces
+            else:
+                log.debug(
+                    "ACME proxy: upstream CA does not support ARI; not sending 'replaces'",
+                )
+
+        log.info(
+            "ACME proxy: creating order for %d identifier(s)%s%s",
+            len(acme_ids),
+            f" with profile '{self._proxy.upstream_profile}'"
+            if self._proxy.upstream_profile
+            else "",
+            " (renewal, sending 'replaces')" if "replaces" in order_kwargs else "",
+        )
+        try:
+            self._client.create_order(acme_ids, **order_kwargs)
+        except Exception as exc:
+            if "replaces" not in order_kwargs or not _is_replaces_rejection(exc):
+                raise
+            log.warning(
+                "ACME proxy: upstream CA rejected 'replaces' (%s: %s); "
+                "retrying the order without it",
+                type(exc).__name__,
+                exc,
+            )
+            del order_kwargs["replaces"]
+            self._client.create_order(acme_ids, **order_kwargs)
 
     def revoke(
         self,
@@ -511,6 +566,39 @@ class AcmeProxyBackend(CABackend):
             serial_number=serial_hex,
             fingerprint=fingerprint,
         )
+
+
+_HTTP_BAD_REQUEST = 400
+_HTTP_TOO_MANY_REQUESTS = 429
+_HTTP_SERVER_ERROR = 500
+
+
+def _is_replaces_rejection(exc: Exception) -> bool:
+    """Whether *exc* means the upstream refused the order's ``replaces``.
+
+    Covers an ACMEOW ``AcmeConfigurationError`` (no ARI certID could be
+    computed, e.g. the old certificate has no AKI) and an
+    ``AcmeServerError`` with a 4xx status other than 429.  Network
+    errors, rate limits and 5xx responses are not about ``replaces`` and
+    are left to propagate.
+    """
+    try:
+        from acmeow.exceptions import (  # noqa: PLC0415
+            AcmeConfigurationError,
+            AcmeServerError,
+        )
+    except ImportError:
+        return False
+    if isinstance(exc, AcmeConfigurationError):
+        return True
+    if isinstance(exc, AcmeServerError):
+        status = getattr(exc, "status_code", None)
+        return (
+            isinstance(status, int)
+            and _HTTP_BAD_REQUEST <= status < _HTTP_SERVER_ERROR
+            and status != _HTTP_TOO_MANY_REQUESTS
+        )
+    return False
 
 
 def _is_retryable(exc: Exception) -> bool:

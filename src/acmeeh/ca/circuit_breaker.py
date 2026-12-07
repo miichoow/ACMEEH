@@ -26,7 +26,7 @@ import time
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
+from acmeeh.ca.base import CABackend, CAError, IssuedCertificate, call_sign
 
 if TYPE_CHECKING:
     from cryptography import x509
@@ -100,15 +100,18 @@ class CircuitBreakerCABackend(CABackend):
         validity_days: int,
         serial_number: int | None = None,
         ct_submitter=None,
+        replaces: str | None = None,
     ) -> IssuedCertificate:
         self._check_state()
         try:
-            result = self._backend.sign(
+            result = call_sign(
+                self._backend,
                 csr,
                 profile=profile,
                 validity_days=validity_days,
                 serial_number=serial_number,
                 ct_submitter=ct_submitter,
+                replaces=replaces,
             )
             self._on_success()
             return result

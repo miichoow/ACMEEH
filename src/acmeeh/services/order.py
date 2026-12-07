@@ -38,6 +38,7 @@ from acmeeh.logging import security_events
 from acmeeh.models.authorization import Authorization
 from acmeeh.models.challenge import Challenge
 from acmeeh.models.order import Identifier, Order
+from acmeeh.services.renewal_info import find_cert_by_cert_id
 
 if TYPE_CHECKING:
     from pypgkit import Database
@@ -516,8 +517,7 @@ class OrderService:
                 status=500,
             )
 
-        # Look up original certificate by serial (certID format)
-        cert = cert_repo.find_by_serial(replacing_cert_id)
+        cert = find_cert_by_cert_id(cert_repo, replacing_cert_id)
         if cert is None:
             raise AcmeProblem(
                 MALFORMED,
@@ -548,9 +548,12 @@ class OrderService:
             identifiers=identifiers,
         )
 
-        # Set the replaces field on the order
+        # Persist the replaces field so finalization can hand the replaced
+        # certificate to the CA backend.  A deduplicated order that already
+        # replaces something keeps its original value.
         if order.replaces is None:
-            order = replace(order, replaces=replacing_cert_id)
+            updated = self._orders.set_replaces(order.id, replacing_cert_id)
+            order = updated or replace(order, replaces=replacing_cert_id)
 
         return order, authz_ids
 
