@@ -5,7 +5,8 @@ clients talk to ACMEEH normally -- challenges are auto-accepted and
 the CSR is validated then forwarded upstream.
 
 Requires ACMEOW >= 1.1.0 for external CSR support via
-``finalize_order(csr=<bytes>)``.
+``finalize_order(csr=<bytes>)``, and ACMEOW >= 1.3.0 when
+``upstream_profile`` is set.
 """
 
 from __future__ import annotations
@@ -123,6 +124,55 @@ class AcmeProxyBackend(CABackend):
         except Exception as exc:  # noqa: BLE001
             msg = f"Failed to initialise ACMEOW client: {exc}"
             raise CAError(msg, retryable=True) from exc
+
+        try:
+            self._check_upstream_profile()
+        except CAError:
+            # Leave the backend uninitialised so sign() refuses to run
+            # and a later startup_check() re-validates.
+            self._client = None
+            raise
+
+    def _check_upstream_profile(self) -> None:
+        """Ensure the configured upstream profile is offered by the CA.
+
+        Profiles (draft-ietf-acme-profiles) are read from the upstream
+        directory's ``meta.profiles``, which ACMEOW >= 1.3.0 exposes as
+        ``AcmeClient.profiles``.
+
+        Raises
+        ------
+        CAError
+            If ACMEOW is too old, the upstream CA advertises no profiles,
+            or the configured profile is not among them.
+
+        """
+        wanted = self._proxy.upstream_profile
+        if not wanted:
+            return
+
+        available = getattr(self._client, "profiles", None)
+        if not isinstance(available, dict):
+            msg = "ca.acme_proxy.upstream_profile requires ACMEOW >= 1.3.0 (pip install -U acmeow)"
+            raise CAError(msg)
+        if not available:
+            msg = (
+                f"ca.acme_proxy.upstream_profile is '{wanted}' but the upstream CA "
+                f"at {self._proxy.directory_url} advertises no certificate profiles"
+            )
+            raise CAError(msg)
+        if wanted not in available:
+            msg = (
+                f"ca.acme_proxy.upstream_profile '{wanted}' is not offered by the "
+                f"upstream CA; available: {', '.join(sorted(available))}"
+            )
+            raise CAError(msg)
+
+        log.info(
+            "ACME proxy: using upstream certificate profile '%s' (%s)",
+            wanted,
+            available[wanted],
+        )
 
     def _init_acme_client(
         self,
@@ -293,11 +343,17 @@ class AcmeProxyBackend(CABackend):
         ]
 
         # 1. Create order with the upstream CA
+        order_kwargs: dict[str, Any] = {}
+        if self._proxy.upstream_profile:
+            order_kwargs["profile"] = self._proxy.upstream_profile
         log.info(
-            "ACME proxy: creating order for %d identifier(s)",
+            "ACME proxy: creating order for %d identifier(s)%s",
             len(acme_ids),
+            f" with profile '{self._proxy.upstream_profile}'"
+            if self._proxy.upstream_profile
+            else "",
         )
-        self._client.create_order(acme_ids)
+        self._client.create_order(acme_ids, **order_kwargs)
 
         # 2. Complete challenges via the configured handler
         log.info(

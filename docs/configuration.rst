@@ -838,6 +838,14 @@ ca.acme_proxy
        from ``pending`` to ``ready`` after challenge validation. Polled
        every 2 seconds. Increase this if the upstream CA is slow to
        acknowledge authorization results.
+   * - ``upstream_profile``
+     - string
+     - ``null``
+     - Certificate profile requested from the upstream CA
+       (draft-ietf-acme-profiles), e.g. ``tlsserver`` or ``shortlived`` on
+       Let's Encrypt. ``null`` uses the upstream default. Validated at
+       startup against the upstream directory's ``meta.profiles``.
+       Requires ACMEOW >= 1.3.0.
 
 ca.hsm
 ^^^^^^

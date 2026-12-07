@@ -340,7 +340,8 @@
             "verify_ssl":               { "type": "boolean", "default": true },
             "timeout_seconds":          { "$ref": "#/$defs/positive_integer", "default": 300 },
             "max_retries":              { "$ref": "#/$defs/non_negative_integer", "default": 5 },
-            "order_ready_timeout":      { "$ref": "#/$defs/positive_integer", "default": 30 }
+            "order_ready_timeout":      { "$ref": "#/$defs/positive_integer", "default": 30 },
+            "upstream_profile":         { "type": ["string", "null"], "default": null }
           }
         },
         "hsm": {

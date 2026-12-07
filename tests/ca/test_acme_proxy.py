@@ -270,6 +270,92 @@ class TestStartupCheck:
         mock_client.create_account.assert_called_once_with()
 
 
+def _startup_with_profiles(upstream_profile, advertised):
+    """Run startup_check with a mocked client advertising *advertised*."""
+    mock_client = MagicMock()
+    mock_client.profiles = advertised
+    mock_acmeow = MagicMock()
+    mock_acmeow.AcmeClient.return_value = mock_client
+
+    backend = AcmeProxyBackend(
+        _make_ca_settings(_make_proxy_settings(upstream_profile=upstream_profile)),
+    )
+    with (
+        patch("acmeeh.ca.acme_proxy.load_upstream_handler", return_value=MagicMock()),
+        patch("acmeeh.ca.acme_proxy.Path.mkdir"),
+        patch.dict("sys.modules", {"acmeow": mock_acmeow, "acmeow.enums": MagicMock()}),
+    ):
+        backend.startup_check()
+    return backend, mock_client
+
+
+class TestUpstreamProfile:
+    def test_profile_offered_by_upstream(self):
+        backend, client = _startup_with_profiles(
+            "tlsserver",
+            {"classic": "Classic", "tlsserver": "TLS server only"},
+        )
+        assert backend._client is client
+
+    def test_no_profile_configured_skips_check(self):
+        # A client without a usable ``profiles`` attribute (ACMEOW < 1.3)
+        # is fine as long as no profile is configured.
+        backend, client = _startup_with_profiles(None, None)
+        assert backend._client is client
+
+    def test_unknown_profile_raises(self):
+        with pytest.raises(CAError, match="not offered.*available: classic, tlsserver"):
+            _startup_with_profiles("shortlived", {"classic": "", "tlsserver": ""})
+
+    def test_upstream_without_profiles_raises(self):
+        with pytest.raises(CAError, match="advertises no certificate profiles"):
+            _startup_with_profiles("tlsserver", {})
+
+    def test_old_acmeow_raises(self):
+        with pytest.raises(CAError, match=r"ACMEOW >= 1\.3\.0"):
+            _startup_with_profiles("tlsserver", None)
+
+    def test_failed_check_leaves_backend_uninitialised(self):
+        mock_client = MagicMock()
+        mock_client.profiles = {}
+        mock_acmeow = MagicMock()
+        mock_acmeow.AcmeClient.return_value = mock_client
+        backend = AcmeProxyBackend(
+            _make_ca_settings(_make_proxy_settings(upstream_profile="tlsserver")),
+        )
+        with (
+            patch("acmeeh.ca.acme_proxy.load_upstream_handler", return_value=MagicMock()),
+            patch("acmeeh.ca.acme_proxy.Path.mkdir"),
+            patch.dict("sys.modules", {"acmeow": mock_acmeow, "acmeow.enums": MagicMock()}),
+        ):
+            with pytest.raises(CAError):
+                backend.startup_check()
+        assert backend._client is None
+
+    def _signed_backend(self, upstream_profile):
+        cert_pem = _make_self_signed_cert_pem(["example.com"])
+        mock_client = MagicMock()
+        mock_client.get_certificate.return_value = (cert_pem, None)
+        backend = AcmeProxyBackend(
+            _make_ca_settings(_make_proxy_settings(upstream_profile=upstream_profile)),
+        )
+        backend._client = mock_client
+        backend._handler = MagicMock()
+        backend._identifier_cls = MagicMock()
+        backend._challenge_type = "dns-01"
+        return backend, mock_client
+
+    def test_sign_passes_profile_to_create_order(self, profile):
+        backend, client = self._signed_backend("tlsserver")
+        backend.sign(_make_test_csr(["example.com"]), profile=profile, validity_days=90)
+        assert client.create_order.call_args.kwargs == {"profile": "tlsserver"}
+
+    def test_sign_without_profile_omits_kwarg(self, profile):
+        backend, client = self._signed_backend(None)
+        backend.sign(_make_test_csr(["example.com"]), profile=profile, validity_days=90)
+        assert client.create_order.call_args.kwargs == {}
+
+
 # ---------------------------------------------------------------------------
 # Sign tests
 # ---------------------------------------------------------------------------

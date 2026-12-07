@@ -69,9 +69,22 @@ class TestSchemaValidation:
                 "timeout_seconds": 600,
                 "max_retries": 3,
                 "order_ready_timeout": 60,
+                "upstream_profile": "tlsserver",
             }
         )
         validate(instance=cfg, schema=schema)
+
+    def test_upstream_profile_must_be_string_or_null(self, schema):
+        cfg = _minimal_config(
+            acme_proxy={
+                "directory_url": "https://example.com",
+                "email": "admin@example.com",
+                "challenge_handler": "callback_dns",
+                "upstream_profile": 42,
+            }
+        )
+        with pytest.raises(ValidationError):
+            validate(instance=cfg, schema=schema)
 
     def test_order_ready_timeout_must_be_positive(self, schema):
         cfg = _minimal_config(
@@ -162,6 +175,15 @@ class TestSettingsBuilding:
         assert proxy.timeout_seconds == 300
         assert proxy.max_retries == 5
         assert proxy.order_ready_timeout == 30
+        assert proxy.upstream_profile is None
+
+    def test_empty_upstream_profile_is_none(self):
+        data = {
+            "server": {"external_url": "https://acme.example.com"},
+            "database": {"database": "acmeeh", "user": "acmeeh"},
+            "ca": {"acme_proxy": {"upstream_profile": ""}},
+        }
+        assert build_settings(data).ca.acme_proxy.upstream_profile is None
 
     def test_build_acme_proxy_settings_custom(self):
         data = {
@@ -182,6 +204,7 @@ class TestSettingsBuilding:
                     "timeout_seconds": 600,
                     "max_retries": 10,
                     "order_ready_timeout": 60,
+                    "upstream_profile": "shortlived",
                 }
             },
         }
@@ -201,6 +224,7 @@ class TestSettingsBuilding:
         assert proxy.timeout_seconds == 600
         assert proxy.max_retries == 10
         assert proxy.order_ready_timeout == 60
+        assert proxy.upstream_profile == "shortlived"
 
     def test_acme_proxy_settings_frozen(self):
         data = {

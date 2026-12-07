@@ -455,6 +455,7 @@ Configuration
        proxy_url: null                        # optional HTTP proxy
        verify_ssl: true
        timeout_seconds: 300
+       upstream_profile: tlsserver            # optional, needs acmeow >= 1.3.0
 
 .. list-table::
    :header-rows: 1
@@ -504,11 +505,19 @@ Configuration
      - Maximum seconds to wait for the upstream CA to transition an order
        from ``pending`` to ``ready`` after challenge validation (polled
        every 2 s). Increase for CAs with slow authorization processing.
+   * - ``upstream_profile``
+     - ``null``
+     - Certificate profile to request from the upstream CA
+       (draft-ietf-acme-profiles), e.g. ``classic``, ``tlsserver`` or
+       ``shortlived`` on Let's Encrypt. ``null`` uses the upstream default.
+       Checked at startup against the profiles the upstream directory
+       advertises; an unknown name stops the backend from starting.
+       Requires ACMEOW >= 1.3.0.
 
 Behavioral Notes
 ^^^^^^^^^^^^^^^^
 
-- The ``profile`` and ``validity_days`` parameters are accepted by the ``sign()`` method but are ignored --- the upstream CA determines the certificate profile and validity period.
+- The ``profile`` and ``validity_days`` parameters are accepted by the ``sign()`` method but are ignored --- the upstream CA determines the validity period, and the upstream certificate profile comes from ``upstream_profile`` (the same one for every order), not from ACMEEH's ``ca.profiles``.
 - Certificate Transparency logging is handled entirely by the upstream CA, not by ACMEEH.
 - All operations (sign and revoke) are serialized with a thread lock for safety, since the underlying ACME client library is not thread-safe.
 - Revocation is best-effort: failures are logged but do not raise errors back to the caller.
