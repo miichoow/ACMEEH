@@ -1274,6 +1274,15 @@ Key type labels must match exactly what the server derives from the CSR public k
    * - ``Ed448``
      - EdDSA (Curve448)
      - Fixed --- use 0
+   * - ``ML-DSA-44``
+     - ML-DSA, NIST category 2 (post-quantum)
+     - Fixed --- use 0
+   * - ``ML-DSA-65``
+     - ML-DSA, NIST category 3 (post-quantum)
+     - Fixed --- use 0
+   * - ``ML-DSA-87``
+     - ML-DSA, NIST category 5 (post-quantum)
+     - Fixed --- use 0
 
 The ``EC.`` prefix followed by the curve name is required for elliptic curve keys. The curve name
 comes from Python's ``cryptography`` library (e.g., ``secp256r1``, not ``prime256v1``).
@@ -1304,6 +1313,16 @@ These are the only recognized values (case-sensitive):
      - EdDSA Curve25519
    * - ``Ed448``
      - EdDSA Curve448
+   * - ``ML-DSA-44``
+     - ML-DSA-44 (FIPS 204)
+   * - ``ML-DSA-65``
+     - ML-DSA-65 (FIPS 204)
+   * - ``ML-DSA-87``
+     - ML-DSA-87 (FIPS 204)
+
+A profile can only let through what the global policy allows: ML-DSA CSRs must also be listed
+in ``security.allowed_csr_signature_algorithms``, and they must meet
+``security.min_csr_mldsa_parameter_set`` (see the configuration reference).
 
 .. danger::
    **Important**

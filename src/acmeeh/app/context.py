@@ -367,6 +367,7 @@ class Container:
             min_csr_ec_key_size=(settings.security.min_csr_ec_key_size),
             require_csr_profile=(settings.security.require_csr_profile),
             db_pool_max_connections=settings.database.max_connections,
+            min_csr_mldsa_parameter_set=(settings.security.min_csr_mldsa_parameter_set),
         )
         self.key_change_service: KeyChangeService = _KCS(
             self.accounts,

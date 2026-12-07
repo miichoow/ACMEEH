@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, mldsa, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import ExtendedKeyUsageOID, SignatureAlgorithmOID
 
@@ -39,6 +39,18 @@ _SIG_ALG_NAMES: dict[str, str] = {
     SignatureAlgorithmOID.ECDSA_WITH_SHA512.dotted_string: "SHA512withECDSA",
     SignatureAlgorithmOID.ED25519.dotted_string: "Ed25519",
     SignatureAlgorithmOID.ED448.dotted_string: "Ed448",
+    # FIPS 204 ML-DSA (pure mode, RFC 9881). A CSR is self-signed, so the
+    # signature algorithm name is also the key's parameter set.
+    SignatureAlgorithmOID.ML_DSA_44.dotted_string: "ML-DSA-44",
+    SignatureAlgorithmOID.ML_DSA_65.dotted_string: "ML-DSA-65",
+    SignatureAlgorithmOID.ML_DSA_87.dotted_string: "ML-DSA-87",
+}
+
+# ML-DSA parameter set -> NIST PQC security category (FIPS 204 table 1).
+MLDSA_SECURITY_CATEGORY: dict[str, int] = {
+    "ML-DSA-44": 2,
+    "ML-DSA-65": 3,
+    "ML-DSA-87": 5,
 }
 
 # ---------------------------------------------------------------------------
@@ -75,11 +87,25 @@ UNLIMITED = -1
 _MIN_PRINTABLE_ORD = 0x20
 
 
+def mldsa_parameter_set(pub_key: PublicKeyTypes) -> str | None:
+    """Return ``'ML-DSA-44'``, ``'ML-DSA-65'`` or ``'ML-DSA-87'``, or None."""
+    if isinstance(pub_key, mldsa.MLDSA44PublicKey):
+        return "ML-DSA-44"
+    if isinstance(pub_key, mldsa.MLDSA65PublicKey):
+        return "ML-DSA-65"
+    if isinstance(pub_key, mldsa.MLDSA87PublicKey):
+        return "ML-DSA-87"
+    return None
+
+
 def _get_key_type_label(pub_key: PublicKeyTypes) -> str:
     """Return a human-readable key type string.
 
-    Example results: ``'RSA'``, ``'EC.secp256r1'``.
+    Example results: ``'RSA'``, ``'EC.secp256r1'``, ``'ML-DSA-65'``.
     """
+    mldsa_set = mldsa_parameter_set(pub_key)
+    if mldsa_set is not None:
+        return mldsa_set
     if isinstance(pub_key, rsa.RSAPublicKey):
         return "RSA"
     if isinstance(pub_key, ec.EllipticCurvePublicKey):

@@ -171,7 +171,8 @@ Cryptographic policies, rate limiting, and identifier restrictions.
      - ``[SHA256withRSA, SHA384withRSA, SHA512withRSA, SHA256withECDSA, SHA384withECDSA, SHA512withECDSA]``
      - Allowed CSR signature algorithms. Supported values: ``SHA256withRSA``, ``SHA384withRSA``,
        ``SHA512withRSA``, ``SHA256withECDSA``, ``SHA384withECDSA``, ``SHA512withECDSA``,
-       ``Ed25519``, ``Ed448``
+       ``Ed25519``, ``Ed448``, ``ML-DSA-44``, ``ML-DSA-65``, ``ML-DSA-87``.
+       Post-quantum ML-DSA keys are off by default; see :ref:`mldsa-csr-keys`.
    * - ``min_csr_rsa_key_size``
      - integer
      - ``2048``
@@ -180,6 +181,12 @@ Cryptographic policies, rate limiting, and identifier restrictions.
      - integer
      - ``256``
      - Minimum EC key size in CSRs
+   * - ``min_csr_mldsa_parameter_set``
+     - string
+     - ``ML-DSA-44``
+     - Weakest ML-DSA parameter set accepted in CSRs: ``ML-DSA-44`` (NIST category 2),
+       ``ML-DSA-65`` (category 3) or ``ML-DSA-87`` (category 5). Only applies to ML-DSA
+       algorithms you have added to ``allowed_csr_signature_algorithms``.
    * - ``hsts_max_age_seconds``
      - integer
      - ``63072000``
@@ -188,6 +195,46 @@ Cryptographic policies, rate limiting, and identifier restrictions.
      - boolean
      - ``false``
      - Require every account to have a CSR profile assigned before certificate finalization. See :ref:`csr-profile-enforcement`.
+
+.. _mldsa-csr-keys:
+
+Post-quantum CSR keys (ML-DSA)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+ACMEEH accepts CSRs whose key is ML-DSA (FIPS 204, X.509 encoding per RFC 9881). This needs
+``cryptography`` 51 or later, which ACMEEH now requires. It is opt-in: the default
+``allowed_csr_signature_algorithms`` does not list any ML-DSA parameter set, so such CSRs are
+rejected with ``badCSR`` until you add them. A CSR is signed by its own key, so its signature
+algorithm name is also the key's parameter set.
+
+.. code-block:: yaml
+
+   security:
+     allowed_csr_signature_algorithms:
+       - SHA256withRSA
+       - SHA384withRSA
+       - SHA256withECDSA
+       - SHA384withECDSA
+       - ML-DSA-65
+       - ML-DSA-87
+     min_csr_mldsa_parameter_set: ML-DSA-65   # reject ML-DSA-44
+
+CSR profiles can restrict this further per account with the ``ML-DSA-44``, ``ML-DSA-65`` and
+``ML-DSA-87`` labels in ``authorized_keys`` (size ``0``, the sizes are fixed) and
+``authorized_signature_algorithms``. See the admin guide.
+
+Things to know before enabling it:
+
+* Only the *subject* key is post-quantum. The ``internal`` and ``hsm`` backends still sign the
+  certificate with their RSA or EC CA key, so the chain is not post-quantum.
+* ML-DSA keys sign only. RFC 9881 forbids ``key_encipherment``, ``data_encipherment`` and
+  ``key_agreement`` in their certificates, and the default CA profile sets
+  ``key_encipherment``. Issue ML-DSA certificates from a profile whose ``key_usages`` is
+  ``[digital_signature]`` (see ``ca.profiles``).
+* TLS clients must support ML-DSA certificates (for example OpenSSL 3.5 or later). Mainstream
+  browsers do not yet.
+* The ``acme_proxy`` backend forwards the CSR to the upstream CA, which will reject it unless it
+  issues ML-DSA certificates itself.
 
 security.rate_limits
 ^^^^^^^^^^^^^^^^^^^^

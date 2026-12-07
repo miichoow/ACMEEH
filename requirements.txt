@@ -4,7 +4,7 @@
 
 # Core
 Flask>=3.1,<4
-cryptography>=46,<48
+cryptography>=51,<53
 Jinja2>=3.1,<4
 dnspython>=2.8,<3
 

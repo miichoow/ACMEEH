@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "flask>=3.1,<4",
-    "cryptography>=46,<48",
+    "cryptography>=51,<53",
     "dnspython>=2.8,<3",
     "jinja2>=3.1,<4",
     "psycopg[binary]>=3.3,<4",

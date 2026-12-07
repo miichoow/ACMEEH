@@ -119,6 +119,11 @@
           "minimum": 224,
           "default": 256
         },
+        "min_csr_mldsa_parameter_set": {
+          "type": "string",
+          "enum": ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"],
+          "default": "ML-DSA-44"
+        },
         "hsts_max_age_seconds": { "$ref": "#/$defs/non_negative_integer", "default": 63072000 },
         "require_csr_profile": { "type": "boolean", "default": false },
         "rate_limits": {

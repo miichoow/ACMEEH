@@ -77,6 +77,7 @@ class CertificateService:
         min_csr_ec_key_size: int = 256,
         require_csr_profile: bool = False,
         db_pool_max_connections: int | None = None,
+        min_csr_mldsa_parameter_set: str = "ML-DSA-44",
     ) -> None:
         """Initialize the certificate service.
 
@@ -116,6 +117,9 @@ class CertificateService:
         db_pool_max_connections:
             Maximum number of database pool connections for concurrent
             signing operations.
+        min_csr_mldsa_parameter_set:
+            Weakest ML-DSA parameter set accepted for CSR keys
+            (``ML-DSA-44``, ``ML-DSA-65`` or ``ML-DSA-87``).
 
         """
         self._certs = certificate_repo
@@ -134,6 +138,7 @@ class CertificateService:
         self._min_csr_ec_key_size = min_csr_ec_key_size
         self._require_csr_profile = require_csr_profile
         self._db_pool_max_connections = db_pool_max_connections
+        self._min_csr_mldsa_parameter_set = min_csr_mldsa_parameter_set
 
     def finalize_order(  # noqa: C901, PLR0912, PLR0915
         self,
@@ -922,6 +927,32 @@ class CertificateService:
                 reason_msg = (
                     f"EC key size {key_bits} bits is below minimum {self._min_csr_ec_key_size}"
                 )
+                self._orders.transition_status(
+                    order_id,
+                    OrderStatus.PROCESSING,
+                    OrderStatus.INVALID,
+                    error={
+                        "type": ("urn:ietf:params:acme:error:badCSR"),
+                        "detail": reason_msg,
+                    },
+                )
+                security_events.csr_rejected(
+                    account_id,
+                    reason_msg,
+                )
+                raise AcmeProblem(BAD_CSR, reason_msg)
+        else:
+            from acmeeh.services.csr_validator import (  # noqa: PLC0415
+                MLDSA_SECURITY_CATEGORY,
+                mldsa_parameter_set,
+            )
+
+            param_set = mldsa_parameter_set(pub_key)
+            if param_set is None:
+                return
+            minimum = self._min_csr_mldsa_parameter_set
+            if MLDSA_SECURITY_CATEGORY[param_set] < MLDSA_SECURITY_CATEGORY[minimum]:
+                reason_msg = f"{param_set} key is below minimum parameter set {minimum}"
                 self._orders.transition_status(
                     order_id,
                     OrderStatus.PROCESSING,

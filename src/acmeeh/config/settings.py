@@ -193,6 +193,7 @@ class SecuritySettings:
     min_csr_ec_key_size: int
     hsts_max_age_seconds: int
     require_csr_profile: bool
+    min_csr_mldsa_parameter_set: str = "ML-DSA-44"
 
 
 def _build_security(data: dict | None) -> SecuritySettings:
@@ -222,6 +223,7 @@ def _build_security(data: dict | None) -> SecuritySettings:
         min_csr_ec_key_size=d.get("min_csr_ec_key_size", 256),
         hsts_max_age_seconds=d.get("hsts_max_age_seconds", 63072000),
         require_csr_profile=d.get("require_csr_profile", False),
+        min_csr_mldsa_parameter_set=d.get("min_csr_mldsa_parameter_set", "ML-DSA-44"),
     )
 
 
