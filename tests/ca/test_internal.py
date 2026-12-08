@@ -772,3 +772,81 @@ class TestProperties:
 
     def test_root_key_after_load(self, loaded_backend: InternalCABackend) -> None:
         assert loaded_backend.root_key is not None
+
+
+# ---------------------------------------------------------------------------
+# Tests: defensive guards and error wrapping in the signing path
+# ---------------------------------------------------------------------------
+
+
+class TestSigningGuards:
+    """Guards that protect against signing with a partially loaded CA."""
+
+    def test_sign_without_root_cert(self, loaded_backend: InternalCABackend) -> None:
+        loaded_backend._root_cert = None
+        with (
+            patch.object(loaded_backend, "_ensure_loaded"),
+            pytest.raises(CAError, match="Root certificate not loaded"),
+        ):
+            loaded_backend.sign(_make_csr_dns(), profile=_default_profile(), validity_days=30)
+
+    def test_sign_without_root_key(self, loaded_backend: InternalCABackend) -> None:
+        loaded_backend._root_key = None
+        with (
+            patch.object(loaded_backend, "_ensure_loaded"),
+            pytest.raises(CAError, match="Root private key not loaded"),
+        ):
+            loaded_backend.sign(_make_csr_dns(), profile=_default_profile(), validity_days=30)
+
+    def test_san_without_dns_or_ip(self, loaded_backend: InternalCABackend) -> None:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        csr = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mail")]))
+            .add_extension(
+                x509.SubjectAlternativeName([x509.RFC822Name("user@example.com")]),
+                critical=False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        with pytest.raises(CAError, match="no DNS names or IP addresses"):
+            loaded_backend.sign(csr, profile=_default_profile(), validity_days=30)
+
+    def test_unexpected_signing_error_is_wrapped(self, loaded_backend: InternalCABackend) -> None:
+        with (
+            patch.object(loaded_backend, "_build_cert_base", side_effect=ValueError("bad ext")),
+            pytest.raises(CAError, match="Failed to build/sign certificate: bad ext") as exc_info,
+        ):
+            loaded_backend.sign(_make_csr_dns(), profile=_default_profile(), validity_days=30)
+        assert exc_info.value.retryable is False
+
+    def test_ca_error_from_builder_propagates_unchanged(
+        self, loaded_backend: InternalCABackend
+    ) -> None:
+        original = CAError("profile violation")
+        with (
+            patch.object(loaded_backend, "_build_cert_base", side_effect=original),
+            pytest.raises(CAError) as exc_info,
+        ):
+            loaded_backend.sign(_make_csr_dns(), profile=_default_profile(), validity_days=30)
+        assert exc_info.value is original
+
+    def test_build_issued_certificate_without_root_cert(
+        self, loaded_backend: InternalCABackend
+    ) -> None:
+        cert = loaded_backend.root_cert
+        loaded_backend._root_cert = None
+        with pytest.raises(CAError, match="Root certificate not loaded"):
+            loaded_backend._build_issued_certificate(cert, 1, "cn", 30)
+
+    def test_build_cert_base_without_root_cert(self, loaded_backend: InternalCABackend) -> None:
+        loaded_backend._root_cert = None
+        with pytest.raises(CAError, match="Root certificate not loaded"):
+            loaded_backend._build_cert_base(
+                *([None] * 7),
+            )
+
+    def test_sign_with_ct_without_root_key(self, loaded_backend: InternalCABackend) -> None:
+        loaded_backend._root_key = None
+        with pytest.raises(CAError, match="Root private key not loaded"):
+            loaded_backend._sign_with_ct(*([None] * 5))

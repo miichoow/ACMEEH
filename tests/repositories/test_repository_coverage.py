@@ -774,6 +774,28 @@ class TestOrderRepository:
         )
 
     @patch("acmeeh.repositories.order.Database")
+    def test_set_replaces_updates_order(self, MockDB):
+        db = MockDB.get_instance.return_value
+        order_id = _uuid()
+        db.fetch_one.return_value = _order_row(id=order_id, replaces="aki.serial")
+        repo = self._make_repo(db)
+
+        order = repo.set_replaces(order_id, "aki.serial")
+
+        assert order is not None
+        assert order.id == order_id
+        sql, params = db.fetch_one.call_args.args
+        assert "replaces IS NULL" in sql
+        assert params == ("aki.serial", order_id)
+
+    @patch("acmeeh.repositories.order.Database")
+    def test_set_replaces_already_set_returns_none(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_one.return_value = None
+        repo = self._make_repo(db)
+        assert repo.set_replaces(_uuid(), "aki.serial") is None
+
+    @patch("acmeeh.repositories.order.Database")
     def test_find_by_account_paginated_no_cursor(self, MockDB):
         db = MockDB.get_instance.return_value
         db.fetch_all.return_value = [_order_row()]
