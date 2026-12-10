@@ -111,19 +111,22 @@ class AccountService:
             # Sync EAB-linked permissions on every returning registration
             # (handles linkage added/changed after initial account creation)
             if eab_payload is not None and self._eab_repo is not None:
-                try:
-                    eab_kid_existing = self._extract_eab_kid(eab_payload)
-                    if eab_kid_existing:
-                        self._eab_repo.bind_account(
-                            eab_kid_existing,
-                            existing.id,
-                        )
-                except Exception:  # noqa: BLE001
-                    log.debug(
-                        "EAB bind skipped for account %s",
-                        existing.id,
-                        exc_info=True,
+                # The binding must be cryptographically verified and must
+                # belong to the credential the account was registered
+                # with; otherwise any account could attach itself to
+                # another team's EAB (and inherit its grants).
+                cred = self._parse_and_verify_eab(
+                    eab_payload,
+                    jwk,
+                    allow_used=True,
+                )
+                if cred.id != existing.eab_credential_id:
+                    raise AcmeProblem(
+                        UNAUTHORIZED,
+                        "Account is not bound to this EAB credential",
                     )
+                if self._eab_reusable:
+                    self._eab_repo.bind_account(cred.kid, existing.id)
             # Always sync EAB→account linkage by account_id so that
             # profiles/identifiers added to the EAB after registration
             # are picked up without requiring a new newAccount call.
@@ -267,8 +270,13 @@ class AccountService:
         self,
         eab_payload: dict[str, Any],
         jwk: dict[str, Any],
+        *,
+        allow_used: bool = False,
     ) -> Any:  # noqa: ANN401
         """Parse the EAB protected header and verify the HMAC binding.
+
+        With *allow_used* an already-consumed single-use credential is
+        accepted (an existing account re-presenting its own binding).
 
         Returns the verified :class:`EabCredential` on success so the
         caller can record its ``id`` on the new account.
@@ -318,25 +326,12 @@ class AccountService:
                 UNAUTHORIZED,
                 "EAB credential has been revoked",
             )
-        if cred.used and not self._eab_reusable:
+        if cred.used and not self._eab_reusable and not allow_used:
             raise AcmeProblem(
                 UNAUTHORIZED,
                 "EAB credential has already been used",
             )
         return cred
-
-    @staticmethod
-    def _extract_eab_kid(eab_payload: dict[str, Any]) -> str | None:
-        """Extract the kid from an EAB payload without full verification."""
-        try:
-            inner_header = json.loads(
-                base64.urlsafe_b64decode(
-                    eab_payload.get("protected", "") + "==",
-                ),
-            )
-            return inner_header.get("kid") or None
-        except (ValueError, json.JSONDecodeError):
-            return None
 
     def _notify_registration_failure(
         self,

@@ -556,3 +556,86 @@ class TestEabReusable:
         with pytest.raises(AcmeProblem) as exc_info:
             service.create_or_find(jwk, tos_agreed=True, eab_payload=eab_payload)
         assert "revoked" in exc_info.value.detail.lower()
+
+
+# ---------------------------------------------------------------------------
+# Existing account re-presenting an EAB (BUG-051)
+# ---------------------------------------------------------------------------
+
+
+class TestExistingAccountEab:
+    """An existing account must prove the EAB and own it."""
+
+    @staticmethod
+    def _service(eab_repo, accounts, *, reusable=False):
+        return AccountService(
+            account_repo=accounts,
+            contact_repo=StubContactRepo(),
+            email_settings=FakeEmailSettings(),
+            tos_settings=FakeTosSettings(),
+            eab_repo=eab_repo,
+            eab_required=True,
+            eab_reusable=reusable,
+        )
+
+    def _register(self, reusable=False):
+        _, jwk = _make_ec_jwk()
+        key_a = _make_hmac_key()
+        key_b = _make_hmac_key()
+        eab_repo = StubEabRepo()
+        cred_a = FakeEabCredential(id=uuid4(), kid="kid-a", hmac_key=key_a)
+        cred_b = FakeEabCredential(id=uuid4(), kid="kid-b", hmac_key=key_b)
+        eab_repo.add(cred_a)
+        eab_repo.add(cred_b)
+        accounts = StubAccountRepo()
+        service = self._service(eab_repo, accounts, reusable=reusable)
+        account, _, created = service.create_or_find(
+            jwk,
+            tos_agreed=True,
+            eab_payload=_make_eab_jws("kid-a", key_a, jwk),
+        )
+        assert created is True
+        return service, jwk, eab_repo, cred_a, cred_b, key_a, key_b, account
+
+    def test_forged_hmac_for_foreign_kid_is_rejected(self):
+        service, jwk, eab_repo, _, cred_b, _, _, _ = self._register()
+        forged = _make_eab_jws("kid-b", _make_hmac_key(), jwk)
+        with pytest.raises(AcmeProblem):
+            service.create_or_find(jwk, tos_agreed=True, eab_payload=forged)
+        assert cred_b.account_id is None
+
+    def test_valid_foreign_eab_is_refused_and_not_rebound(self):
+        service, jwk, eab_repo, _, cred_b, _, key_b, _ = self._register()
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.create_or_find(
+                jwk,
+                tos_agreed=True,
+                eab_payload=_make_eab_jws("kid-b", key_b, jwk),
+            )
+        assert "not bound" in exc_info.value.detail
+        assert cred_b.account_id is None
+
+    def test_own_used_eab_is_accepted(self):
+        service, jwk, _, _, _, key_a, _, account = self._register()
+        found, _, created = service.create_or_find(
+            jwk,
+            tos_agreed=True,
+            eab_payload=_make_eab_jws("kid-a", key_a, jwk),
+        )
+        assert created is False
+        assert found.id == account.id
+
+    def test_reusable_own_eab_rebinds_pointer(self):
+        service, jwk, _, cred_a, _, key_a, _, account = self._register(reusable=True)
+        cred_a.account_id = None
+        service.create_or_find(
+            jwk,
+            tos_agreed=True,
+            eab_payload=_make_eab_jws("kid-a", key_a, jwk),
+        )
+        assert cred_a.account_id == account.id
+
+    def test_existing_account_without_payload_still_works(self):
+        service, jwk, *_ = self._register()
+        _, _, created = service.create_or_find(jwk, tos_agreed=True)
+        assert created is False
