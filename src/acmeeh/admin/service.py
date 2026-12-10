@@ -152,11 +152,7 @@ class AdminUserService:
             ip_address=ip_address,
         )
 
-        self._send_password_email(
-            NotificationType.ADMIN_USER_CREATED,
-            user,
-            plain_password,
-        )
+        self._send_password_email(NotificationType.ADMIN_USER_CREATED, user)
 
         return user, plain_password
 
@@ -302,11 +298,7 @@ class AdminUserService:
             ip_address=ip_address,
         )
 
-        self._send_password_email(
-            NotificationType.ADMIN_PASSWORD_RESET,
-            updated_user,
-            plain_password,
-        )
+        self._send_password_email(NotificationType.ADMIN_PASSWORD_RESET, updated_user)
 
         return updated_user, plain_password
 
@@ -368,11 +360,7 @@ class AdminUserService:
             details={"email": email},
         )
 
-        self._send_password_email(
-            NotificationType.ADMIN_USER_CREATED,
-            user,
-            plain_password,
-        )
+        self._send_password_email(NotificationType.ADMIN_USER_CREATED, user)
 
         return plain_password
 
@@ -1759,9 +1747,13 @@ class AdminUserService:
         self,
         notification_type: NotificationType,
         user: AdminUser,
-        plain_password: str,
     ) -> None:
-        """Send a password notification email to the user."""
+        """Tell the user that an admin account was created / its password reset.
+
+        The password itself is never e-mailed (and therefore never stored in
+        ``notifications.body``): the administrator who triggered the operation
+        receives it in the API response and hands it over out of band.
+        """
         if self._notifications is None:
             return
         try:
@@ -1771,7 +1763,6 @@ class AdminUserService:
                 context={
                     "username": user.username,
                     "email": user.email,
-                    "password": plain_password,
                     "role": user.role.value,
                 },
                 explicit_recipients=[user.email],

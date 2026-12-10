@@ -690,3 +690,19 @@ $$;
 INSERT INTO schema_migrations (version)
 VALUES ('011_admin_password_changed_at')
 ON CONFLICT (version) DO NOTHING;
+
+-- =========================================================================
+-- Purge clear-text admin passwords from stored notifications
+-- =========================================================================
+-- Older versions rendered the generated admin password into the e-mail body
+-- (and therefore into ``notifications.body``).  Templates no longer contain
+-- it; scrub the rows written by those versions.
+-- =========================================================================
+UPDATE notifications
+   SET body = '<p>[content removed: contained a credential]</p>'
+ WHERE notification_type IN ('admin_user_created', 'admin_password_reset')
+   AND body LIKE '%<code>%';
+
+INSERT INTO schema_migrations (version)
+VALUES ('012_purge_admin_password_notifications')
+ON CONFLICT (version) DO NOTHING;

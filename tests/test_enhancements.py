@@ -831,3 +831,15 @@ class TestSchemaAdditions:
         )
         schema = schema_path.read_text(encoding="utf-8")
         assert "certificate_expiration_notices" in schema
+
+
+class TestSchemaPurgesAdminPasswords:
+    def test_migration_scrubs_credential_notifications(self):
+        from pathlib import Path
+
+        sql = (
+            Path(__file__).resolve().parent.parent / "src" / "acmeeh" / "db" / "schema.sql"
+        ).read_text(encoding="utf-8")
+        assert "012_purge_admin_password_notifications" in sql
+        assert "admin_user_created" in sql
+        assert "admin_password_reset" in sql

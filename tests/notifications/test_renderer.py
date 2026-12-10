@@ -171,3 +171,28 @@ class TestTemplateRendererRender:
         assert len(result) == 2
         assert result[0] == "Subject"
         assert result[1] == "Body"
+
+
+class TestAdminNotificationsContainNoSecret:
+    """The generated admin password must never be rendered into an e-mail (BUG-028)."""
+
+    @pytest.mark.parametrize("notification_type", ["admin_user_created", "admin_password_reset"])
+    def test_password_not_rendered(self, notification_type):
+        from acmeeh.core.types import NotificationType
+        from acmeeh.notifications.renderer import TemplateRenderer
+
+        renderer = TemplateRenderer(None)
+        _, body = renderer.render(
+            NotificationType(notification_type),
+            {
+                "username": "jdoe",
+                "email": "jdoe@example.com",
+                "role": "admin",
+                "password": "S3cr3t-Pa55w0rd",
+                "server_url": "https://acme.example.com",
+                "timestamp": "now",
+            },
+        )
+        assert "S3cr3t-Pa55w0rd" not in body
+        assert "<code>" not in body
+        assert "jdoe" in body
