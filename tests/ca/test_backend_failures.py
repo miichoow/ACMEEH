@@ -130,7 +130,8 @@ class TestCABackendTransientFailure:
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, _build_csr_der(), order.account_id)
 
-        assert exc_info.value.status == 500
+        assert exc_info.value.status == 503
+        assert exc_info.value.extra_headers["Retry-After"] == "30"
 
         # Order should have been transitioned to INVALID
         order_repo.transition_status.assert_any_call(
@@ -155,13 +156,20 @@ class TestCABackendTransientFailure:
             retryable=True,
         )
 
-        svc, *_ = _make_service(ca_backend, order=order)
+        svc, order_repo, *_ = _make_service(ca_backend, order=order)
 
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, _build_csr_der(), order.account_id)
 
-        assert "Certificate signing failed" in exc_info.value.detail
-        assert "PKCS#11 session expired on slot 3" in exc_info.value.detail
+        # Upstream internals are not leaked in the HTTP response ...
+        assert "PKCS#11" not in exc_info.value.detail
+        # ... but the detail is kept on the invalidated order.
+        error = next(
+            c.kwargs["error"]
+            for c in order_repo.transition_status.call_args_list
+            if c.kwargs.get("error")
+        )
+        assert "PKCS#11 session expired on slot 3" in error["detail"]
 
 
 class TestCABackendPermanentFailure:
@@ -178,8 +186,10 @@ class TestCABackendPermanentFailure:
 
         svc, order_repo, *_ = _make_service(ca_backend, order=order)
 
-        with pytest.raises(AcmeProblem):
-            svc.finalize_order(order.id, _build_csr_der(), order.account_id)
+        # A permanent CA failure is reported as an ``invalid`` order (HTTP 200),
+        # not as an HTTP 500.
+        result = svc.finalize_order(order.id, _build_csr_der(), order.account_id)
+        assert result is order_repo.find_by_id.return_value
 
         order_repo.transition_status.assert_any_call(
             order.id,
@@ -233,8 +243,7 @@ class TestCABackendNotification:
             notification_service=notifier,
         )
 
-        with pytest.raises(AcmeProblem):
-            svc.finalize_order(order.id, _build_csr_der(), order.account_id)
+        svc.finalize_order(order.id, _build_csr_der(), order.account_id)
 
         notifier.notify.assert_called_once()
         call_args = notifier.notify.call_args

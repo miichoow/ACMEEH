@@ -1,0 +1,299 @@
+"""CertificateService must verify what the CA backend returns (and the CSR SAN types)."""
+
+from __future__ import annotations
+
+import ipaddress
+from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+from acmeeh.app.errors import BAD_CSR, AcmeProblem
+from acmeeh.ca.base import CAError, IssuedCertificate
+from acmeeh.core.types import IdentifierType, OrderStatus
+from acmeeh.models.order import Identifier, Order
+from acmeeh.services.certificate import CertificateService
+
+
+def _key():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def _csr(key, sans):
+    builder = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")])
+    )
+    builder = builder.add_extension(x509.SubjectAlternativeName(sans), critical=False)
+    return builder.sign(key, hashes.SHA256())
+
+
+def _csr_der(csr):
+    return csr.public_bytes(serialization.Encoding.DER)
+
+
+def _leaf(public_key, sans, *, not_before=None, not_after=None, signer=None):
+    now = datetime.now(UTC)
+    signer = signer or _key()
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ca")]))
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(not_before or now - timedelta(minutes=1))
+        .not_valid_after(not_after or now + timedelta(days=30))
+    )
+    if sans is not None:
+        builder = builder.add_extension(x509.SubjectAlternativeName(sans), critical=False)
+    return builder.sign(signer, hashes.SHA256())
+
+
+def _issued(cert):
+    return IssuedCertificate(
+        pem_chain=cert.public_bytes(serialization.Encoding.PEM).decode(),
+        not_before=cert.not_valid_before_utc,
+        not_after=cert.not_valid_after_utc,
+        serial_number="aa",
+        fingerprint="bb",
+    )
+
+
+def _order(identifiers=None, status=OrderStatus.PROCESSING):
+    return Order(
+        id=uuid4(),
+        account_id=uuid4(),
+        status=status,
+        identifiers=identifiers or (Identifier(type=IdentifierType.DNS, value="example.com"),),
+        identifiers_hash="h",
+        expires=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+def _service(backend=None):
+    backend = backend or MagicMock()
+    backend.deferred = False
+    order_repo = MagicMock()
+    cert_repo = MagicMock()
+    cert_repo.next_serial.return_value = 1
+    cert_repo._entity_to_row.return_value = {}
+    ca_settings = MagicMock()
+    ca_settings.profiles = {"default": MagicMock(validity_days=90, max_validity_days=None)}
+    ca_settings.default_validity_days = 90
+    ca_settings.max_validity_days = 825
+    ca_settings.internal.serial_source = "random"
+    svc = CertificateService(
+        certificate_repo=cert_repo,
+        order_repo=order_repo,
+        ca_settings=ca_settings,
+        ca_backend=backend,
+        db=MagicMock(),
+    )
+    return svc, order_repo, backend
+
+
+class TestVerifyIssuedCertificate:
+    def _verify(self, csr, order, cert):
+        svc, *_ = _service()
+        svc._verify_issued_certificate(csr, order, _issued(cert))
+
+    def test_valid_certificate_passes(self):
+        key = _key()
+        csr = _csr(
+            key, [x509.DNSName("example.com"), x509.IPAddress(ipaddress.ip_address("10.0.0.1"))]
+        )
+        order = _order(
+            (
+                Identifier(type=IdentifierType.DNS, value="Example.com"),
+                Identifier(type=IdentifierType.IP, value="10.0.0.1"),
+            )
+        )
+        cert = _leaf(
+            key.public_key(),
+            [x509.DNSName("example.COM"), x509.IPAddress(ipaddress.ip_address("10.0.0.1"))],
+        )
+        self._verify(csr, order, cert)
+
+    def test_unparseable_chain(self):
+        svc, *_ = _service()
+        bad = IssuedCertificate(
+            pem_chain="not a pem",
+            not_before=datetime.now(UTC),
+            not_after=datetime.now(UTC),
+            serial_number="a",
+            fingerprint="b",
+        )
+        with pytest.raises(CAError, match="unparseable"):
+            svc._verify_issued_certificate(
+                _csr(_key(), [x509.DNSName("example.com")]), _order(), bad
+            )
+
+    def test_other_public_key_rejected(self):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        cert = _leaf(_key().public_key(), [x509.DNSName("example.com")])
+        with pytest.raises(CAError, match="different public key"):
+            self._verify(csr, _order(), cert)
+
+    @pytest.mark.parametrize(
+        "sans",
+        [
+            [x509.DNSName("example.com"), x509.DNSName("evil.example")],
+            [x509.DNSName("other.example")],
+            [x509.DNSName("example.com"), x509.RFC822Name("a@example.com")],
+            None,
+        ],
+    )
+    def test_san_mismatch_rejected(self, sans):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        cert = _leaf(key.public_key(), sans)
+        with pytest.raises(CAError, match="SANs differ"):
+            self._verify(csr, _order(), cert)
+
+    def test_expired_rejected(self):
+        key = _key()
+        now = datetime.now(UTC)
+        cert = _leaf(
+            key.public_key(),
+            [x509.DNSName("example.com")],
+            not_before=now - timedelta(days=10),
+            not_after=now - timedelta(days=1),
+        )
+        with pytest.raises(CAError, match="expired"):
+            self._verify(_csr(key, [x509.DNSName("example.com")]), _order(), cert)
+
+    def test_not_yet_valid_rejected_beyond_skew(self):
+        key = _key()
+        now = datetime.now(UTC)
+        cert = _leaf(
+            key.public_key(),
+            [x509.DNSName("example.com")],
+            not_before=now + timedelta(hours=1),
+            not_after=now + timedelta(days=30),
+        )
+        with pytest.raises(CAError, match="not yet valid"):
+            self._verify(_csr(key, [x509.DNSName("example.com")]), _order(), cert)
+
+    def test_small_forward_skew_tolerated(self):
+        key = _key()
+        now = datetime.now(UTC)
+        cert = _leaf(
+            key.public_key(),
+            [x509.DNSName("example.com")],
+            not_before=now + timedelta(seconds=60),
+            not_after=now + timedelta(days=30),
+        )
+        self._verify(_csr(key, [x509.DNSName("example.com")]), _order(), cert)
+
+
+class TestFinalizeRejectsBadBackendOutput:
+    def _finalize(self, make_cert):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        backend = MagicMock()
+        backend.sign.return_value = _issued(make_cert(key))
+        svc, order_repo, backend = _service(backend)
+        order = _order(status=OrderStatus.READY)
+        order_repo.find_by_id.return_value = order
+        order_repo.transition_status.return_value = _order(status=OrderStatus.PROCESSING)
+        result = svc.finalize_order(order.id, _csr_der(csr), order.account_id)
+        return result, order_repo
+
+    def test_foreign_key_invalidates_order(self):
+        result, order_repo = self._finalize(
+            lambda key: _leaf(_key().public_key(), [x509.DNSName("example.com")])
+        )
+        assert result is order_repo.find_by_id.return_value
+        statuses = [c.args[2] for c in order_repo.transition_status.call_args_list]
+        assert OrderStatus.INVALID in statuses
+
+    def test_foreign_san_invalidates_order(self):
+        _, order_repo = self._finalize(
+            lambda key: _leaf(key.public_key(), [x509.DNSName("other.example")])
+        )
+        statuses = [c.args[2] for c in order_repo.transition_status.call_args_list]
+        assert OrderStatus.INVALID in statuses
+
+
+class TestUniqueViolation:
+    def test_duplicate_serial_invalidates_order(self):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        backend = MagicMock()
+        backend.sign.return_value = _issued(_leaf(key.public_key(), [x509.DNSName("example.com")]))
+        svc, order_repo, backend = _service(backend)
+        order = _order(status=OrderStatus.READY)
+        order_repo.find_by_id.return_value = order
+        order_repo.transition_status.return_value = _order(status=OrderStatus.PROCESSING)
+
+        class UniqueViolation(Exception):
+            pass
+
+        uow = MagicMock()
+        uow.__enter__.side_effect = UniqueViolation("duplicate key")
+        with patch("acmeeh.services.certificate.UnitOfWork", return_value=uow):
+            result = svc.finalize_order(order.id, _csr_der(csr), order.account_id)
+
+        assert result is order
+        last = order_repo.transition_status.call_args
+        assert last.args[2] == OrderStatus.INVALID
+        assert "duplicate" in last.kwargs["error"]["detail"]
+
+    def test_other_database_errors_propagate(self):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        backend = MagicMock()
+        backend.sign.return_value = _issued(_leaf(key.public_key(), [x509.DNSName("example.com")]))
+        svc, order_repo, backend = _service(backend)
+        order = _order(status=OrderStatus.READY)
+        order_repo.find_by_id.return_value = order
+        order_repo.transition_status.return_value = _order(status=OrderStatus.PROCESSING)
+        uow = MagicMock()
+        uow.__enter__.side_effect = RuntimeError("db down")
+        with (
+            patch("acmeeh.services.certificate.UnitOfWork", return_value=uow),
+            pytest.raises(RuntimeError),
+        ):
+            svc.finalize_order(order.id, _csr_der(csr), order.account_id)
+
+    def test_deferred_backend_returns_original_order(self):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com")])
+        backend = MagicMock()
+        backend.sign.return_value = _issued(_leaf(key.public_key(), [x509.DNSName("example.com")]))
+        svc, order_repo, backend = _service(backend)
+        backend.deferred = True
+        order = _order(status=OrderStatus.PROCESSING)
+
+        class UniqueViolation(Exception):
+            pass
+
+        uow = MagicMock()
+        uow.__enter__.side_effect = UniqueViolation("dup")
+        with patch("acmeeh.services.certificate.UnitOfWork", return_value=uow):
+            result = svc._complete_signing(order, csr, MagicMock(), 90, 1, "pk", ["example.com"])
+        assert result is order
+
+
+class TestCsrSanTypes:
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            x509.RFC822Name("a@example.com"),
+            x509.UniformResourceIdentifier("https://evil.example/"),
+            x509.RegisteredID(x509.ObjectIdentifier("1.2.3.4")),
+        ],
+    )
+    def test_non_dns_san_rejected(self, extra):
+        key = _key()
+        csr = _csr(key, [x509.DNSName("example.com"), extra])
+        svc, *_ = _service()
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc._validate_csr_identifiers(csr, _order())
+        assert exc_info.value.error_type == BAD_CSR
+        assert "unsupported SAN types" in exc_info.value.detail

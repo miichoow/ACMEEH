@@ -186,6 +186,10 @@ def _build_csr(private_key, domains: list[str]) -> x509.CertificateSigningReques
     return builder.sign(private_key, hashes.SHA256())
 
 
+def _pem(der: bytes) -> str:
+    return x509.load_der_x509_certificate(der).public_bytes(serialization.Encoding.PEM).decode()
+
+
 def _csr_der(csr: x509.CertificateSigningRequest) -> bytes:
     return csr.public_bytes(serialization.Encoding.DER)
 
@@ -1616,6 +1620,7 @@ class TestFinalizeOrderCASigningFailure:
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, _csr_der(csr), account_id)
         assert SERVER_INTERNAL in exc_info.value.error_type
+        assert exc_info.value.status == 503
 
         # Verify order transitioned to INVALID
         transition_calls = cert_order_repo.transition_status.call_args_list
@@ -1686,6 +1691,13 @@ class TestFinalizeOrderSuccessPath:
 
         key = _gen_ec_key()
         csr = _build_csr(key, ["example.com"])
+        ca_backend.sign.return_value = IssuedCertificate(
+            pem_chain=_pem(_build_self_signed_cert(key, ["example.com"])),
+            not_before=datetime.now(UTC),
+            not_after=datetime.now(UTC) + timedelta(days=90),
+            serial_number="AABB0011",
+            fingerprint="deadbeefcafe",
+        )
 
         # Mock UnitOfWork
         uow_mock = MagicMock()
@@ -2684,9 +2696,10 @@ class TestFinalizeCAErrorWithoutNotifier:
         key = _gen_ec_key()
         csr = _build_csr(key, ["example.com"])
 
-        with pytest.raises(AcmeProblem) as exc_info:
-            svc.finalize_order(order.id, _csr_der(csr), account_id)
-        assert SERVER_INTERNAL in exc_info.value.error_type
+        result = svc.finalize_order(order.id, _csr_der(csr), account_id)
+        assert result is cert_order_repo.find_by_id.return_value
+        error = cert_order_repo.transition_status.call_args.kwargs["error"]
+        assert SERVER_INTERNAL in error["type"]
 
 
 # ---------------------------------------------------------------------------

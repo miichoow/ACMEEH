@@ -11,6 +11,7 @@ import hmac as _hmac
 import logging
 import secrets
 import threading
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -54,6 +55,8 @@ if TYPE_CHECKING:
     from acmeeh.services.notification import NotificationService
 
 log = logging.getLogger(__name__)
+
+_ISSUED_CERT_CLOCK_SKEW_SECONDS = 300
 
 
 class CertificateService:
@@ -306,6 +309,50 @@ class CertificateService:
             replaces_pem=replaces_pem,
         )
 
+    def _verify_issued_certificate(
+        self,
+        csr: x509.CertificateSigningRequest,
+        order: Order,
+        result: Any,  # noqa: ANN401
+    ) -> None:
+        """Check that the CA returned what was asked for.
+
+        The leaf must carry the CSR's public key, exactly the order's
+        identifiers and be currently valid.  Raises a non-retryable
+        :class:`CAError` otherwise (the order then becomes ``invalid``).
+        """
+        try:
+            leaf = x509.load_pem_x509_certificate(result.pem_chain.encode("ascii"))
+        except Exception as exc:  # noqa: BLE001
+            msg = "CA returned an unparseable certificate"
+            raise CAError(msg) from exc
+
+        spki = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        if leaf.public_key().public_bytes(*spki) != csr.public_key().public_bytes(*spki):
+            msg = "CA returned a certificate for a different public key"
+            raise CAError(msg)
+
+        try:
+            san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            names = {("dns", n.lower()) for n in san.get_values_for_type(x509.DNSName)}
+            names |= {("ip", str(ip)) for ip in san.get_values_for_type(x509.IPAddress)}
+            extra_types = any(not isinstance(n, (x509.DNSName, x509.IPAddress)) for n in san)
+        except x509.ExtensionNotFound:
+            names, extra_types = set(), False
+        expected = {(i.type.value, i.value.lower()) for i in order.identifiers}
+        if extra_types or names != expected:
+            msg = "CA returned a certificate whose SANs differ from the order"
+            raise CAError(msg)
+
+        now = datetime.now(UTC)
+        skew = timedelta(seconds=_ISSUED_CERT_CLOCK_SKEW_SECONDS)
+        if leaf.not_valid_after_utc <= now:
+            msg = "CA returned an already expired certificate"
+            raise CAError(msg)
+        if leaf.not_valid_before_utc > now + skew:
+            msg = "CA returned a certificate that is not yet valid"
+            raise CAError(msg)
+
     def _replaced_certificate_pem(self, order: Order) -> str | None:
         """Return the PEM of the certificate an ARI renewal order replaces.
 
@@ -366,6 +413,7 @@ class CertificateService:
                 ct_submitter=self._ct_submitter,
                 replaces=replaces_pem,
             )
+            self._verify_issued_certificate(csr, order, result)
         except CAError as exc:
             log.error(
                 "CA backend signing failed: %s",
@@ -398,11 +446,17 @@ class CertificateService:
             if self._backend.deferred:
                 # Running in background thread — cannot raise HTTP error
                 return order  # type: ignore[return-value]
-            raise AcmeProblem(
-                SERVER_INTERNAL,
-                f"Certificate signing failed: {exc.detail}",
-                500,
-            ) from exc
+            if exc.retryable:
+                raise AcmeProblem(
+                    SERVER_INTERNAL,
+                    "The certificate authority is temporarily unavailable; "
+                    "create a new order and retry later",
+                    status=503,
+                    headers={"Retry-After": "30"},
+                ) from exc
+            # The order is now ``invalid`` and carries the error: report it
+            # to the client as a regular order object (RFC 8555 §7.4).
+            return self._orders.find_by_id(order_id)  # type: ignore[return-value]
 
         # Store certificate and transition order atomically
         from acmeeh.models.certificate import Certificate  # noqa: PLC0415
@@ -423,19 +477,39 @@ class CertificateService:
 
         # Atomic: cert INSERT + order PROCESSING->VALID
         cert_row = self._certs._entity_to_row(cert_entity)  # noqa: SLF001
-        with UnitOfWork(self._db) as uow:
-            uow.insert("certificates", cert_row)
-            order_row = uow.update_where(
-                "orders",
-                set_values={
-                    "status": OrderStatus.VALID.value,
-                    "certificate_id": cert_id,
-                },
-                where={
-                    "id": order_id,
-                    "status": OrderStatus.PROCESSING.value,
+        try:
+            with UnitOfWork(self._db) as uow:
+                uow.insert("certificates", cert_row)
+                order_row = uow.update_where(
+                    "orders",
+                    set_values={
+                        "status": OrderStatus.VALID.value,
+                        "certificate_id": cert_id,
+                    },
+                    where={
+                        "id": order_id,
+                        "status": OrderStatus.PROCESSING.value,
+                    },
+                )
+        except Exception as exc:
+            if type(exc).__name__ != "UniqueViolation":
+                raise
+            log.error(
+                "CA returned a certificate that is already stored (serial=%s)",
+                result.serial_number,
+            )
+            self._orders.transition_status(
+                order_id,
+                OrderStatus.PROCESSING,
+                OrderStatus.INVALID,
+                error={
+                    "type": SERVER_INTERNAL,
+                    "detail": "Certificate signing failed: duplicate certificate",
                 },
             )
+            if self._backend.deferred:
+                return order  # type: ignore[return-value]
+            return self._orders.find_by_id(order_id)  # type: ignore[return-value]
         if order_row is None:
             # Another instance already transitioned this order
             log.warning(
@@ -1066,6 +1140,22 @@ class CertificateService:
                 BAD_CSR,
                 "CSR must contain a SubjectAlternativeName extension",
             ) from None
+
+        # Only dNSName and iPAddress SANs can be validated against the
+        # order; anything else (rfc822Name, URI, otherName, ...) would be
+        # copied into the certificate unverified.
+        unsupported = sorted(
+            {
+                type(name).__name__
+                for name in san_ext.value
+                if not isinstance(name, (x509.DNSName, x509.IPAddress))
+            }
+        )
+        if unsupported:
+            raise AcmeProblem(
+                BAD_CSR,
+                f"CSR contains unsupported SAN types: {', '.join(unsupported)}",
+            )
 
         # Extract SANs from CSR and check for duplicates
         csr_identifiers: set[tuple[str, str]] = set()

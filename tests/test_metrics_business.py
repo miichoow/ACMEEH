@@ -11,8 +11,6 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
-import pytest
-
 from acmeeh.ca.base import CAError, IssuedCertificate
 from acmeeh.challenge.base import ChallengeError
 from acmeeh.core.types import (
@@ -470,9 +468,10 @@ class TestChallengeRetryMetric:
 class TestCertificateIssuedMetric:
     """test_certificate_issued_metric: verify acmeeh_certificates_issued_total."""
 
+    @patch("acmeeh.services.certificate.CertificateService._verify_issued_certificate")
     @patch("acmeeh.services.certificate.UnitOfWork")
     @patch("acmeeh.services.certificate.x509")
-    def test_certificate_issued_metric(self, mock_x509, mock_uow_cls):
+    def test_certificate_issued_metric(self, mock_x509, mock_uow_cls, _mock_verify):
         metrics = MetricsCollector()
         cert_repo = MagicMock()
         order_repo = MagicMock()
@@ -634,14 +633,11 @@ class TestCASigningErrorMetric:
             metrics=metrics,
         )
 
-        from acmeeh.app.errors import AcmeProblem
-
-        with pytest.raises(AcmeProblem):
-            svc.finalize_order(
-                order_id=_ORDER_ID,
-                csr_der=b"fake-csr-der",
-                account_id=_ACCOUNT_ID,
-            )
+        svc.finalize_order(
+            order_id=_ORDER_ID,
+            csr_der=b"fake-csr-der",
+            account_id=_ACCOUNT_ID,
+        )
 
         assert metrics.get("acmeeh_ca_signing_errors_total") == 1
         # Certificates issued should remain at 0

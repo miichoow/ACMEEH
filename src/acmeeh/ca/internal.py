@@ -525,7 +525,9 @@ class InternalCABackend(CABackend):
 
         # SAN from CSR
         builder = builder.add_extension(
-            san_ext.value,
+            x509.SubjectAlternativeName(
+                [n for n in san_ext.value if isinstance(n, (x509.DNSName, x509.IPAddress))],
+            ),
             critical=False,
         )
 
