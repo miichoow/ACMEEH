@@ -387,6 +387,17 @@ class TestCertificateRepository:
         assert params[-1] == account
 
     @patch("acmeeh.repositories.certificate.Database")
+    def test_count_issued_since(self, MockDB):
+        db = MockDB.get_instance.return_value
+        repo = self._make_repo(db)
+        account, since = _uuid(), _utcnow()
+        db.fetch_value.return_value = 4
+        assert repo.count_issued_since(account, since) == 4
+        assert db.fetch_value.call_args.args[1] == (account, since)
+        db.fetch_value.return_value = None
+        assert repo.count_issued_since(account, since) == 0
+
+    @patch("acmeeh.repositories.certificate.Database")
     def test_search_no_filters(self, MockDB):
         db = MockDB.get_instance.return_value
         db.fetch_all.return_value = []

@@ -24,6 +24,7 @@ from acmeeh.app.errors import (
     BAD_REVOCATION_REASON,
     MALFORMED,
     ORDER_NOT_READY,
+    RATE_LIMITED,
     SERVER_INTERNAL,
     UNAUTHORIZED,
     AcmeProblem,
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
     from acmeeh.ca.base import CABackend
     from acmeeh.ca.caa import CAAValidator
     from acmeeh.ca.ct import CTPreCertSubmitter
-    from acmeeh.config.settings import CASettings
+    from acmeeh.config.settings import CASettings, QuotaSettings
     from acmeeh.hooks.registry import HookRegistry
     from acmeeh.metrics.collector import MetricsCollector
     from acmeeh.models.order import Order
@@ -81,6 +82,7 @@ class CertificateService:
         require_csr_profile: bool = False,
         db_pool_max_connections: int | None = None,
         min_csr_mldsa_parameter_set: str = "ML-DSA-44",
+        quota_settings: QuotaSettings | None = None,
     ) -> None:
         """Initialize the certificate service.
 
@@ -123,8 +125,11 @@ class CertificateService:
         min_csr_mldsa_parameter_set:
             Weakest ML-DSA parameter set accepted for CSR keys
             (``ML-DSA-44``, ``ML-DSA-65`` or ``ML-DSA-87``).
+        quota_settings:
+            Optional per-account quotas (certificates issued per day).
 
         """
+        self._quotas = quota_settings
         self._certs = certificate_repo
         self._orders = order_repo
         self._ca = ca_settings
@@ -193,6 +198,7 @@ class CertificateService:
                 f"Order is not ready for finalization (status: {order.status.value})",
                 status=403,
             )
+        self._check_certificate_quota(order)
         if order.expires is not None and order.expires <= datetime.now(UTC):
             self._orders.transition_status(
                 order_id,
@@ -326,6 +332,45 @@ class CertificateService:
             pk_fingerprint,
             san_vals,
             replaces_pem=replaces_pem,
+        )
+
+    def _check_certificate_quota(self, order: Order) -> None:
+        """Enforce ``quotas.max_certificates_per_account_per_day`` (rolling 24 h)."""
+        quotas = self._quotas
+        if quotas is None or not quotas.enabled:
+            return
+        limit = quotas.max_certificates_per_account_per_day
+        if limit <= 0:
+            return
+        issued = self._certs.count_issued_since(
+            order.account_id,
+            datetime.now(UTC) - timedelta(days=1),
+        )
+        if issued < limit:
+            return
+        log.warning(
+            "Account %s certificate quota exceeded: %d issued in 24h (max %d)",
+            order.account_id,
+            issued,
+            limit,
+        )
+        if self._notifier:
+            try:
+                self._notifier.notify(
+                    NotificationType.ORDER_QUOTA_EXCEEDED,
+                    order.account_id,
+                    {
+                        "quota_limit": limit,
+                        "attempted_identifiers": [i.value for i in order.identifiers],
+                    },
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("Failed to send ORDER_QUOTA_EXCEEDED notification")
+        raise AcmeProblem(
+            RATE_LIMITED,
+            f"Account quota exceeded: max {limit} certificates per day",
+            status=429,
+            headers={"Retry-After": "3600"},
         )
 
     def _verify_issued_certificate(

@@ -140,6 +140,15 @@ class CertificateRepository(BaseRepository[Certificate]):
         )
         return count or 0
 
+    def count_issued_since(self, account_id: UUID, since: datetime) -> int:
+        """Count certificates issued to an account since *since* (quota enforcement)."""
+        db = Database.get_instance()
+        result = db.fetch_value(
+            "SELECT COUNT(*) FROM certificates WHERE account_id = %s AND created_at >= %s",
+            (account_id, since),
+        )
+        return result if isinstance(result, int) else 0
+
     def find_by_public_key_fingerprint(self, fingerprint: str) -> list[Certificate]:
         """Find certificates matching a SHA-256 hash of the public key DER."""
         db = Database.get_instance()

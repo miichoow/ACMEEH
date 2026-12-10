@@ -2920,3 +2920,84 @@ class TestFinalizeHonoursNotAfter:
 
     def test_no_window_keeps_the_default(self, cert_svc, cert_order_repo, ca_backend):
         assert self._finalize(cert_svc, cert_order_repo, ca_backend, None) == 90
+
+
+class TestCertificateQuota:
+    """quotas.max_certificates_per_account_per_day is enforced at finalize (BUG-027)."""
+
+    def _svc(self, cert_repo, cert_order_repo, ca_settings, ca_backend, notifier, **quota):
+        from acmeeh.config.settings import QuotaSettings
+
+        settings = dict(
+            enabled=True,
+            max_certificates_per_account_per_day=3,
+            max_orders_per_account_per_day=0,
+        )
+        settings.update(quota)
+        return CertificateService(
+            certificate_repo=cert_repo,
+            order_repo=cert_order_repo,
+            ca_settings=ca_settings,
+            ca_backend=ca_backend,
+            notification_service=notifier,
+            quota_settings=QuotaSettings(**settings),
+        )
+
+    def _order(self, cert_order_repo):
+        account_id = uuid4()
+        order = _make_order(account_id=account_id, status=OrderStatus.READY)
+        cert_order_repo.find_by_id.return_value = order
+        return order
+
+    def test_quota_reached_is_rate_limited_and_order_stays_ready(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
+    ):
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
+        order = self._order(cert_order_repo)
+        cert_repo.count_issued_since.return_value = 3
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order.id, b"csr", order.account_id)
+
+        assert exc_info.value.status == 429
+        assert exc_info.value.extra_headers["Retry-After"] == "3600"
+        cert_order_repo.transition_status.assert_not_called()
+        assert cert_notifier.notify.call_args.args[0] == NotificationType.ORDER_QUOTA_EXCEEDED
+        ca_backend.sign.assert_not_called()
+
+    def test_below_quota_proceeds(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
+    ):
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
+        order = self._order(cert_order_repo)
+        cert_repo.count_issued_since.return_value = 2
+        cert_order_repo.transition_status.return_value = None  # stop right after the quota check
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order.id, b"csr", order.account_id)
+        assert ORDER_NOT_READY in exc_info.value.error_type
+        cert_repo.count_issued_since.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "quota", [{"enabled": False}, {"max_certificates_per_account_per_day": 0}]
+    )
+    def test_disabled_or_unlimited_quota_is_not_queried(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier, quota
+    ):
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier, **quota)
+        order = self._order(cert_order_repo)
+        cert_order_repo.transition_status.return_value = None
+        with pytest.raises(AcmeProblem):
+            svc.finalize_order(order.id, b"csr", order.account_id)
+        cert_repo.count_issued_since.assert_not_called()
+
+    def test_notification_failure_does_not_hide_the_quota_error(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
+    ):
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
+        order = self._order(cert_order_repo)
+        cert_repo.count_issued_since.return_value = 99
+        cert_notifier.notify.side_effect = RuntimeError("smtp down")
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order.id, b"csr", order.account_id)
+        assert exc_info.value.status == 429
