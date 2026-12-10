@@ -666,6 +666,43 @@ class TestInitiateValidationSyncTerminalFailure:
         # Verify authz cascade to invalid
         authz_repo.transition_status.assert_called()
 
+    def test_retryable_error_is_final_without_background_worker(
+        self,
+        service,
+        challenge_repo,
+        authz_repo,
+        registry,
+        challenge_settings,
+        jwk,
+    ):
+        """BUG-045: nobody would retry a pending challenge, so it must go invalid."""
+        challenge_settings.background_worker.enabled = False
+        account_id = uuid4()
+        authz_id = uuid4()
+        challenge = _make_challenge(authz_id=authz_id, retry_count=0)
+        claimed = _make_challenge(
+            challenge_id=challenge.id,
+            authz_id=authz_id,
+            status=ChallengeStatus.PROCESSING,
+        )
+        challenge_repo.find_by_id.return_value = challenge
+        authz_repo.find_by_id.return_value = _make_authz(authz_id=authz_id, account_id=account_id)
+        challenge_repo.claim_for_processing.return_value = claimed
+        validator = MagicMock()
+        validator.auto_validate = True
+        validator.max_retries = 3
+        validator.validate.side_effect = ChallengeError("TXT not found", retryable=True)
+        registry.get_validator_or_none.return_value = validator
+        invalid = _make_challenge(
+            challenge_id=challenge.id, authz_id=authz_id, status=ChallengeStatus.INVALID
+        )
+        challenge_repo.complete_validation.return_value = invalid
+
+        assert service.initiate_validation(challenge.id, account_id, jwk) is invalid
+
+        challenge_repo.retry_challenge.assert_not_called()
+        assert challenge_repo.complete_validation.call_args.kwargs["success"] is False
+
     def test_max_retries_exceeded_invalidates(
         self,
         service,

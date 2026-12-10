@@ -493,6 +493,16 @@ class ChallengeService:
                     challenge.id,
                 )
 
+    def _background_worker_enabled(self) -> bool:
+        """Whether a worker will pick up challenges put back to ``pending``.
+
+        Without the background worker a retried challenge would stay
+        ``pending`` forever, so a retryable failure is then final: the
+        client reaches a terminal state and can create a new order.
+        """
+        worker = getattr(self._challenge_settings, "background_worker", None)
+        return getattr(worker, "enabled", True) is not False
+
     def _handle_challenge_error(
         self,
         exc: ChallengeError,
@@ -507,7 +517,11 @@ class ChallengeService:
         the challenge goes back to pending.  Otherwise it's marked
         invalid.
         """
-        if exc.retryable and challenge.retry_count < validator.max_retries:
+        if (
+            exc.retryable
+            and challenge.retry_count < validator.max_retries
+            and self._background_worker_enabled()
+        ):
             # Exponential backoff: base * 2^retry_count, capped at max
             _base = getattr(self._challenge_settings, "backoff_base_seconds", 5)
             _cap = getattr(self._challenge_settings, "backoff_max_seconds", 300)
