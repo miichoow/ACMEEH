@@ -1456,6 +1456,35 @@ class TestFinalizeOrderECKeyTooSmall:
         assert BAD_CSR in exc_info.value.error_type
         assert "EC key size" in exc_info.value.detail
 
+    def test_ec_curve_not_allowed(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db
+    ):
+        svc = CertificateService(
+            certificate_repo=cert_repo,
+            order_repo=cert_order_repo,
+            ca_settings=ca_settings,
+            ca_backend=ca_backend,
+            db=mock_db,
+        )
+        account_id = uuid4()
+        order = _make_order(
+            account_id=account_id,
+            status=OrderStatus.READY,
+            identifiers=(Identifier(type=IdentifierType.DNS, value="example.com"),),
+        )
+        cert_order_repo.find_by_id.return_value = order
+        cert_order_repo.transition_status.return_value = _make_order(
+            order_id=order.id,
+            account_id=account_id,
+            status=OrderStatus.PROCESSING,
+        )
+
+        csr = _build_csr(ec.generate_private_key(ec.SECP256K1()), ["example.com"])
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order.id, _csr_der(csr), account_id)
+        assert BAD_CSR in exc_info.value.error_type
+        assert "secp256k1" in exc_info.value.detail
+
 
 # ---------------------------------------------------------------------------
 # finalize_order — CSR SANs mismatch

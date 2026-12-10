@@ -93,7 +93,7 @@ _MIN_PRINTABLE_ORD = 0x20
 
 
 # NIST curves accepted for certificate keys (secp256k1 and other curves are not WebPKI-grade).
-_ALLOWED_CSR_CURVES = frozenset({"secp256r1", "secp384r1", "secp521r1"})
+ALLOWED_CSR_CURVES = frozenset({"secp256r1", "secp384r1", "secp521r1"})
 
 
 def mldsa_parameter_set(pub_key: PublicKeyTypes) -> str | None:
@@ -319,10 +319,10 @@ def global_csr_policy_violations(
                 f"RSA key size {pub_key.key_size} bits is below minimum {min_rsa_key_size}"
             )
     elif isinstance(pub_key, ec.EllipticCurvePublicKey):
-        if pub_key.curve.name not in _ALLOWED_CSR_CURVES:
+        if pub_key.curve.name not in ALLOWED_CSR_CURVES:
             violations.append(
                 f"EC curve {pub_key.curve.name} is not allowed; "
-                f"allowed: {', '.join(sorted(_ALLOWED_CSR_CURVES))}"
+                f"allowed: {', '.join(sorted(ALLOWED_CSR_CURVES))}"
             )
         elif pub_key.curve.key_size < min_ec_key_size:
             violations.append(

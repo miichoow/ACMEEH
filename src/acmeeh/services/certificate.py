@@ -1242,11 +1242,20 @@ class CertificateService:
                 )
                 raise AcmeProblem(BAD_CSR, reason_msg)
         elif isinstance(pub_key, ec.EllipticCurvePublicKey):
+            from acmeeh.services.csr_validator import ALLOWED_CSR_CURVES  # noqa: PLC0415
+
             key_bits = pub_key.curve.key_size
-            if key_bits < self._min_csr_ec_key_size:
+            reason_msg = ""
+            if pub_key.curve.name not in ALLOWED_CSR_CURVES:
+                reason_msg = (
+                    f"EC curve {pub_key.curve.name} is not allowed; "
+                    f"allowed: {', '.join(sorted(ALLOWED_CSR_CURVES))}"
+                )
+            elif key_bits < self._min_csr_ec_key_size:
                 reason_msg = (
                     f"EC key size {key_bits} bits is below minimum {self._min_csr_ec_key_size}"
                 )
+            if reason_msg:
                 self._orders.transition_status(
                     order_id,
                     OrderStatus.PROCESSING,
