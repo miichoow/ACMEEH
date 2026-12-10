@@ -14,7 +14,14 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from acmeeh.app.errors import ALREADY_REPLACED, MALFORMED, UNAUTHORIZED, AcmeProblem
+from acmeeh.app.errors import (
+    ALREADY_REPLACED,
+    MALFORMED,
+    REJECTED_IDENTIFIER,
+    UNAUTHORIZED,
+    UNSUPPORTED_IDENTIFIER,
+    AcmeProblem,
+)
 from acmeeh.config.settings import (
     AriSettings,
     BackgroundWorkerSettings,
@@ -530,6 +537,38 @@ class TestCreateRenewalOrder:
 
         assert second.id == first.id
         assert second.replaces == "serial007"
+
+
+class TestPreAuthorizationPolicy:
+    """newAuthz identifiers obey the order identifier policy (BUG-020)."""
+
+    def test_wildcard_is_rejected(self):
+        with pytest.raises(AcmeProblem) as exc_info:
+            _make_service().validate_preauthorization_identifier(uuid4(), "dns", "*.example.com")
+        assert exc_info.value.error_type == REJECTED_IDENTIFIER
+
+    def test_name_is_normalised(self):
+        ident = _make_service().validate_preauthorization_identifier(uuid4(), "dns", "EXAMPLE.com")
+        assert (ident.type, ident.value) == (IdentifierType.DNS, "example.com")
+
+    def test_ip_identifiers_follow_the_ip_policy(self):
+        with pytest.raises(AcmeProblem) as exc_info:
+            _make_service().validate_preauthorization_identifier(uuid4(), "ip", "10.0.0.1")
+        assert exc_info.value.error_type == UNSUPPORTED_IDENTIFIER
+        ident = _make_service(allow_ip=True).validate_preauthorization_identifier(
+            uuid4(), "ip", "10.0.0.1"
+        )
+        assert ident.value == "10.0.0.1"
+
+    def test_account_allowlist_is_enforced(self):
+        svc = _make_service()
+        svc._policy = replace(svc._policy, enforce_account_allowlist=True)
+        svc._allowlist_repo = type(
+            "Repo", (), {"find_allowed_values_for_account": lambda self, a: []}
+        )()
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.validate_preauthorization_identifier(uuid4(), "dns", "example.com")
+        assert exc_info.value.error_type == REJECTED_IDENTIFIER
 
 
 class TestRequestedValidityWindow:

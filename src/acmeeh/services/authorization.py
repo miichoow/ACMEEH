@@ -11,7 +11,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, AcmeProblem
+from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, UNSUPPORTED_IDENTIFIER, AcmeProblem
 from acmeeh.core.types import AuthorizationStatus, NotificationType, OrderStatus
 from acmeeh.models.authorization import Authorization
 from acmeeh.models.challenge import Challenge
@@ -206,11 +206,30 @@ class AuthorizationService:
                 challenges = [c for c in challenges if c.type.value in self._enabled_types]
             return reusable, challenges
 
+        # Challenge types that can validate this identifier
+        is_wildcard = identifier_type == "dns" and identifier_value.startswith("*.")
+        enabled_types = [ChallengeType(t) for t in self._enabled_types if not t.startswith("ext:")]
+        applicable = []
+        for ctype in enabled_types:
+            # HTTP-01 not valid for wildcards or IP identifiers
+            if ctype == ChallengeType.HTTP_01 and (is_wildcard or identifier_type == "ip"):
+                continue
+            # DNS-01 and DNS-PERSIST-01 not valid for IP identifiers
+            if (
+                ctype in (ChallengeType.DNS_01, ChallengeType.DNS_PERSIST_01)
+                and identifier_type == "ip"
+            ):
+                continue
+            applicable.append(ctype)
+        if not applicable:
+            raise AcmeProblem(
+                UNSUPPORTED_IDENTIFIER,
+                f"No enabled challenge type can validate this {identifier_type} identifier",
+            )
+
         # Create new authorization
         authz_id = uuid4()
         authz_expires = datetime.now(UTC) + timedelta(days=self._pre_auth_lifetime_days)
-
-        is_wildcard = identifier_type == "dns" and identifier_value.startswith("*.")
         authz_value = identifier_value[2:] if is_wildcard else identifier_value
 
         authz = Authorization(
@@ -224,20 +243,8 @@ class AuthorizationService:
         )
         self._authz.create(authz)
 
-        # Create challenges — use enabled types from config
-        enabled_types = [ChallengeType(t) for t in self._enabled_types if not t.startswith("ext:")]
         created_challenges = []
-        for ctype in enabled_types:
-            # HTTP-01 not valid for wildcards or IP identifiers
-            if ctype == ChallengeType.HTTP_01 and (is_wildcard or identifier_type == "ip"):
-                continue
-            # DNS-01 and DNS-PERSIST-01 not valid for IP identifiers
-            if (
-                ctype in (ChallengeType.DNS_01, ChallengeType.DNS_PERSIST_01)
-                and identifier_type == "ip"
-            ):
-                continue
-
+        for ctype in applicable:
             token = secrets.token_urlsafe(32)
             challenge = Challenge(
                 id=uuid4(),

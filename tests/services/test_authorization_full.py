@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, AcmeProblem
+from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, UNSUPPORTED_IDENTIFIER, AcmeProblem
 from acmeeh.core.types import (
     AuthorizationStatus,
     ChallengeStatus,
@@ -326,13 +326,13 @@ class TestCreatePreAuthorization:
         authz_repo.find_reusable.return_value = None
 
         svc = _make_service(authz_repo=authz_repo, challenge_repo=challenge_repo)
-        authz, challenges = svc.create_pre_authorization(account_id, "ip", "192.168.1.1")
-
-        assert authz.identifier_type == IdentifierType.IP
-        assert authz.identifier_value == "192.168.1.1"
         # Neither HTTP-01 nor DNS-01 is applicable for IP identifiers;
-        # TLS-ALPN-01 must be enabled for IP-based challenges.
-        assert len(challenges) == 0
+        # TLS-ALPN-01 must be enabled for IP-based challenges.  An
+        # authorization nobody can complete is not created at all.
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_pre_authorization(account_id, "ip", "192.168.1.1")
+        assert exc_info.value.error_type == UNSUPPORTED_IDENTIFIER
+        authz_repo.create.assert_not_called()
         challenge_repo.create.assert_not_called()
 
     def test_ip_identifier_gets_tls_alpn01(self):

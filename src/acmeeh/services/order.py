@@ -639,6 +639,28 @@ class OrderService:
             limit,
         )
 
+    def validate_preauthorization_identifier(
+        self,
+        account_id: UUID,
+        identifier_type: str,
+        identifier_value: str,
+    ) -> Identifier:
+        """Apply the order identifier policy to a ``newAuthz`` identifier.
+
+        Same syntax, IP, blocklist and per-account allowlist rules as
+        ``newOrder``; wildcard names cannot be pre-authorized
+        (RFC 8555 §7.4.1).  Returns the normalised identifier.
+        """
+        if identifier_type == "dns" and identifier_value.startswith(_WILDCARD_PREFIX):
+            raise AcmeProblem(
+                REJECTED_IDENTIFIER,
+                "Wildcard identifiers cannot be pre-authorized",
+            )
+        parsed = self._parse_identifiers([{"type": identifier_type, "value": identifier_value}])
+        if self._policy.enforce_account_allowlist:
+            self._enforce_account_allowlist(account_id, parsed)
+        return parsed[0]
+
     def get_authorization_ids(self, order_id: UUID) -> list[UUID]:
         """Return authorization IDs linked to an order."""
         return self._orders.find_authorization_ids(order_id)

@@ -42,10 +42,15 @@ def new_authz():
             f"Unsupported identifier type '{id_type}'",
         )
 
+    checked = container.order_service.validate_preauthorization_identifier(
+        g.account.id,
+        id_type,
+        id_value,
+    )
     authz, challenges = container.authorization_service.create_pre_authorization(
         account_id=g.account.id,
-        identifier_type=id_type,
-        identifier_value=id_value.lower() if id_type == "dns" else id_value,
+        identifier_type=checked.type.value,
+        identifier_value=checked.value,
     )
 
     log.info(

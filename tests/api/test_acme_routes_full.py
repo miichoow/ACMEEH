@@ -1830,11 +1830,20 @@ class TestNewAuthz:
 
     # -- dns identifier (lowercased) ----------------------------------------
 
+    @staticmethod
+    def _policy_normalises(container):
+        from acmeeh.models.order import Identifier
+
+        container.order_service.validate_preauthorization_identifier.side_effect = (
+            lambda _acct, t, v: Identifier(IdentifierType(t), v.lower() if t == "dns" else v)
+        )
+
     def test_dns_identifier_lowercased(self):
         acct = _mock_account()
         authz = _mock_authorization(status=AuthorizationStatus.PENDING)
         ch = _mock_challenge()
         container = _container()
+        self._policy_normalises(container)
         container.account_service.find_by_id.return_value = acct
         container.authorization_service.create_pre_authorization.return_value = (authz, [ch])
 
@@ -1871,6 +1880,7 @@ class TestNewAuthz:
         )
         ch = _mock_challenge()
         container = _container()
+        self._policy_normalises(container)
         container.account_service.find_by_id.return_value = acct
         container.authorization_service.create_pre_authorization.return_value = (authz, [ch])
 
@@ -1894,6 +1904,28 @@ class TestNewAuthz:
         call_kwargs = container.authorization_service.create_pre_authorization.call_args[1]
         assert call_kwargs["identifier_value"] == "192.168.1.1"
         assert call_kwargs["identifier_type"] == "ip"
+
+    # -- identifier policy (BUG-020) -----------------------------------------
+
+    def test_identifier_policy_rejection_is_returned(self):
+        from acmeeh.app.errors import REJECTED_IDENTIFIER, AcmeProblem
+
+        acct = _mock_account()
+        container = _container()
+        container.account_service.find_by_id.return_value = acct
+        container.order_service.validate_preauthorization_identifier.side_effect = AcmeProblem(
+            REJECTED_IDENTIFIER, "not allowed"
+        )
+
+        jws_obj = self._jws(acct, {"identifier": {"type": "dns", "value": "*.example.com"}})
+        app = self._app(container)
+        p1, p2, p3, p4, p5 = _jws_patches(jws_obj)
+        with p1, p2, p3, p4, p5:
+            with app.test_client() as c:
+                resp = c.post("/new-authz", data=b"{}", content_type="application/jose+json")
+        assert resp.status_code == 400
+        assert resp.get_json()["type"] == REJECTED_IDENTIFIER
+        container.authorization_service.create_pre_authorization.assert_not_called()
 
     # -- payload None (treated as {}) -> missing identifier -----------------
 
