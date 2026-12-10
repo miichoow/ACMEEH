@@ -567,9 +567,25 @@ class TestSign:
 
 
 class TestRevoke:
-    def test_revoke_without_client_logs_warning(self, ca_settings):
+    def test_revoke_without_client_raises(self, ca_settings):
         backend = AcmeProxyBackend(ca_settings)
-        # Should not raise — just logs a warning
+        with pytest.raises(CAError) as exc_info:
+            backend.revoke(
+                serial_number="abc123",
+                certificate_pem=_make_self_signed_cert_pem(),
+            )
+        assert exc_info.value.retryable is True
+
+    def test_upstream_first_flag(self, ca_settings):
+        assert AcmeProxyBackend(ca_settings).revoke_upstream_first is True
+
+    def test_revoke_already_revoked_upstream_is_success(self, ca_settings):
+        mock_client = MagicMock()
+        mock_client.revoke_certificate.side_effect = RuntimeError(
+            "urn:ietf:params:acme:error:alreadyRevoked: Certificate already revoked"
+        )
+        backend = AcmeProxyBackend(ca_settings)
+        backend._client = mock_client
         backend.revoke(
             serial_number="abc123",
             certificate_pem=_make_self_signed_cert_pem(),
@@ -588,7 +604,7 @@ class TestRevoke:
 
         mock_client.revoke_certificate.assert_called_once()
 
-    def test_revoke_upstream_error_logged_not_raised(self, ca_settings):
+    def test_revoke_upstream_error_raises_ca_error(self, ca_settings):
         mock_client = MagicMock()
         mock_client.revoke_certificate.side_effect = RuntimeError("upstream error")
 
@@ -596,11 +612,11 @@ class TestRevoke:
         backend._client = mock_client
 
         cert_pem = _make_self_signed_cert_pem()
-        # Should not raise
-        backend.revoke(
-            serial_number="abc123",
-            certificate_pem=cert_pem,
-        )
+        with pytest.raises(CAError):
+            backend.revoke(
+                serial_number="abc123",
+                certificate_pem=cert_pem,
+            )
 
 
 # ---------------------------------------------------------------------------

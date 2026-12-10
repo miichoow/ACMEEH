@@ -177,3 +177,105 @@ class TestBulkRevokeFilters:
         assert resp.status_code == 200
         filters = service.search_certificates.call_args.args[0]
         assert filters["serial_numbers"] == ["abc123"]
+
+
+class TestBulkRevokeValidation:
+    """Strict filter validation and confirmation of large revocations (BUG-053)."""
+
+    @staticmethod
+    def _post(client, auth, body):
+        return client.post("/api/certificates/bulk-revoke", headers=auth, json=body)
+
+    @pytest.mark.parametrize(
+        "filt",
+        [{}, {"domain": ""}, {"serial_numbers": []}, {"account_id": None}],
+    )
+    def test_empty_filter_rejected(self, client, auth, service, filt):
+        resp = self._post(client, auth, {"filter": filt, "dry_run": True})
+        assert resp.status_code == 400
+        assert "at least one" in resp.get_json()["detail"]
+        service.search_certificates.assert_not_called()
+
+    def test_unknown_key_rejected(self, client, auth, service):
+        resp = self._post(client, auth, {"filter": {"domian": "a.test"}, "dry_run": True})
+        assert resp.status_code == 400
+        assert "domian" in resp.get_json()["detail"]
+        service.search_certificates.assert_not_called()
+
+    def test_invalid_account_id_rejected(self, client, auth):
+        resp = self._post(client, auth, {"filter": {"account_id": "nope"}, "dry_run": True})
+        assert resp.status_code == 400
+
+    def test_invalid_date_rejected(self, client, auth):
+        resp = self._post(client, auth, {"filter": {"issued_after": "yesterday"}, "dry_run": True})
+        assert resp.status_code == 400
+        assert "issued_after" in resp.get_json()["detail"]
+
+    def test_serial_numbers_must_be_list(self, client, auth):
+        resp = self._post(client, auth, {"filter": {"serial_numbers": "abc"}, "dry_run": True})
+        assert resp.status_code == 400
+
+    def test_date_filters_are_mapped_and_normalised(self, client, auth, service):
+        service.search_certificates.return_value = []
+        acct = uuid4()
+        resp = self._post(
+            client,
+            auth,
+            {
+                "filter": {
+                    "account_id": str(acct),
+                    "domain": "Example.COM.",
+                    "issued_after": "2026-01-01T00:00:00Z",
+                    "issued_before": "2026-06-01T00:00:00",
+                    "expiring_before": "2027-01-01T00:00:00+00:00",
+                },
+                "dry_run": True,
+            },
+        )
+        assert resp.status_code == 200
+        filters = service.search_certificates.call_args.args[0]
+        assert filters["account_id"] == str(acct)
+        assert filters["domain"] == "example.com"
+        assert filters["issued_after"].tzinfo is not None
+        assert filters["issued_before"].tzinfo is not None
+        assert filters["expiring_before"].year == 2027
+        assert filters["status"] == "active"
+
+    def test_large_revocation_requires_confirmation(self, client, auth, service):
+        certs = [
+            SimpleNamespace(id=uuid4(), serial_number=f"{i:04x}", revoked_at=None)
+            for i in range(101)
+        ]
+        service.search_certificates.return_value = certs
+        resp = self._post(client, auth, {"filter": {"domain": "a.test"}})
+        assert resp.status_code == 409
+        assert "confirm_count" in resp.get_json()["detail"]
+
+    def test_large_revocation_with_confirmation(self, client, auth, service):
+        certs = [
+            SimpleNamespace(id=uuid4(), serial_number=f"{i:04x}", revoked_at=None)
+            for i in range(101)
+        ]
+        service.search_certificates.return_value = certs
+        cert_service = MagicMock()
+        client.application.extensions["container"].certificate_service = cert_service
+        resp = self._post(client, auth, {"filter": {"domain": "a.test"}, "confirm_count": 101})
+        assert resp.status_code == 200
+        assert resp.get_json()["revoked"] == 101
+        assert cert_service.revoke_by_admin.call_count == 101
+
+    def test_acme_problem_is_reported_per_certificate(self, client, auth, service):
+        from acmeeh.app.errors import AcmeProblem
+
+        certs = [SimpleNamespace(id=uuid4(), serial_number="aa", revoked_at=None)]
+        service.search_certificates.return_value = certs
+        cert_service = MagicMock()
+        cert_service.revoke_by_admin.side_effect = AcmeProblem(
+            "urn:ietf:params:acme:error:serverInternal", "upstream down", status=503
+        )
+        client.application.extensions["container"].certificate_service = cert_service
+        resp = self._post(client, auth, {"filter": {"serial_number": "aa"}, "reason": 1})
+        data = resp.get_json()
+        assert data["revoked"] == 0
+        assert data["errors"] == [{"serial_number": "aa", "error": "upstream down"}]
+        cert_service.revoke_by_admin.assert_called_once_with(certs[0], 1)

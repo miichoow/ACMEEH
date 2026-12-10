@@ -1150,6 +1150,7 @@ def ca_backend():
         fingerprint="deadbeefcafe",
     )
     backend.revoke.return_value = None
+    backend.revoke_upstream_first = False
     return backend
 
 
@@ -2749,3 +2750,89 @@ class TestFinalizeSuccessMinimalDeps:
             result = svc.finalize_order(order.id, _csr_der(csr), account_id)
 
         assert result is valid_order
+
+
+# ---------------------------------------------------------------------------
+# Upstream-first revocation and administrator revocation (BUG-032/052)
+# ---------------------------------------------------------------------------
+
+
+class TestUpstreamFirstRevocation:
+    def _setup(self, cert_svc, cert_repo, ca_backend):
+        ca_backend.revoke_upstream_first = True
+        cert_record = _make_certificate()
+        cert_repo.revoke.return_value = cert_record
+        return cert_record
+
+    def test_upstream_failure_aborts_without_db_revocation(
+        self, cert_svc, cert_repo, ca_backend, cert_notifier, cert_hooks
+    ):
+        cert_record = self._setup(cert_svc, cert_repo, ca_backend)
+        ca_backend.revoke.side_effect = CAError("upstream down", retryable=True)
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke_by_admin(cert_record, 1)
+
+        assert exc_info.value.status == 503
+        assert exc_info.value.extra_headers["Retry-After"] == "60"
+        cert_repo.revoke.assert_not_called()
+        cert_hooks.dispatch.assert_not_called()
+        notified = [c.args[0] for c in cert_notifier.notify.call_args_list]
+        assert NotificationType.REVOCATION_FAILED in notified
+        assert NotificationType.REVOCATION_SUCCEEDED not in notified
+
+    def test_upstream_success_then_db_revocation(self, cert_svc, cert_repo, ca_backend, cert_hooks):
+        cert_record = self._setup(cert_svc, cert_repo, ca_backend)
+
+        cert_svc.revoke_by_admin(cert_record, 1)
+
+        ca_backend.revoke.assert_called_once()
+        cert_repo.revoke.assert_called_once_with(cert_record.id, RevocationReason.KEY_COMPROMISE)
+        cert_hooks.dispatch.assert_called_once_with("certificate.revocation", ANY)
+        # not repeated best-effort after the DB update
+        assert ca_backend.revoke.call_count == 1
+
+    def test_client_revocation_also_goes_upstream_first(self, cert_svc, cert_repo, ca_backend):
+        key = _gen_ec_key()
+        cert_der = _build_self_signed_cert(key, ["example.com"])
+        account_id = uuid4()
+        cert_record = _make_certificate(
+            fingerprint=hashlib.sha256(cert_der).hexdigest(),
+            account_id=account_id,
+        )
+        cert_repo.find_by_fingerprint.return_value = cert_record
+        ca_backend.revoke_upstream_first = True
+        ca_backend.revoke.side_effect = CAError("down")
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke(cert_der, account_id=account_id)
+        assert exc_info.value.status == 503
+        cert_repo.revoke.assert_not_called()
+
+
+class TestRevokeByAdmin:
+    def test_internal_backend_revokes_and_notifies(
+        self, cert_svc, cert_repo, ca_backend, cert_notifier, cert_hooks, cert_metrics
+    ):
+        cert_record = _make_certificate()
+        cert_repo.revoke.return_value = cert_record
+
+        cert_svc.revoke_by_admin(cert_record, None)
+
+        cert_repo.revoke.assert_called_once_with(cert_record.id, None)
+        ca_backend.revoke.assert_called_once()
+        cert_notifier.notify.assert_called_once()
+        cert_hooks.dispatch.assert_called_once_with("certificate.revocation", ANY)
+        cert_metrics.increment.assert_called_with("acmeeh_certificates_revoked_total")
+
+    def test_invalid_reason(self, cert_svc):
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke_by_admin(_make_certificate(), 7)
+        assert BAD_REVOCATION_REASON in exc_info.value.error_type
+
+    def test_already_revoked(self, cert_svc, cert_repo):
+        record = _make_certificate(revoked_at=datetime.now(UTC))
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke_by_admin(record, 1)
+        assert ALREADY_REVOKED in exc_info.value.error_type
+        cert_repo.revoke.assert_not_called()

@@ -61,6 +61,11 @@ class CircuitBreakerCABackend(CABackend):
 
     """
 
+    @property  # type: ignore[override]
+    def revoke_upstream_first(self) -> bool:  # type: ignore[override]
+        """Delegate to the wrapped backend."""
+        return self._backend.revoke_upstream_first
+
     def __init__(
         self,
         backend: CABackend,

@@ -659,6 +659,108 @@ class CertificateService:
                 status=403,
             )
 
+        self._execute_revocation(cert_record, rev_reason)
+
+    def revoke_by_admin(
+        self,
+        cert_record: Any,  # noqa: ANN401
+        reason: int | None = None,
+    ) -> None:
+        """Revoke a certificate on behalf of an administrator.
+
+        Goes through the same path as a client revocation (upstream CA,
+        notification, hooks, metrics) without the client authorisation
+        check.
+
+        Raises
+        ------
+        AcmeProblem
+            If the reason is invalid, the certificate is already revoked
+            or the upstream CA refuses the revocation.
+
+        """
+        rev_reason = None
+        if reason is not None:
+            try:
+                rev_reason = RevocationReason(reason)
+            except ValueError:
+                raise AcmeProblem(
+                    BAD_REVOCATION_REASON,
+                    f"Invalid revocation reason code: {reason}. Must be 0-6, 8-10.",
+                ) from None
+        if cert_record.revoked_at is not None:
+            raise AcmeProblem(
+                ALREADY_REVOKED,
+                "Certificate has already been revoked",
+            )
+        self._execute_revocation(cert_record, rev_reason)
+
+    def _backend_revoke(
+        self,
+        cert_record: Any,  # noqa: ANN401
+        rev_reason: RevocationReason | None,
+    ) -> None:
+        """Forward the revocation to the CA backend (raises ``CAError``)."""
+        leaf_pem = cert_record.pem_chain.split(
+            "-----END CERTIFICATE-----",
+        )[0]
+        leaf_pem += "-----END CERTIFICATE-----\n"
+        self._backend.revoke(
+            serial_number=cert_record.serial_number,
+            certificate_pem=leaf_pem,
+            reason=rev_reason,
+        )
+
+    def _notify_revocation_failure(
+        self,
+        cert_record: Any,  # noqa: ANN401
+        reason_str: str,
+        detail: str,
+    ) -> None:
+        if self._notifier:
+            self._notifier.notify(
+                NotificationType.REVOCATION_FAILED,
+                cert_record.account_id,
+                {
+                    "serial_number": cert_record.serial_number,
+                    "domains": [],
+                    "reason": reason_str,
+                    "error_detail": detail,
+                },
+            )
+
+    def _execute_revocation(
+        self,
+        cert_record: Any,  # noqa: ANN401
+        rev_reason: RevocationReason | None,
+    ) -> None:
+        """Record a revocation and propagate it to the CA backend.
+
+        For backends where the upstream CA is the source of truth
+        (``revoke_upstream_first``) the upstream call happens first and a
+        failure aborts the revocation (HTTP 503) so the database never
+        claims a revocation the CA does not know about.
+        """
+        reason_str = rev_reason.name if rev_reason else "unspecified"
+        upstream_first = bool(getattr(self._backend, "revoke_upstream_first", False))
+
+        if upstream_first:
+            try:
+                self._backend_revoke(cert_record, rev_reason)
+            except CAError as exc:
+                log.warning(
+                    "CA backend revocation failed for serial=%s: %s",
+                    cert_record.serial_number,
+                    exc.detail,
+                )
+                self._notify_revocation_failure(cert_record, reason_str, exc.detail)
+                raise AcmeProblem(
+                    SERVER_INTERNAL,
+                    "The certificate authority could not revoke the certificate; retry later",
+                    status=503,
+                    headers={"Retry-After": "60"},
+                ) from exc
+
         # Perform database revocation
         result = self._certs.revoke(cert_record.id, rev_reason)
         if result is None:
@@ -667,7 +769,6 @@ class CertificateService:
                 "Certificate has already been revoked",
             )
 
-        reason_str = rev_reason.name if rev_reason else "unspecified"
         log.info(
             "Revoked certificate %s (serial=%s, reason=%s)",
             cert_record.id,
@@ -709,19 +810,11 @@ class CertificateService:
                 },
             )
 
-        # Notify CA backend of revocation (best-effort)
+        if upstream_first:
+            return
+        # Local CA: best-effort notification of the backend
         try:
-            # Extract leaf PEM from chain
-            leaf_pem = cert_record.pem_chain.split(
-                "-----END CERTIFICATE-----",
-            )[0]
-            leaf_pem += "-----END CERTIFICATE-----\n"
-
-            self._backend.revoke(
-                serial_number=cert_record.serial_number,
-                certificate_pem=leaf_pem,
-                reason=rev_reason,
-            )
+            self._backend_revoke(cert_record, rev_reason)
         except CAError as exc:
             # Log but don't fail -- DB revocation already succeeded
             log.warning(
@@ -729,17 +822,7 @@ class CertificateService:
                 cert_record.serial_number,
                 exc.detail,
             )
-            if self._notifier:
-                self._notifier.notify(
-                    NotificationType.REVOCATION_FAILED,
-                    cert_record.account_id,
-                    {
-                        "serial_number": cert_record.serial_number,
-                        "domains": [],
-                        "reason": reason_str,
-                        "error_detail": exc.detail,
-                    },
-                )
+            self._notify_revocation_failure(cert_record, reason_str, exc.detail)
 
     def _parse_and_validate_csr(  # noqa: C901
         self,

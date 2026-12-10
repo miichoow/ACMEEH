@@ -95,6 +95,11 @@ class CABackend(abc.ABC):
 
     """
 
+    #: When true the upstream CA is the source of truth for revocation:
+    #: the service asks it first and only records the revocation locally
+    #: once the upstream call succeeded.
+    revoke_upstream_first: bool = False
+
     def __init__(self, ca_settings: CASettings) -> None:
         self._settings = ca_settings
 

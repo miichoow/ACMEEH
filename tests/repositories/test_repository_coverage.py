@@ -403,6 +403,18 @@ class TestCertificateRepository:
         assert len(result) == 1
 
     @patch("acmeeh.repositories.certificate.Database")
+    def test_search_issued_range(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_all.return_value = []
+        repo = self._make_repo(db)
+        now = _utcnow()
+        repo.search({"issued_before": now, "issued_after": now})
+        query, params = db.fetch_all.call_args[0][0], db.fetch_all.call_args[0][1]
+        assert "not_before_cert < %s" in query
+        assert "not_before_cert > %s" in query
+        assert params[:2] == (now, now)
+
+    @patch("acmeeh.repositories.certificate.Database")
     def test_search_status_active(self, MockDB):
         db = MockDB.get_instance.return_value
         db.fetch_all.return_value = []

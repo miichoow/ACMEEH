@@ -550,3 +550,9 @@ class TestMTLSConfig:
 
             mock_ctx.load_verify_locations.assert_not_called()
             mock_ctx.load_cert_chain.assert_not_called()
+
+
+def test_external_backend_revokes_upstream_first():
+    from acmeeh.ca.external import ExternalCABackend
+
+    assert ExternalCABackend.revoke_upstream_first is True

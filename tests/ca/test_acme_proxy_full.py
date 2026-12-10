@@ -573,16 +573,16 @@ class TestExecuteUpstreamFlow:
 class TestRevokeFull:
     """Tests for revoke covering missing branches."""
 
-    def test_client_not_initialized_logs_warning(self, ca_settings):
-        """When client is None, logs warning and returns without error."""
+    def test_client_not_initialized_raises(self, ca_settings):
+        """When client is None, revocation cannot reach the upstream CA."""
         backend = AcmeProxyBackend(ca_settings)
         assert backend._client is None
 
-        # Should not raise
-        backend.revoke(
-            serial_number="abc123",
-            certificate_pem=_make_self_signed_cert_pem(),
-        )
+        with pytest.raises(CAError):
+            backend.revoke(
+                serial_number="abc123",
+                certificate_pem=_make_self_signed_cert_pem(),
+            )
 
     def test_successful_upstream_revocation(self, ca_settings):
         mock_client = MagicMock()
@@ -623,8 +623,8 @@ class TestRevokeFull:
         call_kwargs = mock_client.revoke_certificate.call_args
         assert call_kwargs[1]["reason"] is mock_acmeow_reason_instance
 
-    def test_upstream_exception_logged_not_raised(self, ca_settings):
-        """Upstream errors are caught and logged, not raised."""
+    def test_upstream_exception_raises_ca_error(self, ca_settings):
+        """Upstream errors abort the revocation (upstream is the source of truth)."""
         mock_client = MagicMock()
         mock_client.revoke_certificate.side_effect = RuntimeError("upstream down")
 
@@ -632,11 +632,11 @@ class TestRevokeFull:
         backend._client = mock_client
 
         cert_pem = _make_self_signed_cert_pem()
-        # Should not raise
-        backend.revoke(
-            serial_number="abc123",
-            certificate_pem=cert_pem,
-        )
+        with pytest.raises(CAError):
+            backend.revoke(
+                serial_number="abc123",
+                certificate_pem=cert_pem,
+            )
 
 
 # ===========================================================================

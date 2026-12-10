@@ -74,6 +74,8 @@ class ExternalCABackend(CABackend):
     auth headers, and configurable TLS trust anchors.
     """
 
+    revoke_upstream_first = True
+
     def __init__(self, ca_settings: CASettings) -> None:
         super().__init__(ca_settings)
         self._ext = ca_settings.external

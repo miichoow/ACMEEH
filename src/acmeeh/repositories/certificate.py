@@ -176,7 +176,7 @@ class CertificateRepository(BaseRepository[Certificate]):
         """Search certificates with dynamic filters.
 
         Supported filter keys: account_id, serial, fingerprint, status,
-        domain (SAN match), expiring_before.
+        domain (SAN match), expiring_before, issued_before, issued_after.
         """
         db = Database.get_instance()
         conditions = []
@@ -213,6 +213,12 @@ class CertificateRepository(BaseRepository[Certificate]):
         if "expiring_before" in filters:
             conditions.append("not_after_cert < %s")
             params.append(filters["expiring_before"])
+        if "issued_before" in filters:
+            conditions.append("not_before_cert < %s")
+            params.append(filters["issued_before"])
+        if "issued_after" in filters:
+            conditions.append("not_before_cert > %s")
+            params.append(filters["issued_after"])
 
         where = " AND ".join(conditions) if conditions else "TRUE"
         query = (

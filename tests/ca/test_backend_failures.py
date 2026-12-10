@@ -269,6 +269,7 @@ class TestCABackendRevocationFailure:
         cert_repo.revoke.return_value = cert  # DB revocation succeeds
 
         ca_backend = MagicMock()
+        ca_backend.revoke_upstream_first = False
         ca_backend.revoke.side_effect = CAError("Backend unreachable")
 
         order_repo = MagicMock()

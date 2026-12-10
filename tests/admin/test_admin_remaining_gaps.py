@@ -355,6 +355,20 @@ class StubCertificateRepo:
         return True
 
 
+class _StubCertificateService:
+    """Route-level stand-in for ``CertificateService.revoke_by_admin``."""
+
+    def __init__(self, repo):
+        self._repo = repo
+
+    def revoke_by_admin(self, cert, reason=None):
+        from acmeeh.core.types import RevocationReason
+
+        rev = RevocationReason(reason) if reason is not None else None
+        if self._repo.revoke(cert.id, rev) is None:
+            raise RuntimeError("not revoked")
+
+
 class StubContainer:
     def __init__(self, admin_service, settings, *, crl_manager=None, certificates=None):
         self.admin_service = admin_service
@@ -362,6 +376,7 @@ class StubContainer:
         self.admin_user_repo = StubUserRepo(admin_service)
         self.crl_manager = crl_manager
         self.certificates = certificates
+        self.certificate_service = _StubCertificateService(certificates)
 
 
 class _FakeSettings:
@@ -1251,7 +1266,7 @@ class TestBulkRevokeErrorHandling:
         assert data["revoked"] == 0
         assert len(data["errors"]) == 1
         assert data["errors"][0]["serial_number"] == "ERR001"
-        assert "DB connection lost" in data["errors"][0]["error"]
+        assert data["errors"][0]["error"] == "internal error"
 
 
 # ===========================================================================

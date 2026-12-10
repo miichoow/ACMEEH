@@ -6,6 +6,7 @@ import json as _json
 import logging
 import re as _re
 import unicodedata as _unicodedata
+from datetime import UTC as _UTC
 from datetime import datetime as _datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID as _UUID
@@ -1510,13 +1511,27 @@ def set_maintenance_mode() -> ResponseReturnValue:
 # -------------------------------------------------------------------
 
 
+_BULK_REVOKE_FILTER_KEYS = frozenset(
+    {
+        "account_id",
+        "domain",
+        "serial_number",
+        "serial_numbers",
+        "issued_before",
+        "issued_after",
+        "expiring_before",
+    }
+)
+_BULK_REVOKE_CONFIRM_THRESHOLD = 100
+
+
 @admin_bp.route(
     "/certificates/bulk-revoke",
     methods=["POST"],
 )
 @require_admin_auth
 @require_role("admin")
-def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
+def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, PLR0915
     """Revoke multiple certificates matching a filter.
 
     Body::
@@ -1528,10 +1543,17 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
                 "domain": "...",
                 "issued_before": "...",
                 "issued_after": "...",
+                "expiring_before": "..."
             },
             "reason": 4,
-            "dry_run": false
+            "dry_run": false,
+            "confirm_count": 120
         }
+
+    Unknown filter keys and empty filters are rejected.  When more than
+    ``_BULK_REVOKE_CONFIRM_THRESHOLD`` certificates match, the request
+    must repeat the matching count in ``confirm_count`` (run a dry run
+    first to obtain it).
     """
     data = request.get_json(silent=True)
     if not data or "filter" not in data:
@@ -1550,6 +1572,22 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
             "'filter' must be a JSON object",
             status=400,
         )
+    unknown = sorted(set(filt) - _BULK_REVOKE_FILTER_KEYS)
+    if unknown:
+        msg = "about:blank"
+        raise AcmeProblem(
+            msg,
+            f"Unknown filter key(s): {', '.join(unknown)}. "
+            f"Allowed: {', '.join(sorted(_BULK_REVOKE_FILTER_KEYS))}",
+            status=400,
+        )
+    if not any(filt.get(k) not in (None, "", []) for k in _BULK_REVOKE_FILTER_KEYS):
+        msg = "about:blank"
+        raise AcmeProblem(
+            msg,
+            "'filter' must contain at least one non-empty criterion",
+            status=400,
+        )
     reason_code = data.get("reason")
     dry_run = data.get("dry_run", False)
 
@@ -1566,23 +1604,45 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
             ) from None
 
     container = get_container()
-    cert_repo = container.certificates
 
     # Build query filters for certificate search
     search_filters: dict[str, Any] = {}
-    if "account_id" in filt:
-        search_filters["account_id"] = filt["account_id"]
-    if "domain" in filt:
-        search_filters["domain"] = filt["domain"]
-    if "issued_before" in filt:
-        search_filters["expiring_before"] = filt["issued_before"]
+    if filt.get("account_id"):
+        try:
+            search_filters["account_id"] = str(_UUID(str(filt["account_id"])))
+        except ValueError:
+            msg = "about:blank"
+            raise AcmeProblem(msg, "'account_id' must be a UUID", status=400) from None
+    if filt.get("domain"):
+        search_filters["domain"] = str(filt["domain"]).lower().rstrip(".")
+    for key, search_key in (
+        ("issued_before", "issued_before"),
+        ("issued_after", "issued_after"),
+        ("expiring_before", "expiring_before"),
+    ):
+        if filt.get(key):
+            try:
+                parsed = _datetime.fromisoformat(str(filt[key]).replace("Z", "+00:00"))
+            except ValueError:
+                msg = "about:blank"
+                raise AcmeProblem(
+                    msg,
+                    f"'{key}' must be an ISO 8601 timestamp",
+                    status=400,
+                ) from None
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=_UTC)
+            search_filters[search_key] = parsed
 
     # Normalize serial_number (singular string) → serial_numbers (list)
     serial_numbers = filt.get("serial_numbers")
-    if serial_numbers is None and "serial_number" in filt:
+    if serial_numbers is None and filt.get("serial_number"):
         serial_numbers = [filt["serial_number"]]
     if serial_numbers:
-        search_filters["serial_numbers"] = serial_numbers
+        if not isinstance(serial_numbers, list):
+            msg = "about:blank"
+            raise AcmeProblem(msg, "'serial_numbers' must be a list", status=400)
+        search_filters["serial_numbers"] = [str(x) for x in serial_numbers]
 
     # Default to active (non-revoked, non-expired) certificates
     search_filters["status"] = "active"
@@ -1606,19 +1666,46 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
             }
         )
 
-    # Perform revocation
+    if len(certs) > _BULK_REVOKE_CONFIRM_THRESHOLD and data.get("confirm_count") != len(certs):
+        msg = "about:blank"
+        raise AcmeProblem(
+            msg,
+            f"{len(certs)} certificates match; repeat the request with "
+            f"'confirm_count': {len(certs)} to confirm",
+            status=409,
+        )
+
+    log.warning(
+        "Bulk revocation by %s: filter=%s matching=%d",
+        g.admin_user.username,
+        filt,
+        len(certs),
+    )
+
+    # Perform revocation through the certificate service so the CA
+    # backend, hooks, notifications and metrics are honoured.
     revoked_count = 0
     errors = []
     for cert in certs:
         try:
-            result = cert_repo.revoke(cert.id, rev_reason)
-            if result is not None:
-                revoked_count += 1
-        except Exception as exc:  # noqa: BLE001
+            container.certificate_service.revoke_by_admin(
+                cert,
+                rev_reason.value if rev_reason else None,
+            )
+            revoked_count += 1
+        except AcmeProblem as exc:
             errors.append(
                 {
                     "serial_number": cert.serial_number,
-                    "error": str(exc),
+                    "error": exc.detail,
+                }
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("Bulk revocation failed for serial %s", cert.serial_number)
+            errors.append(
+                {
+                    "serial_number": cert.serial_number,
+                    "error": "internal error",
                 }
             )
 

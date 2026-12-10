@@ -580,3 +580,13 @@ class TestStartupCheck:
         )
         with pytest.raises(CAError, match="startup fail"):
             cb.startup_check()
+
+
+class TestRevokeUpstreamFirstDelegation:
+    def test_delegates_to_wrapped_backend(self) -> None:
+        mock_backend = _make_mock_backend()
+        mock_backend.revoke_upstream_first = True
+        cb = CircuitBreakerCABackend(mock_backend, _make_ca_settings())
+        assert cb.revoke_upstream_first is True
+        mock_backend.revoke_upstream_first = False
+        assert cb.revoke_upstream_first is False

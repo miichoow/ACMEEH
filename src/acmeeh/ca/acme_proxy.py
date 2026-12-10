@@ -42,6 +42,8 @@ class AcmeProxyBackend(CABackend):
 
     """
 
+    revoke_upstream_first = True
+
     def __init__(self, ca_settings: CASettings) -> None:
         """Initialise the proxy backend with its configuration."""
         super().__init__(ca_settings)
@@ -436,11 +438,12 @@ class AcmeProxyBackend(CABackend):
         certificate_pem: str,
         reason: RevocationReason | None = None,
     ) -> None:
-        """Attempt best-effort revocation via the upstream ACME CA.
+        """Revoke the certificate at the upstream ACME CA.
 
-        Called after the revocation has been recorded in the local
-        database.  Errors are logged but not raised -- the local
-        revocation is authoritative.
+        The upstream CA is the source of truth: a failure is raised as a
+        :class:`CAError` so the caller does not record the revocation
+        locally.  An upstream answer saying the certificate is already
+        revoked counts as success.
 
         Parameters
         ----------
@@ -453,11 +456,8 @@ class AcmeProxyBackend(CABackend):
 
         """
         if self._client is None:
-            log.warning(
-                "ACME proxy client not initialised; skipping upstream revocation for serial %s",
-                serial_number,
-            )
-            return
+            msg = "ACME proxy client not initialised; cannot revoke upstream"
+            raise CAError(msg, retryable=True)
 
         try:
             self._revoke_upstream(
@@ -465,12 +465,20 @@ class AcmeProxyBackend(CABackend):
                 certificate_pem,
                 reason,
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:
+            if "alreadyrevoked" in str(exc).lower().replace(" ", ""):
+                log.info(
+                    "ACME proxy: serial %s already revoked upstream",
+                    serial_number,
+                )
+                return
             log.warning(
                 "ACME proxy: upstream revocation failed for serial %s",
                 serial_number,
                 exc_info=True,
             )
+            msg = "Upstream CA revocation failed"
+            raise CAError(msg, retryable=True) from exc
 
     def _revoke_upstream(
         self,
