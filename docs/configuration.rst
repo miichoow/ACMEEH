@@ -1167,6 +1167,24 @@ smtp
      - integer
      - ``30``
      - SMTP operation timeout
+   * - ``verify_tls``
+     - boolean
+     - ``true``
+     - Verify the relay certificate and host name (STARTTLS and implicit TLS).
+       Only disable for throw-away test relays
+   * - ``ca_cert_path``
+     - string
+     - ``null``
+     - PEM file with the CA(s) trusted for the relay certificate (default:
+       system trust store)
+   * - ``use_ssl``
+     - boolean
+     - ``false``
+     - Use implicit TLS (``SMTP_SSL``, typically port 465) instead of STARTTLS
+
+Notifications are delivered by a background thread: an unreachable or slow
+relay never delays an ACME request.  A notification stays ``pending`` until it
+is sent, then becomes ``sent`` or ``failed`` (and is retried).
 
 logging
 -------

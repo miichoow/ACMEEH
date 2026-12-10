@@ -9,7 +9,10 @@ Graceful degradation:
 from __future__ import annotations
 
 import logging
+import queue
 import smtplib
+import ssl
+import threading
 from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -27,6 +30,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_MAX_QUEUED_BATCHES = 1000
+_SENDER_IDLE_SECONDS = 30.0
+
 
 class NotificationService:
     """Manages email notification lifecycle."""
@@ -39,6 +45,8 @@ class NotificationService:
         notification_settings: NotificationSettings,
         renderer: TemplateRenderer,
         server_url: str,
+        *,
+        async_delivery: bool = True,
     ) -> None:
         self._notifications = notification_repo
         self._contacts = contact_repo
@@ -46,6 +54,15 @@ class NotificationService:
         self._settings = notification_settings
         self._renderer = renderer
         self._server_url = server_url
+        # With ``async_delivery`` the SMTP exchange runs in a background
+        # thread so a slow or unreachable relay never delays an ACME
+        # request; the notification row stays PENDING until it is sent.
+        self._async = async_delivery
+        self._queue: queue.Queue[tuple[list[Notification], str, str]] = queue.Queue(
+            maxsize=_MAX_QUEUED_BATCHES,
+        )
+        self._sender: threading.Thread | None = None
+        self._sender_lock = threading.Lock()
 
     def notify(
         self,
@@ -127,6 +144,49 @@ class NotificationService:
                 )
             return notifications
 
+        if self._async:
+            self._enqueue(notifications, subject, body)
+            return notifications
+
+        return self._deliver(notifications, subject, body)
+
+    def _enqueue(self, notifications: list[Notification], subject: str, body: str) -> None:
+        """Hand a batch to the background sender (started lazily)."""
+        try:
+            self._queue.put_nowait((notifications, subject, body))
+        except queue.Full:
+            log.warning("Notification queue full; marking %d as failed", len(notifications))
+            for n in notifications:
+                self._notifications.mark_failed(n.id, "notification queue full")
+            return
+        with self._sender_lock:
+            if self._sender is None or not self._sender.is_alive():
+                self._sender = threading.Thread(
+                    target=self._sender_loop,
+                    name="acmeeh-notification-sender",
+                    daemon=True,
+                )
+                self._sender.start()
+
+    def _sender_loop(self) -> None:
+        """Drain the queue; exit after a period of inactivity."""
+        while True:
+            try:
+                notifications, subject, body = self._queue.get(timeout=_SENDER_IDLE_SECONDS)
+            except queue.Empty:
+                return
+            try:
+                self._deliver(notifications, subject, body)
+            except Exception:
+                log.exception("Notification delivery failed")
+
+    def _deliver(
+        self,
+        notifications: list[Notification],
+        subject: str,
+        body: str,
+    ) -> list[Notification]:
+        """Send a batch and record the outcome."""
         # Phase 2: Send all emails (network I/O, no DB connections held)
         send_results: list[tuple[Notification, bool]] = []
         for notification in notifications:
@@ -218,6 +278,19 @@ class NotificationService:
 
         return retried
 
+    def _tls_context(self) -> ssl.SSLContext:
+        """Build the TLS context used for STARTTLS / implicit TLS.
+
+        Certificates and host names are verified unless ``smtp.verify_tls``
+        is explicitly disabled; ``smtp.ca_cert_path`` adds a private CA.
+        """
+        if not self._smtp.verify_tls:
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            return context
+        return ssl.create_default_context(cafile=self._smtp.ca_cert_path or None)
+
     def _send_email(self, recipient: str, subject: str, body: str) -> bool:
         """Send a single email via SMTP.
 
@@ -237,14 +310,27 @@ class NotificationService:
 
             envelope_recipients = [recipient] + list(self._smtp.cc) + list(self._smtp.bcc)
 
-            with smtplib.SMTP(
-                self._smtp.host, self._smtp.port, timeout=self._smtp.timeout_seconds
-            ) as server:
+            context = self._tls_context()
+            server_cm: smtplib.SMTP
+            if self._smtp.use_ssl:
+                server_cm = smtplib.SMTP_SSL(
+                    self._smtp.host,
+                    self._smtp.port,
+                    timeout=self._smtp.timeout_seconds,
+                    context=context,
+                )
+            else:
+                server_cm = smtplib.SMTP(
+                    self._smtp.host, self._smtp.port, timeout=self._smtp.timeout_seconds
+                )
+            with server_cm as server:
                 server.ehlo()
-                if self._smtp.use_tls:
-                    server.starttls()
+                if self._smtp.use_tls and not self._smtp.use_ssl:
+                    server.starttls(context=context)
                     server.ehlo()
                 if self._smtp.username:
+                    if not (self._smtp.use_tls or self._smtp.use_ssl):
+                        log.warning("Authenticating to the SMTP relay without TLS")
                     server.login(self._smtp.username, self._smtp.password)
                 server.sendmail(
                     self._smtp.from_address,

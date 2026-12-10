@@ -766,6 +766,9 @@ class SmtpSettings:
     bcc: tuple[str, ...]
     templates_path: str | None
     timeout_seconds: int
+    verify_tls: bool = True
+    ca_cert_path: str | None = None
+    use_ssl: bool = False
 
 
 def _build_smtp(data: dict | None) -> SmtpSettings:
@@ -782,6 +785,9 @@ def _build_smtp(data: dict | None) -> SmtpSettings:
         bcc=tuple(d.get("bcc", [])),
         templates_path=d.get("templates_path"),
         timeout_seconds=d.get("timeout_seconds", 30),
+        verify_tls=d.get("verify_tls", True),
+        ca_cert_path=d.get("ca_cert_path"),
+        use_ssl=d.get("use_ssl", False),
     )
 
 

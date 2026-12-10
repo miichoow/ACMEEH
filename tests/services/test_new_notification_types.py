@@ -884,6 +884,7 @@ class TestDisabledTypes:
             notification_settings=settings,
             renderer=renderer,
             server_url="https://acme.example.com",
+            async_delivery=False,
         )
         return svc, notif_repo, account_id
 

@@ -314,6 +314,24 @@ class TestSmtpValidation:
                 },
             )
 
+    def test_smtp_tls_verification_options(self, tmp_path):
+        """TLS verification is on by default and configurable."""
+        base = {"enabled": True, "host": "smtp.example.com", "from_address": "a@example.com"}
+        default = _make_config(tmp_path, {"smtp": base}).settings.smtp
+        assert default.verify_tls is True
+        assert default.ca_cert_path is None
+        assert default.use_ssl is False
+
+    def test_smtp_tls_verification_custom_values(self, tmp_path):
+        base = {"enabled": True, "host": "smtp.example.com", "from_address": "a@example.com"}
+        custom = _make_config(
+            tmp_path,
+            {"smtp": {**base, "verify_tls": False, "ca_cert_path": "/etc/ca.pem", "use_ssl": True}},
+        ).settings.smtp
+        assert custom.verify_tls is False
+        assert custom.ca_cert_path == "/etc/ca.pem"
+        assert custom.use_ssl is True
+
 
 class TestTosValidation:
     """Test TOS config validation."""

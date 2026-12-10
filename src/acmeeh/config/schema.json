@@ -418,7 +418,10 @@
         "cc":             { "type": "array", "items": { "type": "string" }, "default": [] },
         "bcc":            { "type": "array", "items": { "type": "string" }, "default": [] },
         "templates_path": { "type": ["string", "null"], "default": null },
-        "timeout_seconds": { "$ref": "#/$defs/positive_integer", "default": 30 }
+        "timeout_seconds": { "$ref": "#/$defs/positive_integer", "default": 30 },
+        "verify_tls":     { "type": "boolean", "default": true },
+        "ca_cert_path":   { "type": ["string", "null"], "default": null },
+        "use_ssl":        { "type": "boolean", "default": false }
       }
     },
 
