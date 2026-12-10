@@ -300,6 +300,25 @@ class TestEabCredentialRepository:
         db.fetch_one.return_value = None
         assert self.repo.mark_used("kid-1", uuid4()) is None
 
+    def test_claim(self, db):
+        db.fetch_one.return_value = _eab_row(used=True)
+        cred = self.repo.claim("kid-1")
+        assert cred.used is True
+        sql, params = db.fetch_one.call_args.args[:2]
+        assert "used = false" in sql
+        assert params == ("kid-1",)
+
+    def test_claim_already_used(self, db):
+        db.fetch_one.return_value = None
+        assert self.repo.claim("kid-1") is None
+
+    def test_release(self, db):
+        self.repo.release("kid-1")
+        sql, params = db.execute.call_args.args
+        assert "used = false" in sql
+        assert "account_id IS NULL" in sql
+        assert params == ("kid-1",)
+
     def test_revoke(self, db):
         cid = uuid4()
         db.fetch_one.return_value = _eab_row(id=cid, revoked=True)

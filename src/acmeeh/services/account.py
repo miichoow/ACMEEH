@@ -192,6 +192,16 @@ class AccountService:
         # account ever registered with that credential (RFC 8555 §7.1.2),
         # even when ``acme.eab_reusable`` has rebound the EAB since.
         account_id = uuid4()
+        # Single-use credentials are claimed atomically *before* the account
+        # is created, so concurrent registrations cannot all succeed.
+        claimed = False
+        if eab_kid is not None and self._eab_repo is not None and not self._eab_reusable:
+            if self._eab_repo.claim(eab_kid) is None:
+                raise AcmeProblem(
+                    UNAUTHORIZED,
+                    "EAB credential has already been used",
+                )
+            claimed = True
         account = Account(
             id=account_id,
             jwk_thumbprint=thumbprint,
@@ -200,14 +210,16 @@ class AccountService:
             tos_agreed=tos_agreed,
             eab_credential_id=eab_credential_id,
         )
-        self._accounts.create(account)
+        try:
+            self._accounts.create(account)
+        except Exception:
+            if claimed:
+                self._eab_repo.release(eab_kid)  # type: ignore[union-attr, arg-type]
+            raise
 
-        # Mark EAB credential as used (non-reusable) or bind account (reusable)
+        # Bind the credential to the new account
         if eab_kid is not None and self._eab_repo is not None:
-            if not self._eab_reusable:
-                self._eab_repo.mark_used(eab_kid, account_id)
-            else:
-                self._eab_repo.bind_account(eab_kid, account_id)
+            self._eab_repo.bind_account(eab_kid, account_id)
 
         # Auto-copy EAB-linked identifiers and CSR profile to the new account
         if eab_kid is not None and self._eab_repo is not None:

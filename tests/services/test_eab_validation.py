@@ -102,6 +102,18 @@ class StubEabRepo:
         if cred:
             cred.account_id = account_id
 
+    def claim(self, kid: str):
+        cred = self._creds.get(kid)
+        if cred is None or cred.used or cred.revoked:
+            return None
+        cred.used = True
+        return cred
+
+    def release(self, kid: str):
+        cred = self._creds.get(kid)
+        if cred:
+            cred.used = False
+
     def copy_to_account_by_kid(self, kid: str, account_id: UUID):
         pass
 
@@ -639,3 +651,65 @@ class TestExistingAccountEab:
         service, jwk, *_ = self._register()
         _, _, created = service.create_or_find(jwk, tos_agreed=True)
         assert created is False
+
+
+class TestSingleUseClaim:
+    """The single-use credential is claimed atomically (BUG-050)."""
+
+    def _service(self, eab_repo, accounts=None):
+        return AccountService(
+            account_repo=accounts or StubAccountRepo(),
+            contact_repo=StubContactRepo(),
+            email_settings=FakeEmailSettings(),
+            tos_settings=FakeTosSettings(),
+            eab_repo=eab_repo,
+            eab_required=True,
+        )
+
+    def test_lost_claim_race_is_rejected_without_creating_an_account(self):
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        repo = StubEabRepo()
+        repo.add(FakeEabCredential(id=uuid4(), kid="race", hmac_key=key))
+        accounts = StubAccountRepo()
+        # Another worker consumes the credential between verification and claim
+        repo.claim = lambda kid: None
+        service = self._service(repo, accounts)
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("race", key, jwk)
+            )
+        assert "already been used" in exc_info.value.detail
+        assert accounts._accounts == {}
+
+    def test_claim_is_released_when_account_creation_fails(self):
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        repo = StubEabRepo()
+        repo.add(FakeEabCredential(id=uuid4(), kid="boom", hmac_key=key))
+        accounts = StubAccountRepo()
+
+        def _fail(entity):
+            raise RuntimeError("db down")
+
+        accounts.create = _fail
+        service = self._service(repo, accounts)
+        with pytest.raises(RuntimeError):
+            service.create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("boom", key, jwk)
+            )
+        assert repo.find_by_kid("boom").used is False
+
+    def test_successful_registration_consumes_credential(self):
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        repo = StubEabRepo()
+        repo.add(FakeEabCredential(id=uuid4(), kid="once", hmac_key=key))
+        service = self._service(repo)
+        _, _, created = service.create_or_find(
+            jwk, tos_agreed=True, eab_payload=_make_eab_jws("once", key, jwk)
+        )
+        assert created is True
+        cred = repo.find_by_kid("once")
+        assert cred.used is True
+        assert cred.account_id is not None

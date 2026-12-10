@@ -264,6 +264,32 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         )
         return self._row_to_entity(row) if row else None
 
+    def claim(self, kid: str) -> EabCredential | None:
+        """Atomically consume a single-use credential.
+
+        Returns ``None`` when the credential was already used or revoked,
+        so exactly one concurrent caller wins.
+        """
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "UPDATE admin.eab_credentials "
+            "SET used = true, used_at = now() "
+            "WHERE kid = %s AND used = false AND revoked = false "
+            "RETURNING *",
+            (kid,),
+            as_dict=True,
+        )
+        return self._row_to_entity(row) if row else None
+
+    def release(self, kid: str) -> None:
+        """Undo :meth:`claim` when the account could not be created."""
+        db = Database.get_instance()
+        db.execute(
+            "UPDATE admin.eab_credentials SET used = false, used_at = NULL "
+            "WHERE kid = %s AND account_id IS NULL",
+            (kid,),
+        )
+
     def revoke(self, cred_id: UUID) -> EabCredential | None:
         """Revoke an EAB credential."""
         db = Database.get_instance()
