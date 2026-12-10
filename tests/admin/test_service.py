@@ -41,6 +41,9 @@ class StubAdminUserRepo:
     def delete(self, id_: UUID) -> bool:
         return self._users.pop(id_, None) is not None
 
+    def count_enabled_admins(self) -> int:
+        return sum(1 for u in self._users.values() if u.role == AdminRole.ADMIN and u.enabled)
+
     def count_all(self) -> int:
         return len(self._users)
 
@@ -310,6 +313,62 @@ class TestUpdateUser:
         with pytest.raises(Exception) as exc_info:
             service.update_user(uuid4(), enabled=False)
         assert "404" in str(exc_info.value.status)
+
+
+class TestLastAdminProtection:
+    """An administrator cannot lock the system out (BUG-001)."""
+
+    def test_cannot_disable_self(self, service):
+        admin, _ = service.create_user("root", "r@example.com", AdminRole.ADMIN)
+        service.create_user("root2", "r2@example.com", AdminRole.ADMIN)
+        with pytest.raises(Exception) as exc_info:
+            service.update_user(admin.id, enabled=False, actor_id=admin.id)
+        assert exc_info.value.status == 409
+
+    def test_cannot_demote_self(self, service):
+        admin, _ = service.create_user("root", "r@example.com", AdminRole.ADMIN)
+        service.create_user("root2", "r2@example.com", AdminRole.ADMIN)
+        with pytest.raises(Exception) as exc_info:
+            service.update_user(admin.id, role=AdminRole.AUDITOR, actor_id=admin.id)
+        assert exc_info.value.status == 409
+
+    def test_cannot_delete_self(self, service):
+        admin, _ = service.create_user("root", "r@example.com", AdminRole.ADMIN)
+        service.create_user("root2", "r2@example.com", AdminRole.ADMIN)
+        with pytest.raises(Exception) as exc_info:
+            service.delete_user(admin.id, actor_id=admin.id)
+        assert exc_info.value.status == 409
+
+    def test_cannot_remove_last_admin(self, service):
+        only, _ = service.create_user("only", "o@example.com", AdminRole.ADMIN)
+        other, _ = service.create_user("aud", "a@example.com", AdminRole.AUDITOR)
+        for kwargs in ({"enabled": False}, {"role": AdminRole.AUDITOR}):
+            with pytest.raises(Exception) as exc_info:
+                service.update_user(only.id, actor_id=other.id, **kwargs)
+            assert exc_info.value.status == 409
+        with pytest.raises(Exception) as exc_info:
+            service.delete_user(only.id, actor_id=other.id)
+        assert exc_info.value.status == 409
+        assert "last enabled administrator" in exc_info.value.detail
+
+    def test_can_remove_an_admin_when_another_remains(self, service, user_repo):
+        first, _ = service.create_user("a1", "1@example.com", AdminRole.ADMIN)
+        second, _ = service.create_user("a2", "2@example.com", AdminRole.ADMIN)
+        service.update_user(first.id, enabled=False, actor_id=second.id)
+        assert user_repo.find_by_id(first.id).enabled is False
+        with pytest.raises(Exception) as exc_info:
+            service.delete_user(second.id, actor_id=first.id)
+        assert exc_info.value.status == 409
+        service.create_user("a3", "3@example.com", AdminRole.ADMIN)
+        service.delete_user(second.id, actor_id=first.id)
+        assert user_repo.find_by_id(second.id) is None
+
+    def test_disabled_admin_can_be_deleted(self, service, user_repo):
+        only, _ = service.create_user("only", "o@example.com", AdminRole.ADMIN)
+        spare, _ = service.create_user("spare", "s@example.com", AdminRole.ADMIN)
+        service.update_user(spare.id, enabled=False, actor_id=only.id)
+        service.delete_user(spare.id, actor_id=only.id)
+        assert user_repo.find_by_id(spare.id) is None
 
 
 class TestDeleteUser:

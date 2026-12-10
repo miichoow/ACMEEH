@@ -126,6 +126,15 @@ class TestAdminUserRepository:
         del row["last_login_at"]
         assert self.repo._row_to_entity(row).last_login_at is None
 
+    def test_count_enabled_admins(self):
+        db = MagicMock()
+        db.fetch_one.return_value = {"n": 3}
+        with patch("acmeeh.admin.repository.Database") as database:
+            database.get_instance.return_value = db
+            assert self.repo.count_enabled_admins() == 3
+            db.fetch_one.return_value = None
+            assert self.repo.count_enabled_admins() == 0
+
     def test_find_by_username(self):
         with patch.object(AdminUserRepository, "find_one_by", return_value="u") as find:
             assert self.repo.find_by_username("alice") == "u"

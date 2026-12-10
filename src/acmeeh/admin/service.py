@@ -160,6 +160,18 @@ class AdminUserService:
 
         return user, plain_password
 
+    def _ensure_not_last_admin(self, user: AdminUser) -> None:
+        """Refuse an operation that would leave no enabled administrator."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._users.count_enabled_admins() <= 1:
+            msg = "about:blank"
+            raise AcmeProblem(
+                msg,
+                f"'{user.username}' is the last enabled administrator",
+                status=409,
+            )
+
     def update_user(
         self,
         user_id: UUID,
@@ -180,6 +192,18 @@ class AdminUserService:
                 "User not found",
                 status=404,
             )
+
+        demotes = role is not None and role != AdminRole.ADMIN
+        disables = enabled is False
+        if (disables or demotes) and user.role == AdminRole.ADMIN and user.enabled:
+            if actor_id is not None and actor_id == user_id:
+                msg = "about:blank"
+                raise AcmeProblem(
+                    msg,
+                    "Administrators cannot disable or demote their own account",
+                    status=409,
+                )
+            self._ensure_not_last_admin(user)
 
         details: dict[str, Any] = {}
         if enabled is not None and enabled != user.enabled:
@@ -218,6 +242,16 @@ class AdminUserService:
                 "User not found",
                 status=404,
             )
+
+        if actor_id is not None and actor_id == user_id:
+            msg = "about:blank"
+            raise AcmeProblem(
+                msg,
+                "Administrators cannot delete their own account",
+                status=409,
+            )
+        if user.role == AdminRole.ADMIN and user.enabled:
+            self._ensure_not_last_admin(user)
 
         self._log_action(
             actor_id,

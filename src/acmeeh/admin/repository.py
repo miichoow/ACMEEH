@@ -65,6 +65,16 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         )
         return self._row_to_entity(row) if row else None
 
+    def count_enabled_admins(self) -> int:
+        """Return the number of enabled users holding the ``admin`` role."""
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "SELECT count(*) AS n FROM admin.users WHERE role = %s AND enabled = true",
+            (AdminRole.ADMIN.value,),
+            as_dict=True,
+        )
+        return int(row["n"]) if row else 0
+
     def update_enabled(self, user_id: UUID, enabled: bool) -> AdminUser | None:
         """Enable or disable a user."""
         db = Database.get_instance()
