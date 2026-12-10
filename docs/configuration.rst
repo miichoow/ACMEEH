@@ -1396,7 +1396,8 @@ nonce
    * - ``max_age_seconds``
      - integer
      - ``min(expiry_seconds, 300)``
-     - Max age for nonce reuse. Defaults to the lesser of ``expiry_seconds`` and 300.
+     - Maximum lifetime of an issued nonce: a nonce expires after
+       ``min(expiry_seconds, max_age_seconds)``. Defaults to the lesser of ``expiry_seconds`` and 300.
 
 order
 -----

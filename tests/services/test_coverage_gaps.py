@@ -414,3 +414,36 @@ class TestNonceServiceBatchCreation:
         assert token is not None
         assert not token.startswith("stale-")
         repo.bulk_create.assert_called_once()
+
+
+class TestNonceMaxAge:
+    """nonce.max_age_seconds caps the lifetime of an issued nonce (BUG-041)."""
+
+    @staticmethod
+    def _lifetime(settings):
+        from datetime import UTC, datetime
+
+        repo = MagicMock()
+        svc = NonceService(repo, settings)
+        before = datetime.now(UTC)
+        svc.create()
+        batch = repo.bulk_create.call_args.args[0]
+        return (batch[0].expires_at - before).total_seconds()
+
+    def test_max_age_caps_the_expiry(self):
+        assert (
+            299 < self._lifetime(_nonce_settings(expiry_seconds=3600, max_age_seconds=300)) <= 301
+        )
+
+    def test_a_shorter_expiry_still_wins(self):
+        assert 59 < self._lifetime(_nonce_settings(expiry_seconds=60, max_age_seconds=300)) <= 61
+
+    def test_single_insert_fallback_uses_the_same_lifetime(self):
+        repo = MagicMock()
+        repo.bulk_create.side_effect = RuntimeError("pool exhausted")
+        svc = NonceService(repo, _nonce_settings(expiry_seconds=3600, max_age_seconds=120))
+        svc.create()
+        nonce = repo.create.call_args.args[0]
+        from datetime import UTC, datetime
+
+        assert 100 < (nonce.expires_at - datetime.now(UTC)).total_seconds() <= 121

@@ -4,8 +4,8 @@ Each ACME request must carry a fresh nonce in the JWS protected
 header.  The server issues nonces via ``Replay-Nonce`` headers and
 consumes them exactly once.
 
-Nonces have a configurable TTL (``expiry_seconds``) and are enforced
-via the ``expires_at`` column in the database.
+Nonces have a configurable TTL (``min(expiry_seconds, max_age_seconds)``) and
+are enforced via the ``expires_at`` column in the database.
 
 **Batch pre-generation** (pool pressure mitigation):
 Instead of one DB INSERT per response, nonces are bulk-inserted in
@@ -60,6 +60,10 @@ class NonceService:
         self._buffer: collections.deque[tuple[str, datetime]] = collections.deque()
         self._buffer_lock = threading.Lock()
         self._last_refill_failure: float = 0.0
+
+    def _ttl_seconds(self) -> int:
+        """Effective lifetime: ``max_age_seconds`` caps ``expiry_seconds``."""
+        return min(self._settings.expiry_seconds, self._settings.max_age_seconds)
 
     def create(self) -> str:
         """Return a nonce token for a ``Replay-Nonce`` header.
@@ -128,7 +132,7 @@ class NonceService:
     def _refill_buffer(self) -> None:
         """Bulk-insert a batch of nonces and load tokens into the buffer."""
         now = datetime.now(UTC)
-        expires_at = now + timedelta(seconds=self._settings.expiry_seconds)
+        expires_at = now + timedelta(seconds=self._ttl_seconds())
         batch = [
             Nonce(
                 nonce=secrets.token_urlsafe(self._settings.length),
@@ -144,7 +148,7 @@ class NonceService:
         """Create and persist a single nonce (fallback when batch fails)."""
         token = secrets.token_urlsafe(self._settings.length)
         now = datetime.now(UTC)
-        expires_at = now + timedelta(seconds=self._settings.expiry_seconds)
+        expires_at = now + timedelta(seconds=self._ttl_seconds())
         nonce = Nonce(nonce=token, expires_at=expires_at, created_at=now)
         self._repo.create(nonce)
         return token
