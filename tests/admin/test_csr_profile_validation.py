@@ -96,10 +96,10 @@ class StubAuditRepo:
     def create(self, entry):
         self._entries.append(entry)
 
-    def find_recent(self, limit):
+    def find_recent(self, limit, before_id=None):
         return self._entries[:limit]
 
-    def search(self, filters, limit):
+    def search(self, filters, limit, before_id=None):
         return self._entries[:limit]
 
     def delete_older_than(self, max_age_days):

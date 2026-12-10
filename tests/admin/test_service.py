@@ -134,8 +134,12 @@ class StubAuditLogRepo:
         self.entries.append(entity)
         return entity
 
-    def find_recent(self, limit: int = 100) -> list[AuditLogEntry]:
-        return sorted(self.entries, key=lambda e: e.created_at, reverse=True)[:limit]
+    def find_recent(self, limit: int = 100, before_id=None) -> list[AuditLogEntry]:
+        entries = sorted(self.entries, key=lambda e: (e.created_at, str(e.id)), reverse=True)
+        if before_id is not None:
+            ids = [e.id for e in entries]
+            entries = entries[ids.index(before_id) + 1 :] if before_id in ids else []
+        return entries[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +440,14 @@ class TestAuditLog:
         service.create_user("user2", "u2@example.com")
         log = service.get_audit_log()
         assert len(log) >= 2
+
+    def test_get_audit_log_continues_after_cursor_entry(self, service):
+        service.create_user("user1", "u1@example.com")
+        service.create_user("user2", "u2@example.com")
+        newest = service.get_audit_log(1)[0]
+        rest = service.get_audit_log(100, before_id=newest.id)
+        assert newest.id not in [e.id for e in rest]
+        assert len(rest) == len(service.get_audit_log()) - 1
 
 
 class TestCreateEab:

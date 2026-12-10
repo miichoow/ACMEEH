@@ -58,7 +58,7 @@ class StubAdminUserService:
     def list_users(self):
         return list(self.users.values())
 
-    def get_audit_log(self, limit=100):
+    def get_audit_log(self, limit=100, before_id=None):
         return self.audit_entries
 
     # -- CSR profile stubs --

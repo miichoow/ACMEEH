@@ -78,7 +78,7 @@ class StubAdminUserService:
             raise AcmeProblem("about:blank", "Not found", 404)
         return user, "new-password-456"
 
-    def get_audit_log(self, limit=100):
+    def get_audit_log(self, limit=100, before_id=None):
         return self.audit_entries
 
     # -- EAB stubs --

@@ -453,17 +453,16 @@ def get_audit_log() -> ResponseReturnValue:
                 status=400,
             ) from None
 
+    # Keyset pagination is done in SQL: ids are random UUIDs, so they cannot be compared
+    # in Python to continue a created_at-ordered listing.
     if filters:
         entries = _get_admin_service().search_audit_log(
             filters,
             limit + 1,
+            before_id=cursor_id,
         )
     else:
-        entries = _get_admin_service().get_audit_log(limit + 1)
-
-    # Apply cursor filter (repos don't natively support cursor)
-    if cursor_id is not None:
-        entries = [e for e in entries if e.id < cursor_id]
+        entries = _get_admin_service().get_audit_log(limit + 1, before_id=cursor_id)
 
     has_next = len(entries) > limit
     entries = entries[:limit]

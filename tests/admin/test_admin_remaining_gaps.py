@@ -178,10 +178,11 @@ class StubAdminService:
         return user, "new-password-456"
 
     # Audit
-    def get_audit_log(self, limit=100):
+    def get_audit_log(self, limit=100, before_id=None):
+        self.audit_before_id = before_id
         return self._audit_entries[:limit]
 
-    def search_audit_log(self, filters, limit=100):
+    def search_audit_log(self, filters, limit=100, before_id=None):
         return self._audit_entries[:limit]
 
     # Notifications
@@ -614,7 +615,7 @@ class TestAuditLogCursorPagination:
         admin_user,
         auth_header,
     ):
-        """With cursor, entries with id < cursor_id are kept."""
+        """The cursor is handed to the service so the keyset filter runs in SQL."""
         from acmeeh.admin.pagination import encode_cursor
 
         id1 = uuid4()
@@ -634,10 +635,7 @@ class TestAuditLogCursorPagination:
             headers=auth_header,
         )
         assert resp.status_code == 200
-        data = resp.get_json()
-        # Only entries whose id < id2 survive the cursor filter
-        returned_ids = {e["id"] for e in data}
-        assert str(id2) not in returned_ids
+        assert admin_service.audit_before_id == id2
 
     def test_with_action_filter_calls_search(
         self,

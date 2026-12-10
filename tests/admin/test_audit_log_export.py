@@ -73,10 +73,10 @@ class StubAdminService:
         self._audit_entries.append(entry)
         return entry
 
-    def get_audit_log(self, limit=100):
+    def get_audit_log(self, limit=100, before_id=None):
         return self._audit_entries[:limit]
 
-    def search_audit_log(self, filters, limit=1000):
+    def search_audit_log(self, filters, limit=1000, before_id=None):
         results = self._audit_entries
         if "action" in filters:
             results = [e for e in results if e.action == filters["action"]]

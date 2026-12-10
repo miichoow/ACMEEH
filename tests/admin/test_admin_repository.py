@@ -228,6 +228,25 @@ class TestAuditLogRepository:
         assert len(self.repo.find_recent(limit=7)) == 1
         assert db.fetch_all.call_args.args[1] == (7,)
 
+    def test_find_recent_keyset_cursor(self, db):
+        before = uuid4()
+        db.fetch_all.return_value = []
+        self.repo.find_recent(limit=7, before_id=before)
+        sql, params = db.fetch_all.call_args.args
+        assert (
+            "(created_at, id) < (SELECT created_at, id FROM admin.audit_log WHERE id = %s)" in sql
+        )
+        assert "ORDER BY created_at DESC, id DESC" in sql
+        assert params == (before, 7)
+
+    def test_search_keyset_cursor_combines_with_filters(self, db):
+        before = uuid4()
+        db.fetch_all.return_value = []
+        self.repo.search({"action": "login"}, limit=3, before_id=before)
+        sql, params = db.fetch_all.call_args.args
+        assert "action = %s AND (created_at, id) < (SELECT" in sql
+        assert params == ("login", before, 3)
+
     def test_delete_older_than(self, db):
         db.execute.return_value = 12
         assert self.repo.delete_older_than(30) == 12

@@ -103,7 +103,7 @@ class StubAuditLogRepo:
         self.entries.append(entity)
         return entity
 
-    def find_recent(self, limit=100):
+    def find_recent(self, limit=100, before_id=None):
         return self.entries[:limit]
 
 

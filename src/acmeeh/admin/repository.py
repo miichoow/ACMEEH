@@ -150,15 +150,13 @@ class AuditLogRepository(BaseRepository[AuditLogEntry]):
         )
         return [self._row_to_entity(r) for r in rows]
 
-    def find_recent(self, limit: int = 100) -> list[AuditLogEntry]:
-        """Return the most recent audit log entries."""
-        db = Database.get_instance()
-        rows = db.fetch_all(
-            "SELECT * FROM admin.audit_log ORDER BY created_at DESC LIMIT %s",
-            (limit,),
-            as_dict=True,
-        )
-        return [self._row_to_entity(r) for r in rows]
+    def find_recent(
+        self,
+        limit: int = 100,
+        before_id: UUID | None = None,
+    ) -> list[AuditLogEntry]:
+        """Return the most recent audit log entries, optionally only those older than *before_id*."""
+        return self.search({}, limit, before_id=before_id)
 
     def delete_older_than(self, days: int) -> int:
         """Delete audit log entries older than *days*.
@@ -171,8 +169,17 @@ class AuditLogRepository(BaseRepository[AuditLogEntry]):
             (days,),
         )
 
-    def search(self, filters: dict, limit: int = 1000) -> list[AuditLogEntry]:
-        """Search audit log entries with filters."""
+    def search(
+        self,
+        filters: dict,
+        limit: int = 1000,
+        before_id: UUID | None = None,
+    ) -> list[AuditLogEntry]:
+        """Search audit log entries with filters, newest first.
+
+        *before_id* is a keyset cursor: only entries strictly older than that entry
+        (by ``created_at``, ties broken by ``id``) are returned.
+        """
         db = Database.get_instance()
         conditions = []
         params = []
@@ -190,8 +197,17 @@ class AuditLogRepository(BaseRepository[AuditLogEntry]):
             conditions.append("created_at <= %s")
             params.append(filters["until"])
 
+        if before_id is not None:
+            conditions.append(
+                "(created_at, id) < (SELECT created_at, id FROM admin.audit_log WHERE id = %s)"
+            )
+            params.append(before_id)
+
         where = " AND ".join(conditions) if conditions else "TRUE"
-        query = f"SELECT * FROM admin.audit_log WHERE {where} ORDER BY created_at DESC LIMIT %s"
+        query = (
+            f"SELECT * FROM admin.audit_log WHERE {where} "  # noqa: S608
+            "ORDER BY created_at DESC, id DESC LIMIT %s"
+        )
         params.append(limit)
 
         rows = db.fetch_all(query, tuple(params), as_dict=True)

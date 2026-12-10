@@ -227,13 +227,13 @@ class TestSearchAuditLog:
         audit_repo.search.return_value = expected
         filters = {"action": "login", "username": "admin"}
         result = service.search_audit_log(filters, limit=500)
-        audit_repo.search.assert_called_once_with(filters, 500)
+        audit_repo.search.assert_called_once_with(filters, 500, None)
         assert result == expected
 
     def test_uses_default_limit(self, service, audit_repo):
         audit_repo.search.return_value = []
         service.search_audit_log(filters={})
-        audit_repo.search.assert_called_once_with({}, 1000)
+        audit_repo.search.assert_called_once_with({}, 1000, None)
 
 
 # ---------------------------------------------------------------------------

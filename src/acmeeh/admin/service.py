@@ -410,9 +410,10 @@ class AdminUserService:
     def get_audit_log(
         self,
         limit: int = 100,
+        before_id: UUID | None = None,
     ) -> list[AuditLogEntry]:
-        """Get recent audit log entries."""
-        return self._audit.find_recent(limit)
+        """Get recent audit log entries (optionally only those older than *before_id*)."""
+        return self._audit.find_recent(limit, before_id)
 
     def cleanup_audit_log(self, max_age_days: int) -> int:
         """Delete audit log entries older than *max_age_days*.
@@ -549,9 +550,10 @@ class AdminUserService:
         self,
         filters: dict[str, Any],
         limit: int = 1000,
+        before_id: UUID | None = None,
     ) -> list[Any]:
         """Search audit log with filters."""
-        return self._audit.search(filters, limit)
+        return self._audit.search(filters, limit, before_id)
 
     # -- EAB credential management --
 

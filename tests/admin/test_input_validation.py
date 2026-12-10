@@ -78,10 +78,10 @@ class StubAdminUserService:
     def reset_password(self, user_id, *, actor_id=None, ip_address=None):
         return self.users[user_id], "new-pw"
 
-    def get_audit_log(self, limit=100):
+    def get_audit_log(self, limit=100, before_id=None):
         return []
 
-    def search_audit_log(self, filters, limit=1000):
+    def search_audit_log(self, filters, limit=1000, before_id=None):
         return []
 
     def create_eab(self, kid, *, label="", actor_id=None, ip_address=None):
