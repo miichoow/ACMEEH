@@ -297,6 +297,7 @@ class Container:
                 account_repo=self.accounts,
                 account_contact_repo=self.account_contacts,
                 account_service=self.account_service,
+                security_settings=settings.security,
             )
         self.order_service: OrderService = _OS(
             self.orders,

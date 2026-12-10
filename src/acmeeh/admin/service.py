@@ -94,8 +94,10 @@ class AdminUserService:
         account_repo: AccountRepository | None = None,
         account_contact_repo: AccountContactRepository | None = None,
         account_service: AccountService | None = None,
+        security_settings: Any = None,  # noqa: ANN401
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
+        self._security = security_settings
         self._users = user_repo
         self._audit = audit_repo
         self._settings = settings
@@ -1268,7 +1270,23 @@ class AdminUserService:
                 status=400,
             )
 
-        from acmeeh.services.csr_validator import validate_csr_against_profile  # noqa: PLC0415
+        from acmeeh.services.csr_validator import (  # noqa: PLC0415
+            global_csr_policy_violations,
+            validate_csr_against_profile,
+        )
+
+        violations: list[str] = []
+        # Server-wide policy first: it is what ``finalize`` applies before the profile
+        if self._security is not None:
+            violations.extend(
+                global_csr_policy_violations(
+                    csr,
+                    min_rsa_key_size=self._security.min_csr_rsa_key_size,
+                    min_ec_key_size=self._security.min_csr_ec_key_size,
+                    min_mldsa_parameter_set=self._security.min_csr_mldsa_parameter_set,
+                    allowed_signature_algorithms=self._security.allowed_csr_signature_algorithms,
+                )
+            )
 
         try:
             validate_csr_against_profile(
@@ -1277,17 +1295,11 @@ class AdminUserService:
                 certificate_repo=self._cert_repo,
             )
         except AcmeProblem as exc:
-            # Extract violations from detail
-            detail = exc.detail if hasattr(exc, "detail") else str(exc)
-            violations: list[str] = []
-            prefix = "CSR profile violations: "
-            if detail.startswith(prefix):
-                violations = [v.strip() for v in detail[len(prefix) :].split(";")]
+            if exc.subproblems:
+                violations.extend(sp["detail"] for sp in exc.subproblems)
             else:
-                violations = [detail]
-            return {"valid": False, "violations": violations}
-        else:
-            return {"valid": True, "violations": []}
+                violations.append(exc.detail)
+        return {"valid": not violations, "violations": violations}
 
     # -- CSR profile management --
 

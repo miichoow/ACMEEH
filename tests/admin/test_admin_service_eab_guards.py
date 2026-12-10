@@ -181,14 +181,24 @@ def _csr_b64() -> str:
     return base64.b64encode(csr.public_bytes(Encoding.DER)).decode()
 
 
-def test_validate_csr_splits_profile_violations():
+def test_validate_csr_lists_profile_violations_individually():
+    """A violation containing ';' must not be split (OBS-007)."""
     svc, _ = _service()
     problem = AcmeProblem(
-        "about:blank", "CSR profile violations: key too small; SAN not allowed", status=400
+        "about:blank",
+        "CSR profile violations: key too small; SAN not allowed",
+        status=400,
+        subproblems=[
+            {"type": "about:blank", "detail": "key too small; use 2048"},
+            {"type": "about:blank", "detail": "SAN not allowed"},
+        ],
     )
     with patch("acmeeh.services.csr_validator.validate_csr_against_profile", side_effect=problem):
         result = svc.validate_csr(uuid4(), _csr_b64())
-    assert result == {"valid": False, "violations": ["key too small", "SAN not allowed"]}
+    assert result == {
+        "valid": False,
+        "violations": ["key too small; use 2048", "SAN not allowed"],
+    }
 
 
 def test_validate_csr_reports_other_problems_verbatim():
@@ -261,3 +271,91 @@ def test_create_allowed_identifier_rejects_a_duplicate_after_normalisation():
     with pytest.raises(AcmeProblem) as exc_info:
         svc.create_allowed_identifier("dns", "Example.org.")
     assert exc_info.value.status == 409
+
+
+def _csr_b64_for(key, sign_hash=None):
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.org")]))
+        .sign(key, sign_hash or hashes.SHA256())
+    )
+    return base64.b64encode(csr.public_bytes(Encoding.DER)).decode()
+
+
+def _security(**overrides):
+    from types import SimpleNamespace
+
+    values = dict(
+        min_csr_rsa_key_size=2048,
+        min_csr_ec_key_size=256,
+        min_csr_mldsa_parameter_set="ML-DSA-44",
+        allowed_csr_signature_algorithms=("SHA256withECDSA", "SHA256withRSA"),
+    )
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_validate_csr_applies_the_global_policy_too():
+    """The dry run reports what finalize would refuse before the profile (OBS-007)."""
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    svc, _ = _service()
+    svc._security = _security()
+    key = rsa.generate_private_key(public_exponent=3, key_size=1024)
+    with patch("acmeeh.services.csr_validator.validate_csr_against_profile"):
+        result = svc.validate_csr(uuid4(), _csr_b64_for(key))
+    assert result["valid"] is False
+    assert any("exponent 3" in v for v in result["violations"])
+    assert any("1024 bits is below minimum 2048" in v for v in result["violations"])
+
+
+def test_validate_csr_global_and_profile_violations_are_combined():
+    svc, _ = _service()
+    svc._security = _security(allowed_csr_signature_algorithms=("SHA384withECDSA",))
+    problem = AcmeProblem(
+        "about:blank",
+        "CSR profile violations: no",
+        subproblems=[{"type": "about:blank", "detail": "no"}],
+    )
+    with patch("acmeeh.services.csr_validator.validate_csr_against_profile", side_effect=problem):
+        result = svc.validate_csr(uuid4(), _csr_b64())
+    assert result["violations"] == [
+        "CSR signature algorithm 'SHA256withECDSA' is not allowed",
+        "no",
+    ]
+
+
+def test_validate_csr_valid_with_global_policy():
+    svc, _ = _service()
+    svc._security = _security()
+    with patch("acmeeh.services.csr_validator.validate_csr_against_profile"):
+        assert svc.validate_csr(uuid4(), _csr_b64()) == {"valid": True, "violations": []}
+
+
+def test_global_policy_ec_and_mldsa_checks():
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    from acmeeh.services.csr_validator import global_csr_policy_violations
+
+    policy = dict(
+        min_rsa_key_size=2048,
+        min_ec_key_size=384,
+        min_mldsa_parameter_set="ML-DSA-65",
+        allowed_signature_algorithms=None,
+    )
+    ec_csr = x509.load_der_x509_csr(base64.b64decode(_csr_b64()))
+    assert any(
+        "EC key size 256 bits is below minimum 384" in v
+        for v in global_csr_policy_violations(ec_csr, **policy)
+    )
+
+    key = mldsa.MLDSA44PrivateKey.generate()
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.org")]))
+        .sign(key, None)
+    )
+    assert any(
+        "ML-DSA-44 key is below minimum parameter set ML-DSA-65" in v
+        for v in global_csr_policy_violations(csr, **policy)
+    )

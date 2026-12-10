@@ -85,6 +85,9 @@ _KEY_USAGE_ATTRS: list[str] = [
 # Profile data uses -1 (or omission) to indicate unlimited.
 UNLIMITED = -1
 
+# Smallest acceptable RSA public exponent (see ``core.jws``).
+_MIN_RSA_EXPONENT = 65537
+
 # Minimum printable character ordinal (control characters below this).
 _MIN_PRINTABLE_ORD = 0x20
 
@@ -284,6 +287,55 @@ def validate_csr_against_profile(  # noqa: C901, PLR0912, PLR0915
             f"CSR profile violations: {'; '.join(violations)}",
             subproblems=subproblems,
         )
+
+
+def global_csr_policy_violations(
+    csr: x509.CertificateSigningRequest,
+    *,
+    min_rsa_key_size: int,
+    min_ec_key_size: int,
+    min_mldsa_parameter_set: str,
+    allowed_signature_algorithms: tuple[str, ...] | None,
+) -> list[str]:
+    """Violations of the server-wide CSR policy (the checks ``finalize`` runs before the profile).
+
+    Used by the administrator's CSR dry run so it reports what ``finalize`` would refuse.
+    """
+    violations: list[str] = []
+    pub_key = csr.public_key()
+    if isinstance(pub_key, rsa.RSAPublicKey):
+        exponent = pub_key.public_numbers().e
+        if exponent < _MIN_RSA_EXPONENT or exponent % 2 == 0:
+            violations.append(
+                f"RSA public exponent {exponent} is not acceptable; "
+                f"must be odd and >= {_MIN_RSA_EXPONENT}"
+            )
+        if pub_key.key_size < min_rsa_key_size:
+            violations.append(
+                f"RSA key size {pub_key.key_size} bits is below minimum {min_rsa_key_size}"
+            )
+    elif isinstance(pub_key, ec.EllipticCurvePublicKey):
+        if pub_key.curve.key_size < min_ec_key_size:
+            violations.append(
+                f"EC key size {pub_key.curve.key_size} bits is below minimum {min_ec_key_size}"
+            )
+    else:
+        param_set = mldsa_parameter_set(pub_key)
+        if (
+            param_set is not None
+            and MLDSA_SECURITY_CATEGORY[param_set]
+            < MLDSA_SECURITY_CATEGORY[min_mldsa_parameter_set]
+        ):
+            violations.append(
+                f"{param_set} key is below minimum parameter set {min_mldsa_parameter_set}"
+            )
+    if allowed_signature_algorithms:
+        sig_name = _SIG_ALG_NAMES.get(
+            csr.signature_algorithm_oid.dotted_string, csr.signature_algorithm_oid.dotted_string
+        )
+        if sig_name not in allowed_signature_algorithms:
+            violations.append(f"CSR signature algorithm '{sig_name}' is not allowed")
+    return violations
 
 
 def _check_key_constraints(
