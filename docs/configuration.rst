@@ -529,11 +529,24 @@ challenges.dns01
    * - ``require_dnssec``
      - boolean
      - ``false``
-     - Require DNSSEC validation
+     - Require DNSSEC validation (the resolver must set the AD flag, so use a validating
+       resolver)
    * - ``require_authoritative``
      - boolean
      - ``false``
-     - Require response from authoritative nameserver
+     - Query the zone's authoritative nameservers, found through the configured ``resolvers``.
+       If they cannot be determined the challenge fails (it never falls back to the recursive
+       resolver). Cannot be combined with ``require_dnssec``: authoritative servers do not
+       validate DNSSEC, so the AD flag would never be set.
+
+Each entry of ``resolvers`` is ``ip``, ``ip:port`` or ``[ipv6]:port``; invalid entries are rejected
+at startup.
+
+.. note::
+
+   ``http-01`` and ``tls-alpn-01`` resolve the identifier with the host's system resolver:
+   ``dns.resolvers`` and ``challenges.*.resolvers`` only apply to ``dns-01``, ``dns-persist-01``,
+   CAA checks and MX validation.
 
 challenges.tlsalpn01
 ^^^^^^^^^^^^^^^^^^^^

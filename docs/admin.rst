@@ -737,6 +737,16 @@ Per-account identifier allowlists. When ``security.identifier_policy.enforce_acc
 is enabled, accounts can only request certificates for identifiers explicitly assigned to them.
 Identifiers support wildcards (e.g., ``*.example.com``).
 
+DNS values are normalised before they are stored: lower-cased, one trailing dot removed and
+internationalised labels converted to their A-label form. Labels may only contain letters, digits
+and hyphens (1-63 characters), the whole name is at most 253 characters and IP literals must be
+added with type ``ip``.
+
+.. note::
+
+   A wildcard entry ``*.example.com`` authorises ``example.com`` itself and every deeper level
+   (``a.b.example.com``), not only a single label below the base.
+
 **GET** ``/api/allowed-identifiers``
 
 List all allowed identifier entries. *admin*

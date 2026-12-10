@@ -745,11 +745,12 @@ prioritize healthy backends in subsequent requests.
 
 .. note::
 
-   **Internal Use**
+   **Not engaged by the configuration**
 
-   The failover backend is used internally when multiple backends are configured. It is not
-   configured directly via ``ca.backend`` but is automatically engaged by the backend
-   registry when appropriate.
+   ``FailoverCABackend`` is a building block for custom integrations (for example an
+   ``ext:`` backend that wraps several CAs). ``ca.backend`` selects exactly one backend and
+   the backend registry never wraps it in a failover backend: configuring several CAs is not
+   supported today.
 
 Certificate Profiles
 --------------------
