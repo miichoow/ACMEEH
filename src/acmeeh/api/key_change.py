@@ -22,11 +22,16 @@ from acmeeh.app.errors import MALFORMED, AcmeProblem
 from acmeeh.core.jws import (
     JWSObject,
     _b64url_decode,
+    _check_algorithm,
+    compute_thumbprint,
     jwk_to_public_key,
+    validate_key_policy,
     verify_signature,
 )
 
 log = logging.getLogger(__name__)
+
+HTTP_CONFLICT = 409
 
 key_change_bp = Blueprint("key_change", __name__)
 
@@ -117,6 +122,17 @@ def key_change():
             "Inner JWS protected header must contain 'alg'",
         )
 
+    # 3b. The inner JWS must obey the same algorithm and key policy as any
+    # other request, and must not carry a nonce (RFC 8555 §7.3.5).
+    settings = container.settings
+    _check_algorithm(inner_jws.protected_header, settings.security.allowed_algorithms)
+    if "nonce" in inner_jws.protected_header:
+        raise AcmeProblem(
+            MALFORMED,
+            "Inner JWS protected header must not contain 'nonce'",
+        )
+    validate_key_policy(new_jwk, settings.security)
+
     # 4. Inner "url" must match key-change URL
     inner_url = inner_jws.protected_header.get("url")
     expected_url = container.urls.key_change
@@ -161,11 +177,19 @@ def key_change():
         )
 
     # 8. Perform the key rollover
-    account = container.key_change_service.rollover(
-        account_id=g.account.id,
-        old_jwk=old_key,
-        new_jwk=new_jwk,
-    )
+    try:
+        account = container.key_change_service.rollover(
+            account_id=g.account.id,
+            old_jwk=old_key,
+            new_jwk=new_jwk,
+        )
+    except AcmeProblem as exc:
+        if exc.status == HTTP_CONFLICT:
+            # RFC 8555 §7.3.5: point at the account already using the new key
+            owner = container.accounts.find_by_thumbprint(compute_thumbprint(new_jwk))
+            if owner is not None:
+                exc.extra_headers["Location"] = container.urls.account_url(owner.id)
+        raise
 
     contacts = container.account_contacts.find_by_account(account.id)
     body = serialize_account(account, contacts, container.urls)
