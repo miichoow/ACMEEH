@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _ISSUED_CERT_CLOCK_SKEW_SECONDS = 300
+_MIN_CSR_RSA_EXPONENT = 65537
 
 # What the client sees when the CA fails: upstream internals (URLs, upstream
 # error types, HSM details) stay in the server log.
@@ -92,6 +93,7 @@ class CertificateService:
         min_csr_mldsa_parameter_set: str = "ML-DSA-44",
         quota_settings: QuotaSettings | None = None,
         url_builder: Any = None,  # noqa: ANN401
+        account_repo: Any = None,  # noqa: ANN401
         validation_method_lookup: Callable[[Order], dict[str, str]] | None = None,
     ) -> None:
         """Initialize the certificate service.
@@ -146,6 +148,7 @@ class CertificateService:
 
         """
         self._url_builder = url_builder
+        self._accounts = account_repo
         self._validation_method_lookup = validation_method_lookup
         self._quotas = quota_settings
         self._certs = certificate_repo
@@ -1160,6 +1163,45 @@ class CertificateService:
             )
             raise
 
+    def _reject_csr(self, order_id: UUID, account_id: UUID, reason_msg: str) -> None:
+        """Invalidate the order and raise ``badCSR`` with *reason_msg*."""
+        self._orders.transition_status(
+            order_id,
+            OrderStatus.PROCESSING,
+            OrderStatus.INVALID,
+            error={"type": BAD_CSR, "detail": reason_msg},
+        )
+        security_events.csr_rejected(account_id, reason_msg)
+        raise AcmeProblem(BAD_CSR, reason_msg)
+
+    def _reject_account_key_reuse(
+        self,
+        pub_key: Any,  # noqa: ANN401
+        order_id: UUID,
+        account_id: UUID,
+    ) -> None:
+        """Refuse a certificate key that is the ACME account key (they must differ)."""
+        if self._accounts is None:
+            return
+        try:
+            account = self._accounts.find_by_id(account_id)
+            if account is None:
+                return
+            from acmeeh.core.jws import jwk_to_public_key  # noqa: PLC0415
+
+            spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+            account_spki = jwk_to_public_key(account.jwk).public_bytes(*spki)
+            csr_spki = pub_key.public_bytes(*spki)
+        except Exception:  # noqa: BLE001
+            log.debug("Cannot compare the CSR key with the account key", exc_info=True)
+            return
+        if account_spki == csr_spki:
+            self._reject_csr(
+                order_id,
+                account_id,
+                "The certificate key must not be the ACME account key",
+            )
+
     def _validate_csr_key_strength(
         self,
         csr: x509.CertificateSigningRequest,
@@ -1170,7 +1212,16 @@ class CertificateService:
         from cryptography.hazmat.primitives.asymmetric import ec, rsa  # noqa: PLC0415
 
         pub_key = csr.public_key()
+        self._reject_account_key_reuse(pub_key, order_id, account_id)
         if isinstance(pub_key, rsa.RSAPublicKey):
+            exponent = pub_key.public_numbers().e
+            if exponent < _MIN_CSR_RSA_EXPONENT or exponent % 2 == 0:
+                self._reject_csr(
+                    order_id,
+                    account_id,
+                    f"RSA public exponent {exponent} is not acceptable; "
+                    f"must be odd and >= {_MIN_CSR_RSA_EXPONENT}",
+                )
             key_bits = pub_key.key_size
             if key_bits < self._min_csr_rsa_key_size:
                 reason_msg = (

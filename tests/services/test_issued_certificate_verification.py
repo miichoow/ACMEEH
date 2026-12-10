@@ -297,3 +297,73 @@ class TestCsrSanTypes:
             svc._validate_csr_identifiers(csr, _order())
         assert exc_info.value.error_type == BAD_CSR
         assert "unsupported SAN types" in exc_info.value.detail
+
+
+class TestCsrKeyChecks:
+    """RSA exponent and account-key reuse (BUG-007, OBS-002)."""
+
+    @staticmethod
+    def _svc(account=None):
+        svc, order_repo, _ = _service()
+        svc._accounts = MagicMock()
+        svc._accounts.find_by_id.return_value = account
+        return svc, order_repo
+
+    @staticmethod
+    def _jwk(key):
+        nums = key.public_key().public_numbers()
+        b64 = lambda n: (  # noqa: E731
+            __import__("base64").urlsafe_b64encode(n.to_bytes(32, "big")).rstrip(b"=").decode()
+        )
+        return {"kty": "EC", "crv": "P-256", "x": b64(nums.x), "y": b64(nums.y)}
+
+    def test_small_rsa_exponent_is_rejected(self):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=3, key_size=2048)
+        csr = _csr(key, [x509.DNSName("example.com")])
+        svc, order_repo = self._svc()
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc._validate_csr_key_strength(csr, uuid4(), uuid4())
+        assert exc_info.value.error_type == BAD_CSR
+        assert "exponent 3" in exc_info.value.detail
+        assert order_repo.transition_status.call_args.args[2] == OrderStatus.INVALID
+
+    def test_standard_rsa_exponent_is_accepted(self):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        svc, _ = self._svc()
+        svc._validate_csr_key_strength(_csr(key, [x509.DNSName("example.com")]), uuid4(), uuid4())
+
+    def test_account_key_cannot_be_the_certificate_key(self):
+        key = _key()
+        account = MagicMock(jwk=self._jwk(key))
+        svc, order_repo = self._svc(account)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc._validate_csr_key_strength(
+                _csr(key, [x509.DNSName("example.com")]), uuid4(), uuid4()
+            )
+        assert "account key" in exc_info.value.detail
+        assert order_repo.transition_status.called
+
+    def test_a_different_key_is_fine(self):
+        account = MagicMock(jwk=self._jwk(_key()))
+        svc, _ = self._svc(account)
+        svc._validate_csr_key_strength(
+            _csr(_key(), [x509.DNSName("example.com")]), uuid4(), uuid4()
+        )
+
+    @pytest.mark.parametrize("account", [None, "broken"])
+    def test_lookup_problems_never_block_issuance(self, account):
+        svc, _ = self._svc(None if account is None else MagicMock(jwk={"kty": "nope"}))
+        svc._validate_csr_key_strength(
+            _csr(_key(), [x509.DNSName("example.com")]), uuid4(), uuid4()
+        )
+
+    def test_without_an_account_repository_the_check_is_skipped(self):
+        svc, _ = self._svc()
+        svc._accounts = None
+        svc._validate_csr_key_strength(
+            _csr(_key(), [x509.DNSName("example.com")]), uuid4(), uuid4()
+        )

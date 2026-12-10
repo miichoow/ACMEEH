@@ -384,6 +384,7 @@ class Container:
             min_csr_mldsa_parameter_set=(settings.security.min_csr_mldsa_parameter_set),
             quota_settings=settings.quotas,
             url_builder=self.urls,
+            account_repo=self.accounts,
             validation_method_lookup=self._validation_methods,
         )
         self.key_change_service: KeyChangeService = _KCS(
