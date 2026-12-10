@@ -76,6 +76,20 @@ class Container:
     same database connection pool.
     """
 
+    def _validation_methods(self, order: Any) -> dict[str, str]:  # noqa: ANN401
+        """``{identifier: challenge type}`` of the validated challenges of an order."""
+        from acmeeh.core.types import ChallengeStatus  # noqa: PLC0415
+
+        methods: dict[str, str] = {}
+        for authz_id in self.orders.find_authorization_ids(order.id):
+            authz = self.authorizations.find_by_id(authz_id)
+            if authz is None:
+                continue
+            for challenge in self.challenges.find_by_authorization(authz_id):
+                if challenge.status == ChallengeStatus.VALID:
+                    methods[authz.identifier_value] = challenge.type.value
+        return methods
+
     def __init__(  # noqa: C901, PLR0912, PLR0915, PLR0913
         self,
         db: Database,
@@ -369,6 +383,8 @@ class Container:
             db_pool_max_connections=settings.database.max_connections,
             min_csr_mldsa_parameter_set=(settings.security.min_csr_mldsa_parameter_set),
             quota_settings=settings.quotas,
+            url_builder=self.urls,
+            validation_method_lookup=self._validation_methods,
         )
         self.key_change_service: KeyChangeService = _KCS(
             self.accounts,

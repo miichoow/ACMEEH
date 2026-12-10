@@ -88,6 +88,8 @@ class CRLManager:
         self._lock = threading.Lock()
         self._last_rebuild_error: str | None = None
         self._last_revoked_count: int = 0
+        self._last_crl_number: int = 0
+        self._number_lock = threading.Lock()
         self._last_revocation_check: float = 0.0
         self._shutdown = shutdown_coordinator
         self._db = db
@@ -284,6 +286,13 @@ class CRLManager:
                 exc_info=True,
             )
 
+    def _next_crl_number(self) -> int:
+        """Strictly increasing CRL number: wall-clock microseconds, never repeated locally."""
+        with self._number_lock:
+            number = max(time.time_ns() // 1000, self._last_crl_number + 1)
+            self._last_crl_number = number
+        return number
+
     def _authority_key_identifier(self) -> AuthorityKeyIdentifier | None:
         """AKI of the CA that signs the CRL (matches the issued certificates)."""
         try:
@@ -337,7 +346,7 @@ class CRLManager:
         # RFC 5280 §5.2: CRLNumber (monotonic) and AuthorityKeyIdentifier.
         # A microsecond timestamp increases with every rebuild, on any instance.
         builder = builder.add_extension(
-            CRLNumber(time.time_ns() // 1000),
+            CRLNumber(self._next_crl_number()),
             critical=False,
         )
         aki = self._authority_key_identifier()

@@ -26,9 +26,10 @@ def _dns_settings(**kwargs) -> DnsSettings:
 class FakeCAARecord:
     """Mock a single CAA rdata record with tag and value byte attributes."""
 
-    def __init__(self, tag: str, value: str) -> None:
+    def __init__(self, tag: str, value: str, flags: int = 0) -> None:
         self.tag = tag.encode("ascii")
         self.value = value.encode("ascii")
+        self.flags = flags
 
 
 def _make_answer(records: list[FakeCAARecord]):
@@ -206,7 +207,8 @@ class TestDNSErrorFailClosed:
             # as "no CAA records found" (RFC 8659 §4.1)
             with pytest.raises(AcmeProblem) as exc_info:
                 validator.check("www.example.com")
-            assert exc_info.value.status == 500
+            assert exc_info.value.status == 503
+            assert exc_info.value.extra_headers["Retry-After"] == "30"
 
 
 class TestEmptyCAAIdentities:
@@ -223,3 +225,132 @@ class TestEmptyCAAIdentities:
         validator = CAAValidator((), _dns_settings())
         # Should not even attempt DNS resolution
         validator.check("blocked.example.com")
+
+
+def _check(records, identities=("ca.example.com",), domain="www.example.com", **kwargs):
+    validator = CAAValidator(identities, _dns_settings())
+    with patch("dns.resolver.Resolver") as MockResolver:
+        MockResolver.return_value.resolve.return_value = _make_answer(records)
+        validator.check(domain, **kwargs)
+
+
+class TestCriticalFlag:
+    """RFC 8659 §4.1: an unrecognised critical property forbids issuance (OBS-008)."""
+
+    def test_unknown_critical_tag_refuses_issuance(self):
+        with pytest.raises(AcmeProblem) as exc_info:
+            _check(
+                [
+                    FakeCAARecord("issue", "ca.example.com"),
+                    FakeCAARecord("futuretag", "x", flags=128),
+                ]
+            )
+        assert exc_info.value.status == 403
+        assert "futuretag" in exc_info.value.detail
+
+    def test_unknown_non_critical_tag_is_ignored(self):
+        _check(
+            [
+                FakeCAARecord("issue", "ca.example.com"),
+                FakeCAARecord("futuretag", "x", flags=0),
+            ]
+        )
+
+    def test_known_critical_tags_are_understood(self):
+        _check(
+            [
+                FakeCAARecord("issue", "ca.example.com"),
+                FakeCAARecord("iodef", "mailto:sec@example.com", flags=128),
+            ]
+        )
+
+
+class TestPropertyParameters:
+    """RFC 8659 §4.2 value syntax and RFC 8657 parameters (OBS-008)."""
+
+    def test_issuer_is_compared_without_parameters(self):
+        _check([FakeCAARecord("issue", "CA.Example.com")])
+
+    def test_matching_account_uri(self):
+        _check(
+            [FakeCAARecord("issue", "ca.example.com; accounturi=https://acme/acct/1")],
+            account_uri="https://acme/acct/1",
+        )
+
+    def test_other_account_uri_is_refused(self):
+        with pytest.raises(AcmeProblem):
+            _check(
+                [FakeCAARecord("issue", "ca.example.com; accounturi=https://acme/acct/1")],
+                account_uri="https://acme/acct/2",
+            )
+
+    def test_account_uri_unknown_to_the_caller_is_refused(self):
+        with pytest.raises(AcmeProblem):
+            _check([FakeCAARecord("issue", "ca.example.com; accounturi=https://acme/acct/1")])
+
+    def test_validation_methods(self):
+        record = FakeCAARecord("issue", "ca.example.com; validationmethods=dns-01, http-01")
+        _check([record], validation_method="dns-01")
+        _check([record], validation_method="http-01")
+        with pytest.raises(AcmeProblem):
+            _check([record], validation_method="tls-alpn-01")
+        with pytest.raises(AcmeProblem):
+            _check([record])
+
+    def test_both_parameters_must_match(self):
+        record = FakeCAARecord(
+            "issue",
+            "ca.example.com; accounturi=https://acme/acct/1; validationmethods=dns-01",
+        )
+        _check([record], account_uri="https://acme/acct/1", validation_method="dns-01")
+        with pytest.raises(AcmeProblem):
+            _check([record], account_uri="https://acme/acct/1", validation_method="http-01")
+
+    def test_unknown_parameter_never_widens_authorization(self):
+        with pytest.raises(AcmeProblem):
+            _check([FakeCAARecord("issue", "ca.example.com; futureparam=1")])
+
+    def test_empty_issuer_forbids_issuance(self):
+        with pytest.raises(AcmeProblem):
+            _check([FakeCAARecord("issue", ";")])
+
+    def test_another_record_can_still_authorize(self):
+        _check(
+            [
+                FakeCAARecord("issue", "ca.example.com; accounturi=https://acme/acct/9"),
+                FakeCAARecord("issue", "ca.example.com"),
+            ],
+            account_uri="https://acme/acct/1",
+        )
+
+
+class TestNegativeCache:
+    """A CAA record added after a first issuance must be seen at the next one (BUG-057)."""
+
+    def test_issuance_time_checks_bypass_the_cache(self):
+        validator = CAAValidator(("ca.example.com",), _dns_settings())
+        with patch("dns.resolver.Resolver") as MockResolver:
+            resolver = MockResolver.return_value
+            resolver.resolve.side_effect = dns.resolver.NXDOMAIN()
+            validator.check("www.example.com")  # nothing published: allowed
+            resolver.resolve.side_effect = None
+            resolver.resolve.return_value = _make_answer(
+                [FakeCAARecord("issue", "other-ca.example.com")]
+            )
+            with pytest.raises(AcmeProblem) as exc_info:
+                validator.check("www.example.com")
+        assert exc_info.value.status == 403
+
+    def test_opt_in_cache_is_used_and_short_lived(self):
+        validator = CAAValidator(("ca.example.com",), _dns_settings())
+        assert validator._negative_cache_ttl == 60
+        with patch("dns.resolver.Resolver") as MockResolver:
+            resolver = MockResolver.return_value
+            resolver.resolve.side_effect = dns.resolver.NXDOMAIN()
+            validator.check("www.example.com")
+            first = resolver.resolve.call_count
+            validator.check("www.example.com", use_cache=True)
+            assert resolver.resolve.call_count == first  # served from the cache
+            validator.clear_cache()
+            validator.check("www.example.com", use_cache=True)
+            assert resolver.resolve.call_count > first

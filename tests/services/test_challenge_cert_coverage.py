@@ -1885,8 +1885,81 @@ class TestFinalizeOrderCAAValidation:
 
         # CAA check should be called for DNS identifiers only
         assert caa_validator.check.call_count == 2
-        caa_validator.check.assert_any_call("example.com", is_wildcard=False)
-        caa_validator.check.assert_any_call("*.example.com", is_wildcard=True)
+        caa_validator.check.assert_any_call(
+            "example.com", is_wildcard=False, account_uri=None, validation_method=None
+        )
+        caa_validator.check.assert_any_call(
+            "*.example.com", is_wildcard=True, account_uri=None, validation_method=None
+        )
+
+    def test_caa_receives_account_uri_and_validation_methods(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db
+    ):
+        """RFC 8657 parameters are fed from the account URL and the validated challenge."""
+        caa_validator = MagicMock()
+        urls = MagicMock()
+        urls.account_url.return_value = "https://acme.example/acct/1"
+        svc = CertificateService(
+            certificate_repo=cert_repo,
+            order_repo=cert_order_repo,
+            ca_settings=ca_settings,
+            ca_backend=ca_backend,
+            caa_validator=caa_validator,
+            db=mock_db,
+            url_builder=urls,
+            validation_method_lookup=lambda order: {"example.com": "dns-01"},
+        )
+        account_id = uuid4()
+        order = _make_order(
+            account_id=account_id,
+            status=OrderStatus.PROCESSING,
+            identifiers=(
+                Identifier(type=IdentifierType.DNS, value="example.com"),
+                Identifier(type=IdentifierType.DNS, value="*.example.com"),
+            ),
+        )
+
+        svc._check_caa(order)
+
+        caa_validator.check.assert_any_call(
+            "example.com",
+            is_wildcard=False,
+            account_uri="https://acme.example/acct/1",
+            validation_method="dns-01",
+        )
+        # the wildcard is validated through its base domain
+        caa_validator.check.assert_any_call(
+            "*.example.com",
+            is_wildcard=True,
+            account_uri="https://acme.example/acct/1",
+            validation_method="dns-01",
+        )
+
+    def test_caa_context_failures_do_not_block_the_check(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, mock_db
+    ):
+        caa_validator = MagicMock()
+        urls = MagicMock()
+        urls.account_url.side_effect = RuntimeError("no url")
+
+        def lookup(order):
+            raise RuntimeError("no db")
+
+        svc = CertificateService(
+            certificate_repo=cert_repo,
+            order_repo=cert_order_repo,
+            ca_settings=ca_settings,
+            ca_backend=ca_backend,
+            caa_validator=caa_validator,
+            db=mock_db,
+            url_builder=urls,
+            validation_method_lookup=lookup,
+        )
+        order = _make_order(status=OrderStatus.PROCESSING)
+        svc._check_caa(order)
+        caa_validator.check.assert_called_once_with(
+            "example.com", is_wildcard=False, account_uri=None, validation_method=None
+        )
 
     def test_caa_check_raises_blocks_finalization(
         self,
@@ -1932,6 +2005,10 @@ class TestFinalizeOrderCAAValidation:
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, _csr_der(csr), account_id)
         assert "caa" in exc_info.value.error_type
+        # the order must not stay in ``processing``
+        last = cert_order_repo.transition_status.call_args
+        assert last.args[1:3] == (OrderStatus.PROCESSING, OrderStatus.INVALID)
+        assert "caa" in last.kwargs["error"]["type"]
 
 
 # ---------------------------------------------------------------------------

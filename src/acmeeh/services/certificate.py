@@ -41,6 +41,8 @@ from acmeeh.logging import security_events
 from acmeeh.services.renewal_info import find_cert_by_cert_id
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pypgkit import Database
 
     from acmeeh.admin.repository import CsrProfileRepository
@@ -83,6 +85,8 @@ class CertificateService:
         db_pool_max_connections: int | None = None,
         min_csr_mldsa_parameter_set: str = "ML-DSA-44",
         quota_settings: QuotaSettings | None = None,
+        url_builder: Any = None,  # noqa: ANN401
+        validation_method_lookup: Callable[[Order], dict[str, str]] | None = None,
     ) -> None:
         """Initialize the certificate service.
 
@@ -127,8 +131,16 @@ class CertificateService:
             (``ML-DSA-44``, ``ML-DSA-65`` or ``ML-DSA-87``).
         quota_settings:
             Optional per-account quotas (certificates issued per day).
+        url_builder:
+            Optional URL builder; its ``account_url`` feeds the RFC 8657
+            ``accounturi`` CAA parameter.
+        validation_method_lookup:
+            Optional callable returning ``{identifier: challenge type}`` for
+            an order; feeds the RFC 8657 ``validationmethods`` CAA parameter.
 
         """
+        self._url_builder = url_builder
+        self._validation_method_lookup = validation_method_lookup
         self._quotas = quota_settings
         self._certs = certificate_repo
         self._orders = order_repo
@@ -262,13 +274,16 @@ class CertificateService:
 
         # CAA validation
         if self._caa is not None:
-            for ident in order.identifiers:
-                if ident.type.value == "dns":
-                    is_wild = ident.value.startswith("*.")
-                    self._caa.check(
-                        ident.value,
-                        is_wildcard=is_wild,
-                    )
+            try:
+                self._check_caa(order)
+            except AcmeProblem as exc:
+                self._orders.transition_status(
+                    order_id,
+                    OrderStatus.PROCESSING,
+                    OrderStatus.INVALID,
+                    error={"type": exc.error_type, "detail": exc.detail},
+                )
+                raise
 
         # Determine certificate profile
         profile = self._ca.profiles.get(
@@ -333,6 +348,32 @@ class CertificateService:
             san_vals,
             replaces_pem=replaces_pem,
         )
+
+    def _check_caa(self, order: Order) -> None:
+        """CAA authorization for every DNS identifier (RFC 8659 / RFC 8657)."""
+        account_uri = None
+        if self._url_builder is not None:
+            try:
+                account_uri = self._url_builder.account_url(order.account_id)
+            except Exception:  # noqa: BLE001
+                log.warning("Cannot build the account URI for the CAA check", exc_info=True)
+        methods: dict[str, str] = {}
+        if self._validation_method_lookup is not None:
+            try:
+                methods = self._validation_method_lookup(order)
+            except Exception:  # noqa: BLE001
+                log.warning("Cannot determine the validation methods", exc_info=True)
+        for ident in order.identifiers:
+            if ident.type.value != "dns":
+                continue
+            is_wild = ident.value.startswith("*.")
+            base = ident.value.removeprefix("*.")
+            self._caa.check(  # type: ignore[union-attr]
+                ident.value,
+                is_wildcard=is_wild,
+                account_uri=account_uri,
+                validation_method=methods.get(base),
+            )
 
     def _check_certificate_quota(self, order: Order) -> None:
         """Enforce ``quotas.max_certificates_per_account_per_day`` (rolling 24 h)."""
