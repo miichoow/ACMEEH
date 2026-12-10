@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -34,6 +35,10 @@ if TYPE_CHECKING:
     from acmeeh.services.notification import NotificationService
 
 log = logging.getLogger(__name__)
+
+_MAX_DNS_NAME_LENGTH = 253
+_MAX_DNS_LABEL_LENGTH = 63
+_DNS_LABEL_RE = re.compile(r"[a-z0-9-]+")
 
 
 class AdminUserService:
@@ -964,9 +969,7 @@ class AdminUserService:
                     status=400,
                 )
         else:
-            # Basic domain validation
-            identifier_value = identifier_value.lower()
-            self._validate_dns_label(identifier_value)
+            identifier_value = self._normalize_dns_value(identifier_value)
 
         existing = self._allowlist.find_by_type_value(
             identifier_type,
@@ -1699,10 +1702,42 @@ class AdminUserService:
 
     # -- internal helpers --
 
+    @classmethod
+    def _normalize_dns_value(cls, value: str) -> str:
+        """Normalise a DNS allowlist value and validate it (RFC 1035 / RFC 1123 / IDNA).
+
+        Lower-cases, drops one trailing dot and converts internationalised
+        labels to their A-label form; returns the stored value.
+        """
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+        from acmeeh.services.order import _normalize_idn  # noqa: PLC0415
+
+        value = value.strip().lower()
+        if value.endswith("."):
+            value = value[:-1]
+        try:
+            value = _normalize_idn(value)
+        except AcmeProblem as exc:
+            msg = "about:blank"
+            raise AcmeProblem(msg, exc.detail, status=400) from None
+        cls._validate_dns_label(value)
+        return value
+
     @staticmethod
     def _validate_dns_label(value: str) -> None:
-        """Validate DNS identifier labels (RFC 952 / RFC 1123)."""
+        """Validate a DNS identifier: charset, label/total length, wildcard position."""
+        import ipaddress as _ipaddr  # noqa: PLC0415
+
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        msg = "about:blank"
+
+        if len(value) > _MAX_DNS_NAME_LENGTH:
+            raise AcmeProblem(
+                msg,
+                f"DNS name is {len(value)} characters long; maximum is {_MAX_DNS_NAME_LENGTH}",
+                status=400,
+            )
 
         # Handle wildcard prefix
         is_wildcard = value.startswith("*.")
@@ -1710,22 +1745,46 @@ class AdminUserService:
 
         # Reject wildcards not at leftmost position (e.g. foo.*.com)
         if not is_wildcard and "*" in value:
-            msg = "about:blank"
             raise AcmeProblem(msg, f"Invalid wildcard in '{value}'", status=400)
 
         # Reject multi-level wildcards (e.g. *.*.example.com)
         if is_wildcard and "*" in base:
-            msg = "about:blank"
             raise AcmeProblem(msg, f"Multi-level wildcard in '{value}' is not allowed", status=400)
+
+        if not base:
+            raise AcmeProblem(msg, "DNS name is empty", status=400)
+
+        # An IP literal is not a DNS name: it belongs in an 'ip' entry
+        try:
+            _ipaddr.ip_address(base)
+        except ValueError:
+            pass
+        else:
+            raise AcmeProblem(
+                msg,
+                f"'{value}' is an IP address; add it with type 'ip'",
+                status=400,
+            )
 
         for label in base.split("."):
             if not label:
-                continue
+                raise AcmeProblem(msg, f"'{value}' contains an empty DNS label", status=400)
+            if len(label) > _MAX_DNS_LABEL_LENGTH:
+                raise AcmeProblem(
+                    msg,
+                    f"DNS label '{label[:20]}...' exceeds {_MAX_DNS_LABEL_LENGTH} characters",
+                    status=400,
+                )
             if label.startswith("-") or label.endswith("-"):
-                msg = "about:blank"
                 raise AcmeProblem(
                     msg,
                     f"DNS label '{label}' must not start or end with a hyphen",
+                    status=400,
+                )
+            if not _DNS_LABEL_RE.fullmatch(label):
+                raise AcmeProblem(
+                    msg,
+                    f"DNS label '{label}' may only contain letters, digits and hyphens",
                     status=400,
                 )
 

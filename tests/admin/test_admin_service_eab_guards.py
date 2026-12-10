@@ -199,11 +199,65 @@ def test_validate_csr_reports_other_problems_verbatim():
     assert result == {"valid": False, "violations": ["something else"]}
 
 
-@pytest.mark.parametrize("value", ["example.org.", "*.example.org.", "a..example.org"])
-def test_dns_label_validation_skips_empty_labels(value):
-    AdminUserService._validate_dns_label(value)
+@pytest.mark.parametrize("value", ["example.org.", "*.example.org."])
+def test_trailing_dot_is_normalised_away(value):
+    assert AdminUserService._normalize_dns_value(value) == value[:-1]
 
 
-def test_dns_label_validation_still_rejects_hyphen_edges():
-    with pytest.raises(AcmeProblem, match="must not start or end with a hyphen"):
-        AdminUserService._validate_dns_label("ok..-bad.example.org")
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("a..example.org", "empty DNS label"),
+        ("", "empty"),
+        ("*.", "Invalid wildcard"),
+        ("ok..-bad.example.org", "empty DNS label"),
+        ("-bad.example.org", "must not start or end with a hyphen"),
+        ("bad-.example.org", "must not start or end with a hyphen"),
+        ("exa mple.org", "letters, digits and hyphens"),
+        ("https://example.org/", "letters, digits and hyphens"),
+        ("exa_mple.org", "letters, digits and hyphens"),
+        ("a" * 64 + ".example.org", "exceeds 63"),
+        (".".join(["a" * 60] * 5), "maximum is 253"),
+        ("192.0.2.10", "IP address"),
+        ("2001:db8::1", "IP address"),
+        ("foo.*.example.org", "Invalid wildcard"),
+        ("*.*.example.org", "Multi-level wildcard"),
+    ],
+)
+def test_dns_value_validation_rejects(value, message):
+    with pytest.raises(AcmeProblem, match=message) as exc_info:
+        AdminUserService._normalize_dns_value(value)
+    assert exc_info.value.status == 400
+
+
+def test_dns_value_normalisation():
+    assert AdminUserService._normalize_dns_value("  WWW.Example.ORG  ") == "www.example.org"
+    assert AdminUserService._normalize_dns_value("*.Example.org") == "*.example.org"
+    # internationalised names are stored in their A-label form
+    assert AdminUserService._normalize_dns_value("bücher.example") == "xn--bcher-kva.example"
+
+
+def test_create_allowed_identifier_stores_the_normalised_value():
+    svc, _ = _service(eab=False, profiles=False)
+    repo = svc._allowlist
+    repo.find_by_type_value.return_value = None
+    repo.create.side_effect = lambda ident: ident
+    created = svc.create_allowed_identifier("dns", "  *.Example.ORG. ")
+    assert created.identifier_value == "*.example.org"
+    repo.find_by_type_value.assert_called_once_with("dns", "*.example.org")
+
+
+def test_create_allowed_identifier_too_long_is_a_400_not_a_500():
+    svc, _ = _service(eab=False, profiles=False)
+    with pytest.raises(AcmeProblem) as exc_info:
+        svc.create_allowed_identifier("dns", ".".join(["a" * 50] * 6))
+    assert exc_info.value.status == 400
+    svc._allowlist.create.assert_not_called()
+
+
+def test_create_allowed_identifier_rejects_a_duplicate_after_normalisation():
+    svc, _ = _service(eab=False, profiles=False)
+    svc._allowlist.find_by_type_value.return_value = object()
+    with pytest.raises(AcmeProblem) as exc_info:
+        svc.create_allowed_identifier("dns", "Example.org.")
+    assert exc_info.value.status == 409
