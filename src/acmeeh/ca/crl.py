@@ -94,12 +94,18 @@ class CRLManager:
         self._shutdown = shutdown_coordinator
         self._db = db
         self._created_at: float = time.monotonic()
+        # Shared-cache bookkeeping: when the CRL held in memory was built, and when the
+        # shared (database) copy was last consulted, so that a CRL rebuilt by another
+        # worker is picked up without waiting for this worker's cache to expire.
+        self._shared_built_at: datetime | None = None
+        self._last_shared_check: float = 0.0
 
     def get_crl(self) -> bytes:  # noqa: PLR0912
         """Return the cached CRL, rebuilding if stale."""
         now = time.monotonic()
         interval = self._settings.rebuild_interval_seconds
         if self._cached_crl is not None and (now - self._cached_at) < interval:
+            self._adopt_newer_shared_crl()
             return self._cached_crl
 
         with self._lock:
@@ -116,6 +122,35 @@ class CRLManager:
                     log.warning("Serving stale CRL after rebuild failure")
                     return self._cached_crl
                 raise
+
+    _SHARED_CHECK_SECONDS = 5.0
+
+    def _adopt_newer_shared_crl(self) -> None:
+        """Adopt a CRL that another worker rebuilt and stored in the shared cache."""
+        if self._db is None:
+            return
+        now = time.monotonic()
+        if now - self._last_shared_check < self._SHARED_CHECK_SECONDS:
+            return
+        self._last_shared_check = now
+        try:
+            row = self._db.fetch_one(
+                "SELECT crl_der, built_at, revoked_count FROM crl_cache WHERE id = 1",
+                as_dict=True,  # noqa: FBT003
+            )
+            if row is None:
+                return
+            built_at = row["built_at"]
+            known = self._shared_built_at
+            if known is not None and built_at <= known:
+                return
+            with self._lock:
+                self._cached_crl = bytes(row["crl_der"])
+                self._cached_at = time.monotonic()
+                self._last_revoked_count = row["revoked_count"]
+                self._shared_built_at = built_at
+        except Exception:  # noqa: BLE001
+            log.debug("Could not refresh CRL from DB cache", exc_info=True)
 
     def _get_crl_locked(self) -> bytes:
         """Perform the actual CRL build or cache refresh while locked."""
@@ -140,6 +175,7 @@ class CRLManager:
             if db_crl is not None:
                 self._cached_crl = db_crl
                 self._cached_at = time.monotonic()
+                self._shared_built_at = datetime.now(UTC)
                 self._last_rebuild_error = None
                 return db_crl
 
@@ -170,6 +206,7 @@ class CRLManager:
 
         self._cached_crl = crl_bytes
         self._cached_at = time.monotonic()
+        self._shared_built_at = datetime.now(UTC)
         self._last_revocation_check = check_started_at
         self._last_rebuild_error = None
         return crl_bytes
@@ -195,6 +232,7 @@ class CRLManager:
                 self._write_db_cache(crl_bytes)
             self._cached_crl = crl_bytes
             self._cached_at = time.monotonic()
+            self._shared_built_at = datetime.now(UTC)
             self._last_rebuild_error = None
             return crl_bytes
 

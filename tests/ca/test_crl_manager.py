@@ -191,6 +191,50 @@ class TestGetCrl:
         # _build should not have been called (cert_repo untouched)
         manager._cert_repo.find_revoked.assert_not_called()
 
+    def test_adopts_crl_rebuilt_by_another_worker(self, ha_manager, mock_db):
+        """A fresh in-memory CRL is replaced by a newer one from the shared cache."""
+        ha_manager._cached_crl = b"old-crl"
+        ha_manager._cached_at = time.monotonic()
+        ha_manager._shared_built_at = datetime.now(UTC) - timedelta(seconds=30)
+        mock_db.fetch_one.return_value = {
+            "crl_der": b"new-crl",
+            "built_at": datetime.now(UTC),
+            "revoked_count": 3,
+        }
+
+        assert ha_manager.get_crl() == b"new-crl"
+        assert ha_manager._last_revoked_count == 3
+
+    def test_keeps_own_crl_when_shared_cache_is_not_newer(self, ha_manager, mock_db):
+        built = datetime.now(UTC)
+        ha_manager._cached_crl = b"own-crl"
+        ha_manager._cached_at = time.monotonic()
+        ha_manager._shared_built_at = built
+        mock_db.fetch_one.return_value = {
+            "crl_der": b"shared-crl",
+            "built_at": built,
+            "revoked_count": 1,
+        }
+
+        assert ha_manager.get_crl() == b"own-crl"
+
+    def test_shared_cache_is_consulted_at_most_every_few_seconds(self, ha_manager, mock_db):
+        ha_manager._cached_crl = b"own-crl"
+        ha_manager._cached_at = time.monotonic()
+        mock_db.fetch_one.return_value = None
+
+        ha_manager.get_crl()
+        ha_manager.get_crl()
+
+        assert mock_db.fetch_one.call_count == 1
+
+    def test_shared_cache_error_serves_own_crl(self, ha_manager, mock_db):
+        ha_manager._cached_crl = b"own-crl"
+        ha_manager._cached_at = time.monotonic()
+        mock_db.fetch_one.side_effect = RuntimeError("db down")
+
+        assert ha_manager.get_crl() == b"own-crl"
+
     def test_rebuilds_when_cache_expired(self, manager):
         """Scenario 2: expired cache triggers rebuild."""
         p1, p2 = _patch_builders()
