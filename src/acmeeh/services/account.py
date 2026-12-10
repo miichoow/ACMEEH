@@ -41,7 +41,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_MAILTO_RE = re.compile(r"^mailto:([^@]+@[^@]+\.[^@]+)$", re.IGNORECASE)
+# A single bare address: no hfields (``?subject=``), fragment, list (``,``/``;``) or whitespace.
+_MAILTO_RE = re.compile(
+    r"mailto:([^@\s?#,;<>]+@[^@\s?#,;<>]+\.[^@\s?#,;<>]+)",
+    re.IGNORECASE,
+)
 
 _MAILTO_PREFIX = "mailto:"
 
@@ -84,6 +88,7 @@ class AccountService:
         contact: list[str] | None = None,
         tos_agreed: bool = False,  # noqa: FBT001, FBT002
         eab_payload: dict[str, Any] | None = None,
+        request_url: str | None = None,
     ) -> tuple[Account, list[AccountContact], bool]:
         """Create a new account or return existing one for the same key.
 
@@ -119,6 +124,7 @@ class AccountService:
                     eab_payload,
                     jwk,
                     allow_used=True,
+                    request_url=request_url,
                 )
                 if cred.id != existing.eab_credential_id:
                     raise AcmeProblem(
@@ -160,7 +166,7 @@ class AccountService:
         eab_kid: str | None = None
         eab_credential_id: UUID | None = None
         if eab_payload is not None and self._eab_repo is not None:
-            eab_cred = self._parse_and_verify_eab(eab_payload, jwk)
+            eab_cred = self._parse_and_verify_eab(eab_payload, jwk, request_url=request_url)
             eab_kid = eab_cred.kid
             eab_credential_id = eab_cred.id
         elif eab_payload is not None and self._eab_required:
@@ -284,6 +290,7 @@ class AccountService:
         jwk: dict[str, Any],
         *,
         allow_used: bool = False,
+        request_url: str | None = None,
     ) -> Any:  # noqa: ANN401
         """Parse the EAB protected header and verify the HMAC binding.
 
@@ -323,7 +330,7 @@ class AccountService:
             ).decode()
         )
         try:
-            validate_eab_jws(eab_payload, jwk, hmac_key)
+            validate_eab_jws(eab_payload, jwk, hmac_key, request_url)
         except AcmeProblem:
             if cred is None:
                 raise AcmeProblem(  # noqa: TRY301
@@ -567,10 +574,14 @@ class AccountService:
         """
         if not contact_uris:
             return []
+        if not isinstance(contact_uris, list):
+            raise AcmeProblem(INVALID_CONTACT, "'contact' must be an array of URIs")
 
         entities: list[AccountContact] = []
         for uri in contact_uris:
-            match = _MAILTO_RE.match(uri)
+            if not isinstance(uri, str):
+                raise AcmeProblem(INVALID_CONTACT, "Each contact must be a string URI")
+            match = _MAILTO_RE.fullmatch(uri)
             if match is None:
                 raise AcmeProblem(
                     UNSUPPORTED_CONTACT,

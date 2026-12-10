@@ -82,6 +82,9 @@ class AcmeProblem(Exception):
     headers:
         Extra HTTP headers to include on the response
         (e.g. ``Retry-After``).
+    extra:
+        Additional members merged into the problem document (e.g. the
+        ``algorithms`` list of a ``badSignatureAlgorithm`` problem).
 
     """
 
@@ -94,6 +97,7 @@ class AcmeProblem(Exception):
         title: str | None = None,
         subproblems: list[dict[str, Any]] | None = None,
         headers: dict[str, str] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         self.error_type = error_type
         self.detail = detail
@@ -101,6 +105,7 @@ class AcmeProblem(Exception):
         self.title = title
         self.subproblems = subproblems
         self.extra_headers = headers or {}
+        self.extra = extra or {}
         super().__init__(detail)
 
     def to_dict(self) -> dict[str, Any]:
@@ -114,6 +119,8 @@ class AcmeProblem(Exception):
             body["title"] = self.title
         if self.subproblems:
             body["subproblems"] = self.subproblems
+        # Problem-type specific members, e.g. ``algorithms`` for badSignatureAlgorithm
+        body.update(self.extra)
         return body
 
     def to_response(self):

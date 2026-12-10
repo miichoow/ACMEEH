@@ -197,7 +197,9 @@ def parse_jws(body: bytes) -> JWSObject:
     """
     try:
         outer = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # JSONDecodeError and UnicodeDecodeError are ValueErrors; the others are
+        # absurdly deep nesting and integers beyond the interpreter's digit limit.
         msg = f"Request body is not valid JSON: {exc}"
         raise AcmeProblem(MALFORMED, msg) from exc
 
@@ -304,6 +306,7 @@ def validate_protected_header(  # noqa: PLR0913
 
     """
     _check_algorithm(header, allowed_algorithms)
+    _check_unsupported_extensions(header)
     _check_nonce(header, require_nonce=require_nonce)
     _check_url(header, request_url)
     _check_kid_jwk(
@@ -311,6 +314,14 @@ def validate_protected_header(  # noqa: PLR0913
         require_kid=require_kid,
         require_jwk=require_jwk,
     )
+
+
+def _check_unsupported_extensions(header: dict[str, Any]) -> None:
+    """Reject JWS extensions this server does not implement (RFC 7515 §4.1.11, RFC 7797)."""
+    if "crit" in header:
+        raise AcmeProblem(MALFORMED, "JWS 'crit' header is not supported")
+    if "b64" in header:
+        raise AcmeProblem(MALFORMED, "JWS 'b64' (unencoded payload) is not supported")
 
 
 def _check_algorithm(
@@ -340,15 +351,17 @@ def _check_algorithm(
         )
 
     all_known = set(_RSA_ALGORITHMS) | set(_EC_ALGORITHMS)
+    # RFC 8555 §6.2: the problem lists the algorithms the server *accepts*
+    accepted = (
+        sorted(set(allowed_algorithms) & all_known) if allowed_algorithms else sorted(all_known)
+    )
     if alg not in all_known:
-        msg = f"Unsupported algorithm '{alg}'; supported: {sorted(all_known)}"
-        raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg)
+        msg = f"Unsupported algorithm '{alg}'; supported: {accepted}"
+        raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg, extra={"algorithms": accepted})
 
     if allowed_algorithms and alg not in allowed_algorithms:
-        msg = (
-            f"Algorithm '{alg}' not allowed by server policy; allowed: {sorted(allowed_algorithms)}"
-        )
-        raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg)
+        msg = f"Algorithm '{alg}' not allowed by server policy; allowed: {accepted}"
+        raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg, extra={"algorithms": accepted})
 
 
 def _check_nonce(
@@ -861,6 +874,7 @@ def validate_eab_jws(
     eab_jws: dict[str, Any],
     outer_jwk: dict[str, Any],
     hmac_key_b64: str,
+    expected_url: str | None = None,
 ) -> str:
     """Validate an externalAccountBinding inner JWS.
 
@@ -879,6 +893,8 @@ def validate_eab_jws(
         The outer JWS's account JWK -- must match the inner payload.
     hmac_key_b64:
         Base64url-encoded HMAC key from the EAB credential.
+    expected_url:
+        The newAccount URL the inner ``url`` must equal (``None`` skips the check).
 
     Returns
     -------
@@ -924,7 +940,18 @@ def validate_eab_jws(
             "EAB inner JWS missing 'kid'",
         )
 
-    # Verify payload is the outer JWK (constant-time comparison)
+    if "nonce" in inner_header:
+        raise AcmeProblem(MALFORMED, "EAB inner JWS must not contain 'nonce'")
+    if expected_url is not None and inner_header.get("url") != expected_url:
+        raise AcmeProblem(
+            MALFORMED,
+            f"EAB inner JWS 'url' does not match the request URL ({expected_url})",
+        )
+
+    # The payload must be present and be the outer JWK: it is what binds the
+    # credential to this account key (constant-time comparison)
+    if not inner_payload_b64:
+        raise AcmeProblem(MALFORMED, "EAB inner JWS payload (the account JWK) is required")
     if inner_payload_b64:
         try:
             inner_payload = json.loads(

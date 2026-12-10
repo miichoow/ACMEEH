@@ -241,6 +241,8 @@ def require_jws(
             g.jws = jws
             g.account = account
             g.jwk_dict = jwk_dict
+            if jws.payload is not None and not isinstance(jws.payload, dict):
+                raise AcmeProblem(MALFORMED, "The JWS payload must be a JSON object")
             g.payload = jws.payload
 
             return fn(*args, **kwargs)

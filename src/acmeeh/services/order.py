@@ -177,6 +177,8 @@ class OrderService:
                 MALFORMED,
                 "Order must contain at least one identifier",
             )
+        if not isinstance(identifiers, list) or not all(isinstance(i, dict) for i in identifiers):
+            raise AcmeProblem(MALFORMED, "'identifiers' must be an array of objects")
 
         max_ids = self._policy.max_identifiers_per_order
         if len(identifiers) > max_ids:
@@ -674,11 +676,17 @@ class OrderService:
         Collect all per-identifier errors and report them as
         RFC 8555 6.7.1 subproblems when multiple identifiers fail.
         """
+        if not isinstance(raw, list):
+            raise AcmeProblem(MALFORMED, "'identifiers' must be an array of objects")
         result: list[Identifier] = []
         subproblems: list[dict[str, Any]] = []
         for item in raw:
+            if not isinstance(item, dict):
+                raise AcmeProblem(MALFORMED, "Each identifier must be an object")
             id_type = item.get("type", "")
             id_value = item.get("value", "")
+            if not isinstance(id_type, str) or not isinstance(id_value, str):
+                raise AcmeProblem(MALFORMED, "Identifier 'type' and 'value' must be strings")
 
             if not id_type or not id_value:
                 raise AcmeProblem(

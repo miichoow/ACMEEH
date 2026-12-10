@@ -45,6 +45,7 @@ def new_account():
         contact=payload.get("contact"),
         tos_agreed=payload.get("termsOfServiceAgreed", False),
         eab_payload=payload.get("externalAccountBinding"),
+        request_url=g.jws.protected_header.get("url"),
     )
 
     body = serialize_account(account, contacts, container.urls)

@@ -30,9 +30,13 @@ def new_authz():
     identifier = payload.get("identifier")
     if not identifier:
         raise AcmeProblem(MALFORMED, "Missing 'identifier' in request body")
+    if not isinstance(identifier, dict):
+        raise AcmeProblem(MALFORMED, "'identifier' must be an object")
 
     id_type = identifier.get("type", "")
     id_value = identifier.get("value", "")
+    if not isinstance(id_type, str) or not isinstance(id_value, str):
+        raise AcmeProblem(MALFORMED, "Identifier 'type' and 'value' must be strings")
     if not id_type or not id_value:
         raise AcmeProblem(MALFORMED, "Identifier must have 'type' and 'value'")
 

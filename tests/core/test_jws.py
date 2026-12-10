@@ -171,6 +171,20 @@ class TestParseJws:
         with pytest.raises(AcmeProblem, match="protected header must be a JSON object"):
             parse_jws(raw)
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b"[" * 100000 + b"]" * 100000,  # RecursionError
+            b'{"protected": ' + b"9" * 6000 + b"}",  # integer beyond the digit limit
+            b"\xff\xfe",  # not UTF-8
+        ],
+    )
+    def test_pathological_bodies_are_malformed_not_500(self, body):
+        """BUG-017: RecursionError and over-long integers must not escape."""
+        with pytest.raises(AcmeProblem) as exc_info:
+            parse_jws(body)
+        assert "not valid JSON" in exc_info.value.detail
+
     def test_empty_payload_post_as_get(self):
         body = _make_jws_body({"alg": "ES256"}, None)
         jws = parse_jws(body)
@@ -256,6 +270,34 @@ class TestValidateProtectedHeader:
         h = {**self.BASE, "alg": "RS256"}
         with pytest.raises(AcmeProblem, match="not allowed by server policy"):
             validate_protected_header(h, allowed_algorithms=["ES256"])
+
+    @pytest.mark.parametrize(("name", "value"), [("crit", ["exp"]), ("b64", False), ("crit", [])])
+    def test_unsupported_extensions_are_refused(self, name, value):
+        """BUG-016: ``crit`` and ``b64`` change the meaning of a JWS; refuse them."""
+        h = {**self.BASE, name: value}
+        with pytest.raises(AcmeProblem, match=f"'{name}'"):
+            validate_protected_header(h)
+
+    def test_bad_signature_algorithm_lists_the_accepted_algorithms(self):
+        """OBS-003: RFC 8555 §6.2 — the problem carries ``algorithms``."""
+        h = {**self.BASE, "alg": "RS256"}
+        with pytest.raises(AcmeProblem) as exc_info:
+            validate_protected_header(h, allowed_algorithms=["ES256", "ES384"])
+        problem = exc_info.value.to_dict()
+        assert problem["algorithms"] == ["ES256", "ES384"]
+        assert "RS512" not in exc_info.value.detail
+
+    def test_unknown_algorithm_also_lists_the_accepted_ones(self):
+        h = {**self.BASE, "alg": "none"}
+        with pytest.raises(AcmeProblem) as exc_info:
+            validate_protected_header(h, allowed_algorithms=["ES256"])
+        assert exc_info.value.to_dict()["algorithms"] == ["ES256"]
+
+    def test_without_a_policy_all_supported_algorithms_are_listed(self):
+        h = {**self.BASE, "alg": "none"}
+        with pytest.raises(AcmeProblem) as exc_info:
+            validate_protected_header(h)
+        assert "ES256" in exc_info.value.to_dict()["algorithms"]
 
     def test_missing_nonce_when_required(self):
         h = {**self.BASE}
@@ -637,6 +679,41 @@ class TestValidateEabJws:
     def test_missing_required_fields(self):
         with pytest.raises(AcmeProblem, match="missing required fields"):
             validate_eab_jws({"protected": "", "payload": "", "signature": ""}, {}, "")
+
+    @staticmethod
+    def _sign(header, payload_b64, hmac_key):
+        header_b64 = _b64(json.dumps(header).encode())
+        sig = hmac.new(hmac_key, f"{header_b64}.{payload_b64}".encode("ascii"), "sha256").digest()
+        return {"protected": header_b64, "payload": payload_b64, "signature": _b64(sig)}
+
+    @patch("acmeeh.logging.security_events.jws_signature_failed")
+    def test_empty_payload_is_refused_even_with_a_valid_hmac(self, mock_se):
+        """BUG-003: an HMAC over ``protected.`` alone does not bind the account key."""
+        jwk = _ec_jwk(_generate_ec_key())
+        key = b"supersecrethmackey1234567890abcde"
+        eab = self._sign({"alg": "HS256", "kid": "k", "url": "https://acme/new-account"}, "", key)
+        with pytest.raises(AcmeProblem, match="payload.*required"):
+            validate_eab_jws(eab, jwk, _b64(key), "https://acme/new-account")
+
+    def test_inner_nonce_is_refused(self):
+        jwk = _ec_jwk(_generate_ec_key())
+        key = b"supersecrethmackey1234567890abcde"
+        header = {"alg": "HS256", "kid": "k", "url": "u", "nonce": "abc"}
+        eab = self._sign(header, _b64(json.dumps(jwk).encode()), key)
+        with pytest.raises(AcmeProblem, match="must not contain 'nonce'"):
+            validate_eab_jws(eab, jwk, _b64(key))
+
+    @patch("acmeeh.logging.security_events.jws_signature_failed")
+    def test_inner_url_must_match_the_request_url(self, mock_se):
+        jwk = _ec_jwk(_generate_ec_key())
+        key = b"supersecrethmackey1234567890abcde"
+        header = {"alg": "HS256", "kid": "k", "url": "https://acme/other"}
+        eab = self._sign(header, _b64(json.dumps(jwk).encode()), key)
+        with pytest.raises(AcmeProblem, match="does not match the request URL"):
+            validate_eab_jws(eab, jwk, _b64(key), "https://acme/new-account")
+        # the check is skipped when no URL is supplied
+        assert validate_eab_jws(eab, jwk, _b64(key)) == "k"
+        assert validate_eab_jws(eab, jwk, _b64(key), "https://acme/other") == "k"
 
 
 # ---------------------------------------------------------------------------
