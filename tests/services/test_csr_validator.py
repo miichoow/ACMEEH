@@ -13,6 +13,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from acmeeh.services.csr_validator import (
     _compute_public_key_fingerprint,
     _get_key_type_label,
+    global_csr_policy_violations,
     validate_csr_against_profile,
 )
 
@@ -593,3 +594,25 @@ class TestHelperFunctions:
         fp2 = _compute_public_key_fingerprint(key.public_key())
         assert fp1 == fp2
         assert len(fp1) == 64  # SHA-256 hex
+
+
+class TestGlobalCurvePolicy:
+    @staticmethod
+    def _violations(curve):
+        csr = _build_csr(key=ec.generate_private_key(curve), sans=["example.com"])
+        return global_csr_policy_violations(
+            csr,
+            min_rsa_key_size=2048,
+            min_ec_key_size=256,
+            min_mldsa_parameter_set="ML-DSA-44",
+            allowed_signature_algorithms=None,
+        )
+
+    @pytest.mark.parametrize("curve", [ec.SECP256R1(), ec.SECP384R1(), ec.SECP521R1()])
+    def test_nist_curves_accepted(self, curve):
+        assert self._violations(curve) == []
+
+    def test_secp256k1_rejected(self):
+        violations = self._violations(ec.SECP256K1())
+        assert len(violations) == 1
+        assert "secp256k1" in violations[0]
