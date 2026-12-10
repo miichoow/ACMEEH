@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 _P = "urn:ietf:params:acme:error:"
 
 ACCOUNT_DOES_NOT_EXIST = _P + "accountDoesNotExist"
+ALREADY_REPLACED = _P + "alreadyReplaced"
 ALREADY_REVOKED = _P + "alreadyRevoked"
 BAD_CSR = _P + "badCSR"
 BAD_NONCE = _P + "badNonce"

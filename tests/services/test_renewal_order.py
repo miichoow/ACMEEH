@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, AcmeProblem
+from acmeeh.app.errors import ALREADY_REPLACED, MALFORMED, UNAUTHORIZED, AcmeProblem
 from acmeeh.config.settings import (
     AriSettings,
     BackgroundWorkerSettings,
@@ -58,6 +58,13 @@ class StubOrderRepo:
 
     def find_by_account(self, account_id):
         return [o for o in self._orders.values() if o.account_id == account_id]
+
+    def find_active_replacing(self, replaces):
+        live = (OrderStatus.PENDING, OrderStatus.READY, OrderStatus.PROCESSING, OrderStatus.VALID)
+        for order in self._orders.values():
+            if order.replaces == replaces and order.status in live:
+                return order
+        return None
 
     def set_replaces(self, order_id, replaces):
         order = self._orders.get(order_id)
@@ -414,6 +421,91 @@ class TestCreateRenewalOrder:
         assert order.replaces == cert_id
         assert order.identifiers[0].value == "b.example.com"
 
+    def test_client_identifiers_win_over_the_replaced_certificate(self):
+        """A renewal may add a name: the order follows the request (BUG-055)."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial020", san_values=["a.example.com"]))
+
+        order, _ = _make_service().create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id="serial020",
+            cert_repo=cert_repo,
+            identifiers=[
+                {"type": "dns", "value": "a.example.com"},
+                {"type": "dns", "value": "b.example.com"},
+            ],
+        )
+
+        assert sorted(i.value for i in order.identifiers) == ["a.example.com", "b.example.com"]
+        assert order.replaces == "serial020"
+
+    def test_validity_window_is_forwarded(self):
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial021", san_values=["a.example.com"]))
+        na = (datetime.now(UTC) + timedelta(days=10)).isoformat()
+
+        order, _ = _make_service().create_renewal_order(
+            account_id=account_id,
+            replacing_cert_id="serial021",
+            cert_repo=cert_repo,
+            not_after=na,
+        )
+
+        assert order.not_after is not None
+        assert order.not_after.tzinfo is not None
+
+    def test_second_live_order_for_same_certificate_is_refused(self):
+        """RFC 9773: a certificate has at most one live replacement (BUG-047)."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial022", san_values=["a.example.com"]))
+        svc = _make_service()
+        svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial022", cert_repo=cert_repo
+        )
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_renewal_order(
+                account_id=account_id,
+                replacing_cert_id="serial022",
+                cert_repo=cert_repo,
+                identifiers=[{"type": "dns", "value": "other.example.com"}],
+            )
+        assert exc_info.value.error_type == ALREADY_REPLACED
+        assert exc_info.value.status == 409
+
+    def test_identical_retry_is_idempotent(self):
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial023", san_values=["a.example.com"]))
+        svc = _make_service()
+        first, _ = svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial023", cert_repo=cert_repo
+        )
+        svc._orders.find_pending_for_dedup = lambda *_: svc._orders.find_by_id(first.id)
+
+        again, _ = svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial023", cert_repo=cert_repo
+        )
+        assert again.id == first.id
+
+    def test_invalid_replacement_does_not_block_a_new_one(self):
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial024", san_values=["a.example.com"]))
+        svc = _make_service()
+        first, _ = svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial024", cert_repo=cert_repo
+        )
+        svc._orders._orders[first.id] = replace(first, status=OrderStatus.INVALID)
+
+        second, _ = svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial024", cert_repo=cert_repo
+        )
+        assert second.id != first.id
+
     def test_dedup_order_keeps_existing_replaces(self):
         """An order that already replaces a certificate is not overwritten."""
         account_id = uuid4()
@@ -438,6 +530,60 @@ class TestCreateRenewalOrder:
 
         assert second.id == first.id
         assert second.replaces == "serial007"
+
+
+class TestRequestedValidityWindow:
+    """notBefore / notAfter are validated at new-order (BUG-022)."""
+
+    @staticmethod
+    def _create(**kwargs):
+        return _make_service().create_order(
+            account_id=uuid4(),
+            identifiers=[{"type": "dns", "value": "example.com"}],
+            **kwargs,
+        )
+
+    @staticmethod
+    def _iso(**delta):
+        return (datetime.now(UTC) + timedelta(**delta)).isoformat()
+
+    def test_valid_window_is_stored(self):
+        order, _ = self._create(not_after=self._iso(days=30))
+        assert order.not_after is not None
+
+    def test_naive_timestamps_are_treated_as_utc(self):
+        naive = (datetime.now(UTC) + timedelta(days=30)).replace(tzinfo=None).isoformat()
+        order, _ = self._create(not_after=naive)
+        assert order.not_after.tzinfo is not None
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"not_after": "yesterday"}, "Invalid datetime"),
+            ({"not_after": lambda: TestRequestedValidityWindow._iso(days=-1)}, "in the future"),
+            ({"not_after": lambda: TestRequestedValidityWindow._iso(hours=2)}, "one day"),
+            ({"not_before": lambda: TestRequestedValidityWindow._iso(days=2)}, "not supported"),
+            (
+                {
+                    "not_before": lambda: TestRequestedValidityWindow._iso(minutes=-5),
+                    "not_after": lambda: TestRequestedValidityWindow._iso(days=-3),
+                },
+                "in the future",
+            ),
+        ],
+    )
+    def test_invalid_windows_are_rejected(self, kwargs, message):
+        kwargs = {k: (v() if callable(v) else v) for k, v in kwargs.items()}
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._create(**kwargs)
+        assert exc_info.value.error_type == MALFORMED
+        assert message in exc_info.value.detail
+
+    def test_inverted_window(self):
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._create(not_before=self._iso(minutes=4), not_after=self._iso(minutes=3))
+        assert exc_info.value.error_type == MALFORMED
+        assert "earlier" in exc_info.value.detail
 
 
 # ---------------------------------------------------------------------------

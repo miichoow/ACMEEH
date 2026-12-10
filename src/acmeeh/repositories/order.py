@@ -118,6 +118,7 @@ class OrderRepository(BaseRepository[Order]):
             "WHERE account_id = %s "
             "  AND identifiers_hash = %s "
             "  AND status IN (%s, %s) "
+            "  AND (expires IS NULL OR expires > now()) "
             "FOR UPDATE",
             (
                 account_id,
@@ -225,6 +226,28 @@ class OrderRepository(BaseRepository[Order]):
                 from_status.value,
                 to_status.value,
             )
+        return self._row_to_entity(row) if row else None
+
+    def find_active_replacing(self, replaces: str) -> Order | None:
+        """Return a non-failed order that already replaces the given certID.
+
+        Used to refuse a second concurrent renewal of the same certificate
+        (RFC 9773 §5, ``alreadyReplaced``).
+        """
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "SELECT * FROM orders "
+            "WHERE replaces = %s AND status IN (%s, %s, %s, %s) "
+            "ORDER BY created_at LIMIT 1",
+            (
+                replaces,
+                OrderStatus.PENDING.value,
+                OrderStatus.READY.value,
+                OrderStatus.PROCESSING.value,
+                OrderStatus.VALID.value,
+            ),
+            as_dict=True,
+        )
         return self._row_to_entity(row) if row else None
 
     def set_replaces(self, order_id: UUID, replaces: str) -> Order | None:

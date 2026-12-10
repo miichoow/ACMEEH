@@ -16,6 +16,7 @@ Production features:
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -107,6 +108,16 @@ class ChallengeService:
         # If already terminal, return as-is
         if challenge.status in (ChallengeStatus.VALID, ChallengeStatus.INVALID):
             return challenge
+
+        # An expired authorization can no longer be validated (RFC 8555 §7.1.6)
+        if authz.expires is not None and authz.expires <= datetime.now(UTC):
+            if authz.status == AuthorizationStatus.PENDING:
+                self._authz.transition_status(
+                    authz.id,
+                    AuthorizationStatus.PENDING,
+                    AuthorizationStatus.EXPIRED,
+                )
+            raise AcmeProblem(MALFORMED, "The authorization has expired", status=403)
 
         # Per-account rate limit on validation attempts
         if self._rate_limiter is not None:

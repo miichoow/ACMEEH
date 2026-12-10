@@ -1235,6 +1235,25 @@ class TestFinalizeOrderPreChecks:
             cert_svc.finalize_order(order.id, b"fake-csr", account_id)
         assert ORDER_NOT_READY in exc_info.value.error_type
 
+    def test_expired_order_is_invalidated(self, cert_svc, cert_order_repo):
+        """BUG-042: finalizing an expired order marks it invalid."""
+        from dataclasses import replace
+
+        account_id = uuid4()
+        order = replace(
+            _make_order(account_id=account_id, status=OrderStatus.READY),
+            expires=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        cert_order_repo.find_by_id.return_value = order
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.finalize_order(order.id, b"fake-csr", account_id)
+
+        assert ORDER_NOT_READY in exc_info.value.error_type
+        assert "expired" in exc_info.value.detail
+        args = cert_order_repo.transition_status.call_args
+        assert args.args[1:3] == (OrderStatus.READY, OrderStatus.INVALID)
+
     def test_transition_to_processing_fails(self, cert_svc, cert_order_repo):
         """When transition READY->PROCESSING returns None, raise orderNotReady."""
         account_id = uuid4()
@@ -2849,3 +2868,55 @@ class TestRevokeByAdmin:
             cert_svc.revoke_by_admin(record, 1)
         assert ALREADY_REVOKED in exc_info.value.error_type
         cert_repo.revoke.assert_not_called()
+
+
+class TestFinalizeHonoursNotAfter:
+    """The requested notAfter shortens the validity passed to the CA (BUG-022)."""
+
+    def _finalize(self, cert_svc, cert_order_repo, ca_backend, not_after):
+        from dataclasses import replace
+
+        account_id = uuid4()
+        key = _gen_ec_key()
+        csr = _build_csr(key, ["example.com"])
+        order = replace(
+            _make_order(
+                account_id=account_id,
+                status=OrderStatus.READY,
+                identifiers=(Identifier(type=IdentifierType.DNS, value="example.com"),),
+            ),
+            not_after=not_after,
+        )
+        cert_order_repo.find_by_id.return_value = order
+        cert_order_repo.transition_status.return_value = replace(
+            order, status=OrderStatus.PROCESSING
+        )
+        ca_backend.sign.return_value = IssuedCertificate(
+            pem_chain=_pem(_build_self_signed_cert(key, ["example.com"])),
+            not_before=datetime.now(UTC),
+            not_after=datetime.now(UTC) + timedelta(days=90),
+            serial_number="AA",
+            fingerprint="bb",
+        )
+        uow = MagicMock()
+        uow.__enter__ = MagicMock(return_value=uow)
+        uow.__exit__ = MagicMock(return_value=False)
+        uow.update_where.return_value = {"id": str(order.id)}
+        with patch("acmeeh.services.certificate.UnitOfWork", return_value=uow):
+            cert_svc.finalize_order(order.id, _csr_der(csr), account_id)
+        return ca_backend.sign.call_args.kwargs["validity_days"]
+
+    def test_shorter_window_is_applied(self, cert_svc, cert_order_repo, ca_backend):
+        days = self._finalize(
+            cert_svc, cert_order_repo, ca_backend, datetime.now(UTC) + timedelta(days=10, hours=1)
+        )
+        assert days == 10
+
+    def test_window_never_extends_the_default(self, cert_svc, cert_order_repo, ca_backend):
+        days = self._finalize(
+            cert_svc, cert_order_repo, ca_backend, datetime.now(UTC) + timedelta(days=400)
+        )
+        assert days == 90
+
+    def test_no_window_keeps_the_default(self, cert_svc, cert_order_repo, ca_backend):
+        assert self._finalize(cert_svc, cert_order_repo, ca_backend, None) == 90

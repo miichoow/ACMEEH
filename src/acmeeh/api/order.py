@@ -36,6 +36,10 @@ def new_order():
             account_id=g.account.id,
             replacing_cert_id=replaces,
             cert_repo=container.certificates,
+            identifiers=payload.get("identifiers") or None,
+            not_before=payload.get("notBefore"),
+            not_after=payload.get("notAfter"),
+            profile=payload.get("profile"),
         )
     else:
         identifiers = payload.get("identifiers")

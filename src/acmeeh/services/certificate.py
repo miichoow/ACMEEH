@@ -193,6 +193,21 @@ class CertificateService:
                 f"Order is not ready for finalization (status: {order.status.value})",
                 status=403,
             )
+        if order.expires is not None and order.expires <= datetime.now(UTC):
+            self._orders.transition_status(
+                order_id,
+                OrderStatus.READY,
+                OrderStatus.INVALID,
+                error={
+                    "type": ORDER_NOT_READY,
+                    "detail": "The order has expired",
+                },
+            )
+            raise AcmeProblem(
+                ORDER_NOT_READY,
+                "Order has expired",
+                status=403,
+            )
 
         # Transition to processing
         order = self._orders.transition_status(
@@ -263,6 +278,10 @@ class CertificateService:
         if profile.max_validity_days is not None:
             max_days = min(max_days, profile.max_validity_days)
         validity_days = min(validity_days, max_days)
+        if order.not_after is not None:
+            # Honour the notAfter requested at new-order (never extend it)
+            remaining_days = int((order.not_after - datetime.now(UTC)).total_seconds() // 86400)
+            validity_days = max(1, min(validity_days, remaining_days))
 
         # Generate serial number for backends that need it
         serial_number = self._generate_serial()

@@ -857,6 +857,28 @@ class TestOrderRepository:
         assert result is not None
 
     @patch("acmeeh.repositories.order.Database")
+    def test_find_pending_for_dedup_ignores_expired_orders(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_one.return_value = None
+        repo = self._make_repo(db)
+        repo.find_pending_for_dedup(_uuid(), "hash")
+        assert "expires > now()" in db.fetch_one.call_args.args[0]
+
+    @patch("acmeeh.repositories.order.Database")
+    def test_find_active_replacing(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_one.return_value = _order_row(replaces="aki.serial")
+        repo = self._make_repo(db)
+        order = repo.find_active_replacing("aki.serial")
+        assert order is not None
+        sql, params = db.fetch_one.call_args.args[:2]
+        assert "replaces = %s" in sql
+        assert params[0] == "aki.serial"
+        assert OrderStatus.INVALID.value not in params
+        db.fetch_one.return_value = None
+        assert repo.find_active_replacing("aki.serial") is None
+
+    @patch("acmeeh.repositories.order.Database")
     def test_find_pending_for_dedup_not_found(self, MockDB):
         db = MockDB.get_instance.return_value
         db.fetch_one.return_value = None

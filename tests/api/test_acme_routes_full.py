@@ -736,6 +736,35 @@ class TestNewOrder:
         assert resp.get_json()["replaces"] == "some-cert-id"
         container.order_service.create_renewal_order.assert_called_once()
 
+    def test_new_order_with_replaces_forwards_the_requested_identifiers(self):
+        acct = _mock_account()
+        order = _mock_order(account_id=acct.id, replaces="some-cert-id")
+        container = _container()
+        container.account_service.find_by_id.return_value = acct
+        container.order_service.create_renewal_order.return_value = (order, [uuid4()])
+        identifiers = [{"type": "dns", "value": "a.example.com"}]
+
+        jws_obj = self._jws(
+            acct,
+            {
+                "replaces": "some-cert-id",
+                "identifiers": identifiers,
+                "notAfter": "2030-01-01T00:00:00Z",
+                "profile": "short",
+            },
+        )
+
+        app = self._app(container)
+        p1, p2, p3, p4, p5 = _jws_patches(jws_obj)
+        with p1, p2, p3, p4, p5:
+            with app.test_client() as c:
+                resp = c.post("/new-order", data=b"{}", content_type="application/jose+json")
+        assert resp.status_code == 201
+        kwargs = container.order_service.create_renewal_order.call_args.kwargs
+        assert kwargs["identifiers"] == identifiers
+        assert kwargs["not_after"] == "2030-01-01T00:00:00Z"
+        assert kwargs["profile"] == "short"
+
     # -- missing identifiers ------------------------------------------------
 
     def test_missing_identifiers_returns_malformed(self):

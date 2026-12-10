@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from acmeeh.app.errors import (
+    ALREADY_REPLACED,
     MALFORMED,
     RATE_LIMITED,
     REJECTED_IDENTIFIER,
@@ -234,9 +235,10 @@ class OrderService:
         # Compute dedup hash
         id_hash = self._compute_hash(parsed)
 
-        # Parse optional timestamps
+        # Parse and validate the optional requested validity window
         nb = _parse_optional_datetime(not_before) if not_before else None
         na = _parse_optional_datetime(not_after) if not_after else None
+        _validate_requested_validity(nb, na)
 
         expires = datetime.now(UTC) + timedelta(
             seconds=self._order_settings.expiry_seconds,
@@ -492,6 +494,10 @@ class OrderService:
         account_id: UUID,
         replacing_cert_id: str,
         cert_repo: Any = None,  # noqa: ANN401
+        identifiers: list[dict[str, str]] | None = None,
+        not_before: str | None = None,
+        not_after: str | None = None,
+        profile: str | None = None,
     ) -> tuple[Order, list[UUID]]:
         """Create a renewal order replacing an existing certificate.
 
@@ -503,6 +509,12 @@ class OrderService:
             The ARI certID of the certificate being replaced.
         cert_repo:
             Certificate repository to look up the original certificate.
+        identifiers:
+            The identifiers requested by the client.  They may differ from
+            the replaced certificate's names (a renewal can add or drop
+            names).  Defaults to the replaced certificate's SAN values.
+        not_before, not_after, profile:
+            Same meaning as for :meth:`create_order`.
 
         Returns
         -------
@@ -533,8 +545,9 @@ class OrderService:
                 status=403,
             )
 
-        # Build identifiers from the original cert's SAN values
-        identifiers = _build_identifiers_from_sans(cert.san_values)
+        if not identifiers:
+            # Fall back to the original certificate's SAN values
+            identifiers = _build_identifiers_from_sans(cert.san_values)
 
         if not identifiers:
             raise AcmeProblem(
@@ -542,10 +555,25 @@ class OrderService:
                 "Original certificate has no SAN values to renew",
             )
 
-        # Create order with the same identifiers
+        # A certificate can only be replaced by one live order at a time,
+        # except for an idempotent retry of the very same request.
+        active = self._orders.find_active_replacing(replacing_cert_id)
+        if active is not None:
+            wanted = {(i.type.value, i.value.lower()) for i in self._parse_identifiers(identifiers)}
+            current = {(i.type.value, i.value.lower()) for i in active.identifiers}
+            if active.account_id != account_id or wanted != current:
+                raise AcmeProblem(
+                    ALREADY_REPLACED,
+                    "The certificate is already being replaced by another order",
+                    status=409,
+                )
+
         order, authz_ids = self.create_order(
             account_id=account_id,
             identifiers=identifiers,
+            not_before=not_before,
+            not_after=not_after,
+            profile=profile,
         )
 
         # Persist the replaces field so finalization can hand the replaced
@@ -910,12 +938,30 @@ def _build_identifiers_from_sans(
     return identifiers
 
 
-def _parse_optional_datetime(value: str) -> datetime | None:
-    """Parse an ISO 8601 datetime string, returning None on failure."""
+def _parse_optional_datetime(value: str) -> datetime:
+    """Parse an RFC 3339 timestamp; naive values are taken as UTC."""
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except (ValueError, TypeError) as err:
         raise AcmeProblem(
             MALFORMED,
             f"Invalid datetime format: '{value}'",
         ) from err
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+_NOT_BEFORE_SKEW = timedelta(minutes=5)
+_MIN_REQUESTED_VALIDITY = timedelta(days=1)
+
+
+def _validate_requested_validity(nb: datetime | None, na: datetime | None) -> None:
+    """Reject a requested validity window the CA cannot honour (RFC 8555 §7.4)."""
+    now = datetime.now(UTC)
+    if nb is not None and nb > now + _NOT_BEFORE_SKEW:
+        raise AcmeProblem(MALFORMED, "'notBefore' in the future is not supported")
+    if na is not None and na <= now:
+        raise AcmeProblem(MALFORMED, "'notAfter' must be in the future")
+    if nb is not None and na is not None and nb >= na:
+        raise AcmeProblem(MALFORMED, "'notBefore' must be earlier than 'notAfter'")
+    if na is not None and na - now < _MIN_REQUESTED_VALIDITY:
+        raise AcmeProblem(MALFORMED, "'notAfter' must be at least one day away")

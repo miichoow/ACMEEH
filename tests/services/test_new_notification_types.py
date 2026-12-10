@@ -50,6 +50,7 @@ def _mock_authz(
     authz.identifier_type = identifier_type
     authz.identifier_value = identifier_value
     authz.status = status
+    authz.expires = None
     return authz
 
 
@@ -80,6 +81,8 @@ def _mock_order(
     order.id = order_id or uuid4()
     order.account_id = account_id or uuid4()
     order.status = status
+    order.expires = None
+    order.not_after = None
     if identifiers is None:
         ident = MagicMock()
         ident.value = "example.com"

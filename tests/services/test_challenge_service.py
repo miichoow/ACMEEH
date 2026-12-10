@@ -284,6 +284,39 @@ class TestInitiateValidationTerminalStates:
         assert result is challenge
         challenge_repo.claim_for_processing.assert_not_called()
 
+    def test_expired_authorization_cannot_be_validated(
+        self,
+        service,
+        challenge_repo,
+        authz_repo,
+        jwk,
+    ):
+        """BUG-042: POSTing a challenge of an expired authorization is refused."""
+        from dataclasses import replace
+        from datetime import UTC, datetime, timedelta
+
+        from acmeeh.app.errors import AcmeProblem
+
+        account_id = uuid4()
+        authz_id = uuid4()
+        challenge = _make_challenge(authz_id=authz_id)
+        authz = replace(
+            _make_authz(authz_id=authz_id, account_id=account_id),
+            expires=datetime.now(UTC) - timedelta(minutes=1),
+        )
+        challenge_repo.find_by_id.return_value = challenge
+        authz_repo.find_by_id.return_value = authz
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.initiate_validation(challenge.id, account_id, jwk)
+
+        assert exc_info.value.status == 403
+        assert "expired" in exc_info.value.detail
+        authz_repo.transition_status.assert_called_once_with(
+            authz_id, AuthorizationStatus.PENDING, AuthorizationStatus.EXPIRED
+        )
+        challenge_repo.claim_for_processing.assert_not_called()
+
     def test_claim_fails_returns_current(
         self,
         service,
