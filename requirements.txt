@@ -16,5 +16,8 @@ psycopg-pool>=3.3.3,<4
 pyConfigKit>=1.1,<2
 PyPGKit>=1.0,<2
 
+# Bounded-time regular expressions for CSR profile patterns
+regex>=2024.5
+
 # Production server (Unix only)
 gunicorn>=22,<24; sys_platform != "win32"

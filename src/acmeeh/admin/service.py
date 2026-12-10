@@ -1563,9 +1563,8 @@ class AdminUserService:
         profile_data: dict[str, Any],
     ) -> None:
         """Validate profile_data structure and types."""
-        import re as _re  # noqa: PLC0415
-
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+        from acmeeh.core import safe_regex  # noqa: PLC0415
 
         if not isinstance(profile_data, dict):
             msg = "about:blank"
@@ -1591,12 +1590,19 @@ class AdminUserService:
                         status=400,
                     )
                 try:
-                    _re.compile(val)
-                except _re.error as exc:
+                    safe_regex.validate_pattern(val)
+                except safe_regex.error as exc:
                     msg = "about:blank"
                     raise AcmeProblem(  # noqa: B904
                         msg,
                         f"'{field}' is not a valid regex: {exc}",
+                        status=400,
+                    )
+                except safe_regex.PatternTimeoutError as exc:
+                    msg = "about:blank"
+                    raise AcmeProblem(  # noqa: B904
+                        msg,
+                        f"'{field}' is rejected: {exc}",
                         status=400,
                     )
 

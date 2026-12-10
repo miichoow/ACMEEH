@@ -1516,6 +1516,13 @@ class TestValidateProfileDataEdgeCases:
         assert exc_info.value.status == 400
         assert "regex" in exc_info.value.detail.lower()
 
+    @pytest.mark.parametrize("field", ["common_name_regex", "san_regex", "subject_regex"])
+    def test_catastrophic_regex_is_refused(self, field):
+        with pytest.raises(AcmeProblem) as exc_info:
+            AdminUserService._validate_profile_data({field: "(a|aa)+$"})
+        assert exc_info.value.status == 400
+        assert "catastrophic" in exc_info.value.detail
+
     def test_authorized_keys_non_numeric_value_raises_400(self):
         with pytest.raises(AcmeProblem) as exc_info:
             AdminUserService._validate_profile_data(

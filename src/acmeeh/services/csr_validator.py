@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import ExtendedKeyUsageOID, SignatureAlgorithmOID
 
 from acmeeh.app.errors import BAD_CSR, AcmeProblem
+from acmeeh.core import safe_regex
 
 log = logging.getLogger(__name__)
 
@@ -398,12 +398,12 @@ def _check_cn_constraints(
 
     cn_regex = profile_data.get("common_name_regex")
     if cn_regex is not None:
-        pat = re.compile(cn_regex)
         for cn in cn_values:
-            if not pat.fullmatch(cn):
-                violations.append(
-                    f"CN '{cn}' does not match required pattern '{cn_regex}'",
-                )
+            problem = _regex_violation(
+                cn_regex, cn, safe_regex.MAX_COMMON_NAME_LENGTH, f"CN '{cn[:80]}'"
+            )
+            if problem:
+                violations.append(problem)
 
 
 def _check_san_constraints(
@@ -452,12 +452,15 @@ def _check_san_constraints(
     # SAN value regex
     san_regex = profile_data.get("san_regex")
     if san_regex is not None:
-        pat = re.compile(san_regex)
         for san_type, san_val in san_pairs:
-            if not pat.fullmatch(san_val):
-                violations.append(
-                    f"SAN '{san_val}' ({san_type}) does not match required pattern '{san_regex}'",
-                )
+            problem = _regex_violation(
+                san_regex,
+                san_val,
+                safe_regex.MAX_SAN_LENGTH,
+                f"SAN '{san_val[:80]}' ({san_type})",
+            )
+            if problem:
+                violations.append(problem)
 
     # SAN types
     allowed_san_types = profile_data.get("san_types")
@@ -472,11 +475,34 @@ def _check_san_constraints(
     subject_regex = profile_data.get("subject_regex")
     if subject_regex is not None:
         subject_str = csr.subject.rfc4514_string()
-        pat = re.compile(subject_regex)
-        if not pat.fullmatch(subject_str):
-            violations.append(
-                f"Subject '{subject_str}' does not match required pattern '{subject_regex}'",
-            )
+        problem = _regex_violation(
+            subject_regex,
+            subject_str,
+            safe_regex.MAX_SUBJECT_LENGTH,
+            f"Subject '{subject_str[:80]}'",
+        )
+        if problem:
+            violations.append(problem)
+
+
+def _regex_violation(pattern: str, value: str, max_length: int, label: str) -> str | None:
+    """Match *value* against a profile pattern; return the violation, if any.
+
+    The input length is capped and the match has a timeout, so a hostile CSR
+    cannot make a pattern run away (a timeout counts as a violation).
+    """
+    if len(value) > max_length:
+        return f"{label} is longer than the {max_length} characters a pattern is applied to"
+    try:
+        if safe_regex.fullmatch(pattern, value):
+            return None
+    except safe_regex.PatternTimeoutError:
+        log.warning("CSR profile pattern '%s' timed out", pattern)
+        return f"{label} could not be checked against pattern '{pattern}' (evaluation timed out)"
+    except safe_regex.error:
+        log.warning("CSR profile pattern '%s' is invalid", pattern)
+        return f"{label} could not be checked: pattern '{pattern}' is invalid"
+    return f"{label} does not match required pattern '{pattern}'"
 
 
 def _check_wildcard_constraints(
