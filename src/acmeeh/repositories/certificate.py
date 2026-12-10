@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pypgkit import BaseRepository, Database
 
@@ -154,17 +154,24 @@ class CertificateRepository(BaseRepository[Certificate]):
         self,
         hosts: list[str],
         not_after_cutoff: datetime,
+        account_id: UUID | None = None,
     ) -> list[Certificate]:
-        """Find active certs whose SANs overlap with hosts and expire after cutoff."""
+        """Find active certs whose SANs overlap with hosts and expire after cutoff.
+
+        With *account_id* only that account's certificates are considered.
+        """
         db = Database.get_instance()
-        rows = db.fetch_all(
+        query = (
             "SELECT * FROM certificates "
             "WHERE san_values ?| %s "
             "  AND revoked_at IS NULL "
-            "  AND not_after_cert > %s",
-            (hosts, not_after_cutoff),
-            as_dict=True,
+            "  AND not_after_cert > %s"
         )
+        params: tuple[Any, ...] = (hosts, not_after_cutoff)
+        if account_id is not None:
+            query += " AND account_id = %s"
+            params = (*params, account_id)
+        rows = db.fetch_all(query, params, as_dict=True)
         return [self._row_to_entity(r) for r in rows]
 
     def search(

@@ -23,6 +23,8 @@ from acmeeh.app.errors import BAD_CSR, AcmeProblem
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from cryptography.hazmat.primitives.asymmetric.types import PublicKeyTypes
 
     from acmeeh.repositories.certificate import CertificateRepository
@@ -224,8 +226,12 @@ def validate_csr_against_profile(  # noqa: C901, PLR0912, PLR0915
     csr: x509.CertificateSigningRequest,
     profile_data: dict[str, Any],
     certificate_repo: CertificateRepository | None = None,
+    account_id: UUID | None = None,
 ) -> None:
     """Validate a CSR against a profile policy.
+
+    *account_id* scopes the renewal-window check to the requesting
+    account's own certificates.
 
     Raise :class:`AcmeProblem` with type ``badCSR`` if any violations
     are found.  All violations are collected and reported together.
@@ -267,6 +273,7 @@ def validate_csr_against_profile(  # noqa: C901, PLR0912, PLR0915
         san_pairs,
         certificate_repo,
         violations,
+        account_id,
     )
 
     if violations:
@@ -550,18 +557,24 @@ def _check_renewal_window(
     san_pairs: list[tuple[str, str]],
     certificate_repo: CertificateRepository | None,
     violations: list[str],
+    account_id: UUID | None = None,
 ) -> None:
-    """Check that renewal is permitted based on active certificate expiry."""
+    """Check that renewal is permitted based on active certificate expiry.
+
+    Host names are case-folded (stored SANs are lower case) and only the
+    requesting account's certificates count.
+    """
     renewal_days = profile_data.get("renewal_window_days", 0)
     if renewal_days <= 0 or certificate_repo is None:
         return
-    hosts = [v for t, v in san_pairs if t == "DNS_NAME"]
+    hosts = [v.lower().rstrip(".") for t, v in san_pairs if t == "DNS_NAME"]
     if not hosts:
         return
     cutoff = datetime.now(UTC) + timedelta(days=renewal_days)
     active = certificate_repo.find_valid_certs_for_hosts(
         hosts,
         cutoff,
+        account_id=account_id,
     )
     if active:
         violations.append(

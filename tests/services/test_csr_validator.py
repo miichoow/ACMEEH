@@ -127,7 +127,10 @@ class StubCertificateRepo:
     def find_by_public_key_fingerprint(self, fingerprint: str) -> list:
         return self._by_fingerprint.get(fingerprint, [])
 
-    def find_valid_certs_for_hosts(self, hosts: list[str], not_after_cutoff: datetime) -> list:
+    def find_valid_certs_for_hosts(
+        self, hosts: list[str], not_after_cutoff: datetime, account_id=None
+    ) -> list:
+        self.last_query = (hosts, account_id)
         return self._by_hosts
 
 
@@ -421,6 +424,17 @@ class TestRenewalWindow:
         repo.set_valid_certs_for_hosts([])
         profile = {"renewal_window_days": 30}
         validate_csr_against_profile(csr, profile, certificate_repo=repo)
+
+    def test_renewal_is_scoped_to_the_account_and_case_folded(self):
+        from uuid import uuid4
+
+        csr = _build_csr(sans=["Example.COM."])
+        repo = StubCertificateRepo()
+        account = uuid4()
+        validate_csr_against_profile(
+            csr, {"renewal_window_days": 30}, certificate_repo=repo, account_id=account
+        )
+        assert repo.last_query == (["example.com"], account)
 
     def test_renewal_no_check_when_zero(self):
         csr = _build_csr(sans=["example.com"])

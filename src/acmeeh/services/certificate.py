@@ -1035,6 +1035,7 @@ class CertificateService:
                 csr,
                 profile.profile_data,
                 certificate_repo=self._certs,
+                account_id=account_id,
             )
         except AcmeProblem:
             self._orders.transition_status(

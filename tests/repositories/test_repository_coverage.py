@@ -373,6 +373,18 @@ class TestCertificateRepository:
         repo = self._make_repo(db)
         result = repo.find_valid_certs_for_hosts(["example.com"], _utcnow())
         assert len(result) == 1
+        assert "account_id" not in db.fetch_all.call_args.args[0]
+
+    @patch("acmeeh.repositories.certificate.Database")
+    def test_find_valid_certs_for_hosts_scoped_to_account(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_all.return_value = []
+        repo = self._make_repo(db)
+        account = _uuid()
+        repo.find_valid_certs_for_hosts(["example.com"], _utcnow(), account_id=account)
+        query, params = db.fetch_all.call_args.args[:2]
+        assert "account_id = %s" in query
+        assert params[-1] == account
 
     @patch("acmeeh.repositories.certificate.Database")
     def test_search_no_filters(self, MockDB):
