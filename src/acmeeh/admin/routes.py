@@ -59,6 +59,14 @@ _USERNAME_BAD_RE = _re.compile(r"[\s\x00-\x1f\x7f]")
 _EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
+def _json_body() -> Any:  # noqa: ANN401
+    """Return the request's JSON body; a non-empty body must be a JSON object."""
+    data = request.get_json(silent=True)
+    if data and not isinstance(data, dict):
+        raise AcmeProblem("about:blank", "Request body must be a JSON object", status=400)
+    return data
+
+
 def _require_str(data: dict, field: str, *, max_length: int = 0) -> str:
     """Validate that a field is a string, optionally with max length."""
     val = data.get(field, "")
@@ -162,7 +170,7 @@ def _require_json_object() -> None:
     if request.method in ("POST", "PATCH", "PUT"):
         ct = request.content_type or ""
         if "json" in ct:
-            data = request.get_json(silent=True)
+            data = _json_body()
             if not isinstance(data, dict):
                 raise AcmeProblem(
                     "about:blank",
@@ -186,7 +194,7 @@ def _get_admin_service() -> AdminUserService:
 @admin_bp.route("/auth/login", methods=["POST"])
 def login() -> ResponseReturnValue:
     """Authenticate and return a bearer token."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -248,7 +256,7 @@ def list_users() -> ResponseReturnValue:
 @require_role("admin")
 def create_user() -> ResponseReturnValue:
     """Create a new admin user."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -310,7 +318,7 @@ def get_user(user_id: UUID) -> ResponseReturnValue:
 @require_role("admin")
 def update_user(user_id: UUID) -> ResponseReturnValue:
     """Update an admin user (enable/disable, role change)."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -498,7 +506,7 @@ def create_eab() -> ResponseReturnValue:
 
     Kid is provided, HMAC key is generated.
     """
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -695,7 +703,7 @@ def list_allowed_identifiers() -> ResponseReturnValue:
 @require_role("admin")
 def create_allowed_identifier() -> ResponseReturnValue:
     """Create a new allowed identifier."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -870,7 +878,7 @@ def list_csr_profiles() -> ResponseReturnValue:
 @require_role("admin")
 def create_csr_profile() -> ResponseReturnValue:
     """Create a new CSR profile."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -879,7 +887,7 @@ def create_csr_profile() -> ResponseReturnValue:
             status=400,
         )
 
-    name = data.get("name", "")
+    name = _require_str(data, "name", max_length=255)
     if not name:
         msg = "about:blank"
         raise AcmeProblem(
@@ -922,7 +930,7 @@ def validate_csr_profile(
     profile_id: UUID,
 ) -> ResponseReturnValue:
     """Dry-run validate a CSR against a profile without issuing."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -977,7 +985,7 @@ def update_csr_profile(
     profile_id: UUID,
 ) -> ResponseReturnValue:
     """Update a CSR profile (full replacement)."""
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -986,7 +994,7 @@ def update_csr_profile(
             status=400,
         )
 
-    name = data.get("name", "")
+    name = _require_str(data, "name", max_length=255)
     if not name:
         msg = "about:blank"
         raise AcmeProblem(
@@ -1171,7 +1179,7 @@ def retry_notifications() -> ResponseReturnValue:
 @require_role("admin")
 def purge_notifications() -> ResponseReturnValue:
     """Purge old sent notifications."""
-    data = request.get_json(silent=True) or {}
+    data = _json_body() or {}
     days = data.get("days", 30)
     if not isinstance(days, int) or days < 1:
         msg = "about:blank"
@@ -1410,7 +1418,7 @@ def get_certificate_by_fingerprint(
 @require_role("admin")
 def export_audit_log() -> ResponseReturnValue:
     """Export audit log as NDJSON."""
-    data = request.get_json(silent=True) or {}
+    data = _json_body() or {}
     filters = {}
     for key in ("action", "user_id", "since", "until"):
         if key in data:
@@ -1468,7 +1476,7 @@ def set_maintenance_mode() -> ResponseReturnValue:
 
     Body: ``{"enabled": true}`` or ``{"enabled": false}``.
     """
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data or "enabled" not in data:
         msg = "about:blank"
         raise AcmeProblem(
@@ -1555,7 +1563,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
     must repeat the matching count in ``confirm_count`` (run a dry run
     first to obtain it).
     """
-    data = request.get_json(silent=True)
+    data = _json_body()
     if not data or "filter" not in data:
         msg = "about:blank"
         raise AcmeProblem(

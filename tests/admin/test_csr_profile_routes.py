@@ -471,3 +471,35 @@ class TestGetAccountCsrProfile:
             headers=_auth_header(auditor),
         )
         assert resp.status_code == 200
+
+
+class TestJsonShapeGuards:
+    """BUG-019: wrong JSON types are a 400, never a 500."""
+
+    @pytest.mark.parametrize("body", [[1, 2], "text", 5])
+    @pytest.mark.parametrize("method", ["post", "put"])
+    def test_non_object_body(self, client, admin_service, body, method):
+        admin = admin_service.add_user(username="admin", role=AdminRole.ADMIN)
+        url = "/api/csr-profiles" if method == "post" else f"/api/csr-profiles/{uuid4()}"
+        resp = getattr(client, method)(url, headers=_auth_header(admin), json=body)
+        assert resp.status_code == 400
+
+    @pytest.mark.parametrize("name", [123, ["a"], {"x": 1}, True])
+    def test_name_must_be_a_string(self, client, admin_service, name):
+        admin = admin_service.add_user(username="admin", role=AdminRole.ADMIN)
+        resp = client.post(
+            "/api/csr-profiles",
+            headers=_auth_header(admin),
+            json={"name": name, "profile_data": {}},
+        )
+        assert resp.status_code == 400
+        assert "'name' must be a string" in resp.get_json()["detail"]
+
+    def test_name_length_is_capped(self, client, admin_service):
+        admin = admin_service.add_user(username="admin", role=AdminRole.ADMIN)
+        resp = client.post(
+            "/api/csr-profiles",
+            headers=_auth_header(admin),
+            json={"name": "x" * 256, "profile_data": {}},
+        )
+        assert resp.status_code == 400
