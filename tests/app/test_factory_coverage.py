@@ -12,7 +12,6 @@ Covers:
 
 from __future__ import annotations
 
-import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -402,267 +401,54 @@ def reload_app():
 
 
 class TestConfigHotReload:
-    """Cover the _check_config_reload before_request handler."""
+    """The _check_config_reload before_request hook delegates to ``reload_app_config``."""
 
     def test_no_reload_when_flag_not_set(self, reload_app):
-        """Normal request when reload_requested is False -- early return."""
         app, mock_config, _ = reload_app
         sc = app.extensions["shutdown_coordinator"]
         assert not sc.reload_requested  # default
 
-        with app.test_client() as client:
-            resp = client.get("/livez")
+        with patch("acmeeh.app.reload.reload_app_config") as reload_cfg:
+            with app.test_client() as client:
+                resp = client.get("/livez")
 
         assert resp.status_code == 200
-        mock_config.reload_settings.assert_not_called()
+        reload_cfg.assert_not_called()
 
-    def test_reload_logging_level_changed(self, reload_app):
-        """Changing logging.level triggers reload and updates root logger."""
-        app, mock_config, current_settings = reload_app
+    def test_reload_requested_runs_the_reload_once_and_consumes_the_flag(self, reload_app):
+        app, _, _ = reload_app
         sc = app.extensions["shutdown_coordinator"]
-
-        # Prepare new_settings with a different logging level
-        new_settings = MagicMock()
-        new_settings.logging.level = "DEBUG"
-        current_settings.logging.level = "INFO"
-        # Keep other sections identical (use same mock objects)
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
-        # Trigger reload
         sc._reload_flag.set()
 
-        with app.test_client() as client:
-            client.get("/livez")
+        with patch("acmeeh.app.reload.reload_app_config", return_value=([], [])) as reload_cfg:
+            with app.test_client() as client:
+                client.get("/livez")
+                client.get("/livez")
 
-        mock_config.reload_settings.assert_called_once()
-        # After reload, the settings should have been swapped
-        assert app.config["ACMEEH_SETTINGS"] is new_settings
-        # Flag should be consumed
+        reload_cfg.assert_called_once_with(app)
         assert not sc.reload_requested
 
-    def test_reload_rate_limits_changed(self, reload_app):
-        app, mock_config, current_settings = reload_app
+    def test_reload_exception_is_logged_and_swallowed(self, reload_app):
+        app, _, _ = reload_app
         sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = current_settings.logging.level
-        # rate_limits differ by using a distinct MagicMock
-        new_settings.security.rate_limits = MagicMock()
-        current_settings.security.rate_limits = MagicMock()
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
         sc._reload_flag.set()
 
-        with app.test_client() as client:
-            client.get("/livez")
-
-        assert app.config["ACMEEH_SETTINGS"] is new_settings
-        assert not sc.reload_requested
-
-    def test_reload_notifications_changed(self, reload_app):
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = current_settings.logging.level
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        # notifications differ
-        new_settings.notifications = MagicMock()
-        current_settings.notifications = MagicMock()
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        assert app.config["ACMEEH_SETTINGS"] is new_settings
-        assert not sc.reload_requested
-
-    def test_reload_metrics_enabled_changed(self, reload_app):
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = current_settings.logging.level
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        # metrics.enabled differs
-        new_settings.metrics.enabled = True
-        current_settings.metrics.enabled = False
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        assert app.config["ACMEEH_SETTINGS"] is new_settings
-        assert not sc.reload_requested
-
-    def test_reload_all_sections_changed(self, reload_app):
-        """All four reloadable sections change at once."""
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = "DEBUG"
-        current_settings.logging.level = "WARNING"
-        new_settings.security.rate_limits = MagicMock()
-        current_settings.security.rate_limits = MagicMock()
-        new_settings.notifications = MagicMock()
-        current_settings.notifications = MagicMock()
-        new_settings.metrics.enabled = True
-        current_settings.metrics.enabled = False
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        assert app.config["ACMEEH_SETTINGS"] is new_settings
-
-    def test_reload_no_changes_detected(self, reload_app):
-        """When reloaded settings are identical, settings are NOT swapped."""
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        # Return a new_settings that equals current in every reloadable field
-        new_settings = MagicMock()
-        new_settings.logging.level = current_settings.logging.level
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        # Settings should NOT have been swapped
-        assert app.config["ACMEEH_SETTINGS"] is current_settings
-        assert not sc.reload_requested
-
-    def test_reload_exception_in_reload_settings(self, reload_app):
-        """When reload_settings() raises, the error is logged and swallowed."""
-        app, mock_config, _ = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        mock_config.reload_settings.side_effect = RuntimeError("YAML parse error")
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            resp = client.get("/livez")
-
-        # The request should still succeed (error caught)
-        assert resp.status_code == 200
-        # Flag should be consumed even on error (finally block)
-        assert not sc.reload_requested
-
-    def test_reload_config_is_none(self, reload_app):
-        """When ACMEEH_CONFIG is None, reload returns early after consuming."""
-        app, mock_config, _ = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        # Remove the config from the app
-        app.config["ACMEEH_CONFIG"] = None
-
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            resp = client.get("/livez")
+        with patch(
+            "acmeeh.app.reload.reload_app_config", side_effect=RuntimeError("YAML parse error")
+        ):
+            with app.test_client() as client:
+                resp = client.get("/livez")
 
         assert resp.status_code == 200
-        mock_config.reload_settings.assert_not_called()
-        assert not sc.reload_requested
+        assert not sc.reload_requested  # consumed even on error
 
     def test_reload_shutdown_coordinator_missing(self, reload_app):
-        """When shutdown_coordinator extension is missing, early return."""
-        app, mock_config, _ = reload_app
-
-        # Remove the coordinator entirely
+        app, _, _ = reload_app
         del app.extensions["shutdown_coordinator"]
 
-        with app.test_client() as client:
-            resp = client.get("/livez")
+        with patch("acmeeh.app.reload.reload_app_config") as reload_cfg:
+            with app.test_client() as client:
+                resp = client.get("/livez")
 
         assert resp.status_code == 200
-        mock_config.reload_settings.assert_not_called()
-
-    def test_reload_flag_consumed_after_successful_reload(self, reload_app):
-        """Verify the finally block always runs consume_reload."""
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = "DEBUG"
-        current_settings.logging.level = "INFO"
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-        assert sc.reload_requested
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        assert not sc.reload_requested
-
-    def test_reload_sets_root_logger_level(self, reload_app):
-        """Verify that the root logger level is actually updated."""
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        new_settings = MagicMock()
-        new_settings.logging.level = "DEBUG"
-        current_settings.logging.level = "INFO"
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-
-        sc._reload_flag.set()
-
-        original_level = logging.getLogger().level
-
-        with app.test_client() as client:
-            client.get("/livez")
-
-        try:
-            # The root logger should now be set to DEBUG
-            assert logging.getLogger().level == logging.DEBUG
-        finally:
-            # Restore original level to avoid polluting other tests
-            logging.getLogger().setLevel(original_level)
-
-    def test_subsequent_requests_do_not_trigger_reload(self, reload_app):
-        """After the flag is consumed, the next request does NOT reload."""
-        app, mock_config, current_settings = reload_app
-        sc = app.extensions["shutdown_coordinator"]
-
-        # First: trigger a reload
-        new_settings = MagicMock()
-        new_settings.logging.level = current_settings.logging.level
-        new_settings.security.rate_limits = current_settings.security.rate_limits
-        new_settings.notifications = current_settings.notifications
-        new_settings.metrics.enabled = current_settings.metrics.enabled
-        mock_config.reload_settings.return_value = new_settings
-        sc._reload_flag.set()
-
-        with app.test_client() as client:
-            client.get("/livez")  # consumes flag
-            mock_config.reload_settings.reset_mock()
-            client.get("/livez")  # second request -- no reload expected
-
-        mock_config.reload_settings.assert_not_called()
+        reload_cfg.assert_not_called()

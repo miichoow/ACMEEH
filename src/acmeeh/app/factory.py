@@ -420,44 +420,9 @@ def create_app(  # noqa: C901, PLR0915
             return
 
         try:
-            cfg = app.config.get("ACMEEH_CONFIG")
-            if cfg is None:
-                sc.consume_reload()
-                return
+            from acmeeh.app.reload import reload_app_config  # noqa: PLC0415
 
-            new_settings = cfg.reload_settings()
-            current = app.config["ACMEEH_SETTINGS"]
-            reloaded = []
-
-            # Only reload safe sections: logging level, rate_limits,
-            # notifications, metrics toggle
-            if new_settings.logging.level != current.logging.level:
-                import logging as _logging  # noqa: PLC0415
-
-                _logging.getLogger().setLevel(new_settings.logging.level)
-                reloaded.append(f"logging.level={new_settings.logging.level}")
-
-            if new_settings.security.rate_limits != current.security.rate_limits:
-                reloaded.append("security.rate_limits")
-
-            if new_settings.notifications != current.notifications:
-                reloaded.append("notifications")
-
-            if new_settings.metrics.enabled != current.metrics.enabled:
-                reloaded.append(
-                    f"metrics.enabled={new_settings.metrics.enabled}",
-                )
-
-            if reloaded:
-                app.config["ACMEEH_SETTINGS"] = new_settings
-                log.info(
-                    "Config hot-reloaded sections: %s",
-                    ", ".join(reloaded),
-                )
-            else:
-                log.info(
-                    "Config reload requested but no safe-to-reload changes detected",
-                )
+            reload_app_config(app)
         except Exception:
             log.exception("Config hot-reload failed")
         finally:

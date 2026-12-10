@@ -100,6 +100,29 @@ def run_gunicorn(app: Flask, settings: ServerSettings) -> None:
         stop_workers(flask_app)
         close_pool()
 
+    def _on_reload(server) -> None:  # noqa: ANN001, ARG001
+        """``kill -HUP <master>``: re-read the config before workers are recycled.
+
+        gunicorn calls this in the master, then re-forks the workers from it,
+        so the safe changes applied here reach every new worker.
+        """
+        from acmeeh.app.reload import reload_app_config  # noqa: PLC0415
+
+        try:
+            reload_app_config(flask_app)
+        except Exception:
+            log.exception("Config reload failed; keeping the running configuration")
+
+    def _post_worker_init(worker) -> None:  # noqa: ANN001, ARG001
+        """Let ``kill -HUP <worker>`` flag a reload instead of killing the worker.
+
+        gunicorn installs its own signal handlers after ``post_fork``; this hook
+        runs afterwards, so the ACMEEH handler is the one that stays.
+        """
+        coordinator = flask_app.extensions.get("shutdown_coordinator")
+        if coordinator is not None:
+            coordinator.register_reload_signal()
+
     class _App(BaseApplication):
         def __init__(self, flask_app: Flask, server: ServerSettings) -> None:
             self.application = flask_app
@@ -127,6 +150,8 @@ def run_gunicorn(app: Flask, settings: ServerSettings) -> None:
             # Start background workers after fork so threads survive
             self.cfg.set("post_fork", _post_fork)
             self.cfg.set("worker_exit", _worker_exit)
+            self.cfg.set("on_reload", _on_reload)
+            self.cfg.set("post_worker_init", _post_worker_init)
 
         def load(self) -> Flask:
             return self.application

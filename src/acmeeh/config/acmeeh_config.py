@@ -195,6 +195,9 @@ class AcmeehConfig(ConfigKit):
             schema_file=_SCHEMA_PATH,
         )
 
+        # Remember where the settings came from so SIGHUP reloads can re-read it.
+        self._source_path = str(Path(config_file).resolve())
+
         # Now materialise the typed settings tree from the resolved data.
         self._settings: AcmeehSettings = build_settings(self.data)  # noqa: SLF001
         _instance = self
@@ -645,7 +648,7 @@ class AcmeehConfig(ConfigKit):
 
         import yaml  # noqa: PLC0415
 
-        source_file = self.data.get("_source", "")
+        source_file = self.data.get("_source", "") or getattr(self, "_source_path", "")
         if not source_file:
             msg = "Cannot reload: no source file recorded"
             raise RuntimeError(msg)
@@ -668,5 +671,5 @@ class AcmeehConfig(ConfigKit):
 
     def __repr__(self) -> str:
         """Return a developer-friendly representation."""
-        source = self.data.get("_source", "?")
+        source = self.data.get("_source", "") or getattr(self, "_source_path", "?")
         return f"<AcmeehConfig config_file={source}>"

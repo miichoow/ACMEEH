@@ -1133,8 +1133,9 @@ class TestConfigReload:
     """Lines 574-575, 581: reload_settings method."""
 
     def test_reload_without_source_raises(self, tmp_path):
-        """Reload without _source recorded should raise RuntimeError."""
+        """Reload without any recorded source should raise RuntimeError."""
         config = _make_config(tmp_path)
+        config._source_path = ""
         with pytest.raises(RuntimeError, match="Cannot reload"):
             config.reload_settings()
 
@@ -1142,8 +1143,7 @@ class TestConfigReload:
         """Reload from a YAML config file returns fresh settings."""
         path = _write_config(tmp_path)
         config = AcmeehConfig(config_file=path, schema_file=_SCHEMA_PATH)
-        # Manually set _source so reload can find the file
-        config._data["_source"] = str(path)
+        # The source path is recorded when the configuration is loaded
         settings = config.reload_settings()
         assert settings.server.external_url == "https://acme.example.com"
 
@@ -1164,7 +1164,5 @@ class TestConfigReload:
         json_path = tmp_path / "config.json"
         json_path.write_text(_json.dumps(cfg), encoding="utf-8")
         config = AcmeehConfig(config_file=json_path, schema_file=_SCHEMA_PATH)
-        # Manually set _source to the JSON path
-        config._data["_source"] = str(json_path)
         settings = config.reload_settings()
         assert settings.server.external_url == "https://acme.example.com"

@@ -232,6 +232,33 @@ class TestRunGunicornSuccess:
         assert [c[0] for c in calls.mock_calls] == ["stop_workers", "close_pool"]
         calls.stop_workers.assert_called_once_with(app)
 
+    def test_on_reload_hook_reloads_the_config_in_the_master(self):
+        """``kill -HUP <master>`` re-reads the config before workers are recycled."""
+        app = MagicMock()
+        hooks = self._gunicorn_hooks(app)
+        with patch("acmeeh.app.reload.reload_app_config") as reload_cfg:
+            hooks["on_reload"](MagicMock())
+        reload_cfg.assert_called_once_with(app)
+
+    def test_on_reload_failure_keeps_the_master_running(self):
+        hooks = self._gunicorn_hooks(MagicMock())
+        with patch("acmeeh.app.reload.reload_app_config", side_effect=RuntimeError("bad yaml")):
+            hooks["on_reload"](MagicMock())  # must not raise
+
+    def test_post_worker_init_registers_the_reload_signal(self):
+        """``kill -HUP <worker>`` flags a reload instead of killing the worker."""
+        app = MagicMock()
+        hooks = self._gunicorn_hooks(app)
+        hooks["post_worker_init"](MagicMock())
+        app.extensions.get.assert_called_with("shutdown_coordinator")
+        app.extensions.get.return_value.register_reload_signal.assert_called_once()
+
+    def test_post_worker_init_without_coordinator(self):
+        app = MagicMock()
+        app.extensions.get.return_value = None
+        hooks = self._gunicorn_hooks(app)
+        hooks["post_worker_init"](MagicMock())  # must not raise
+
     def _gunicorn_hooks(self, app):
         """Run ``run_gunicorn`` against the fake gunicorn; return the cfg it set."""
         FakeBase = self._make_fake_base_application()
