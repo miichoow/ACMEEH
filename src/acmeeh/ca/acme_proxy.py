@@ -21,6 +21,8 @@ from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
 from acmeeh.ca.upstream_handlers import load_upstream_handler
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from cryptography import x509
 
     from acmeeh.config.settings import CAProfileSettings, CASettings
@@ -121,11 +123,7 @@ class AcmeProxyBackend(CABackend):
         self._acmeow_revocation_reason = AcmeowRevocationReason
         self._challenge_type = ChallengeType(self._proxy.challenge_type)
 
-        try:
-            self._init_acme_client(AcmeClient, storage)
-        except Exception as exc:  # noqa: BLE001
-            msg = f"Failed to initialise ACMEOW client: {exc}"
-            raise CAError(msg, retryable=True) from exc
+        self._init_client_bounded(AcmeClient, storage)
 
         try:
             self._check_upstream_profile()
@@ -134,6 +132,35 @@ class AcmeProxyBackend(CABackend):
             # and a later startup_check() re-validates.
             self._client = None
             raise
+
+    def _init_client_bounded(self, acme_client_cls: type, storage: Path) -> None:
+        """Run the client initialisation with ``startup_timeout_seconds`` as a deadline.
+
+        An unreachable upstream directory would otherwise block startup for as
+        long as the (long) request timeout; fail fast with a clear message.
+        """
+        outcome: dict[str, BaseException] = {}
+
+        def _target() -> None:
+            try:
+                self._init_acme_client(acme_client_cls, storage)
+            except BaseException as exc:  # noqa: BLE001
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=_target, name="acme-proxy-startup", daemon=True)
+        worker.start()
+        worker.join(self._proxy.startup_timeout_seconds)
+        if worker.is_alive():
+            self._client = None
+            msg = (
+                f"Upstream ACME directory {self._proxy.directory_url} did not answer within "
+                f"{self._proxy.startup_timeout_seconds}s"
+            )
+            raise CAError(msg, retryable=True)
+        if "error" in outcome:
+            self._client = None
+            msg = f"Failed to initialise ACMEOW client: {outcome['error']}"
+            raise CAError(msg, retryable=True) from outcome["error"]
 
     def _check_upstream_profile(self) -> None:
         """Ensure the configured upstream profile is offered by the CA.
@@ -204,6 +231,9 @@ class AcmeProxyBackend(CABackend):
         if self._proxy.proxy_url:
             client_kwargs["proxy_url"] = self._proxy.proxy_url
         if not self._proxy.verify_ssl:
+            log.warning(
+                "ACME proxy: TLS verification of the upstream CA is DISABLED (verify_ssl: false)",
+            )
             client_kwargs["verify_ssl"] = False  # noqa: FBT003
             try:
                 import urllib3  # noqa: PLC0415
@@ -292,10 +322,12 @@ class AcmeProxyBackend(CABackend):
 
         with self._lock:
             try:
-                cert_pem = self._execute_upstream_flow(
-                    identifiers,
-                    csr_der,
-                    replaces=replaces,
+                cert_pem = self._with_account_recovery(
+                    lambda: self._execute_upstream_flow(
+                        identifiers,
+                        csr_der,
+                        replaces=replaces,
+                    ),
                 )
             except CAError:
                 raise
@@ -324,6 +356,24 @@ class AcmeProxyBackend(CABackend):
 
         # Parse the leaf certificate to extract metadata
         return self._parse_issued_cert(cert_pem)
+
+    def _with_account_recovery(self, operation: Callable[[], Any]) -> Any:  # noqa: ANN401
+        """Run *operation*; if the upstream forgot our account, register again and retry once.
+
+        An upstream that lost its state (or a storage directory copied between
+        environments) answers ``accountDoesNotExist`` for every request; the
+        stored account key is simply registered again.
+        """
+        try:
+            return operation()
+        except Exception as exc:
+            if not _is_account_missing(exc):
+                raise
+            log.warning(
+                "ACME proxy: upstream no longer knows our account; registering it again",
+            )
+            self._client.create_account()
+            return operation()
 
     def _execute_upstream_flow(
         self,
@@ -460,10 +510,12 @@ class AcmeProxyBackend(CABackend):
             raise CAError(msg, retryable=True)
 
         try:
-            self._revoke_upstream(
-                serial_number,
-                certificate_pem,
-                reason,
+            self._with_account_recovery(
+                lambda: self._revoke_upstream(
+                    serial_number,
+                    certificate_pem,
+                    reason,
+                ),
             )
         except Exception as exc:
             if "alreadyrevoked" in str(exc).lower().replace(" ", ""):
@@ -607,6 +659,11 @@ def _is_replaces_rejection(exc: Exception) -> bool:
             and status != _HTTP_TOO_MANY_REQUESTS
         )
     return False
+
+
+def _is_account_missing(exc: Exception) -> bool:
+    """Whether *exc* is the upstream's ``accountDoesNotExist`` problem."""
+    return "accountdoesnotexist" in str(exc).lower().replace(" ", "")
 
 
 def _is_retryable(exc: Exception) -> bool:

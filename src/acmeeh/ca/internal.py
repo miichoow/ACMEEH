@@ -116,6 +116,15 @@ class InternalCABackend(CABackend):
         # Load root private key
         self._load_root_key(internal.root_key_path)
 
+        # The key must be the one of the certificate: otherwise every issued
+        # certificate would carry a signature that does not verify.
+        try:
+            self._check_key_matches_certificate()
+        except CAError:
+            self._root_cert = None
+            self._root_key = None
+            raise
+
         # Check file permissions on private key
         self._check_key_permissions(internal.root_key_path)
 
@@ -200,6 +209,22 @@ class InternalCABackend(CABackend):
                     "-provparam ml-dsa.output_formats=seed-only"
                 )
             raise CAError(msg) from exc
+
+    def _check_key_matches_certificate(self) -> None:
+        """Raise :class:`CAError` unless the loaded key belongs to the loaded certificate."""
+        spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        try:
+            key_public = self._root_key.public_key().public_bytes(*spki)  # type: ignore[union-attr]
+            cert_public = self._root_cert.public_key().public_bytes(*spki)  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001
+            log.debug("Cannot compare the CA key with its certificate", exc_info=True)
+            return
+        if key_public != cert_public:
+            msg = (
+                "ca.internal.root_key_path does not match ca.internal.root_cert_path: "
+                "the private key is not the key of the CA certificate"
+            )
+            raise CAError(msg)
 
     @staticmethod
     def _check_key_permissions(key_path: str | None) -> None:

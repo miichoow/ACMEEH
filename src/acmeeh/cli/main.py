@@ -158,6 +158,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.validate_only:
         _print_settings_summary(config)
+        _validate_ca_offline(config)
         sys.exit(0)
 
     # -- dispatch subcommand ---
@@ -187,6 +188,20 @@ def main(argv: list[str] | None = None) -> None:
         # Default: serve (backward compatible — no subcommand = serve)
         _print_settings_summary(config)
         _run_serve(config, args)
+
+
+def _validate_ca_offline(config) -> None:
+    """Run the checks of the internal CA that need no network: files readable, key matches."""
+    if config.settings.ca.backend != "internal":
+        return
+    from acmeeh.ca.base import CAError  # noqa: PLC0415
+    from acmeeh.ca.internal import InternalCABackend  # noqa: PLC0415
+
+    try:
+        InternalCABackend(config.settings.ca).startup_check()
+    except CAError as exc:
+        _print_error(f"CA configuration is invalid: {exc.detail}")
+        sys.exit(1)
 
 
 def _run_serve(config, args) -> None:

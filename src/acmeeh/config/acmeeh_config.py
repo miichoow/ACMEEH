@@ -16,11 +16,13 @@ Lifecycle::
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from configkit import ConfigKit, ConfigKitMeta
 
@@ -253,8 +255,28 @@ class AcmeehConfig(ConfigKit):
                 f"server.external_url must not end with '/' (got '{ext_url}')",
             )
 
+        if ext_url and not ext_url.startswith("https://"):
+            host = (urlparse(ext_url).hostname or "").lower()
+            if host not in ("localhost", "127.0.0.1", "::1"):
+                errors.append(
+                    f"server.external_url must use https (got '{ext_url}'): ACME clients "
+                    "refuse a plain-http directory",
+                )
+        for entry in proxy.get("trusted_proxies") or []:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                errors.append(f"proxy.trusted_proxies: '{entry}' is not an IP address or CIDR")
+
         # -- CA --
         ca_backend = ca.get("backend", "internal")
+        from acmeeh.ca.registry import _BUILTIN_BACKENDS  # noqa: PLC0415
+
+        if ca_backend not in _BUILTIN_BACKENDS and not str(ca_backend).startswith("ext:"):
+            errors.append(
+                f"ca.backend '{ca_backend}' is unknown; use one of "
+                f"{sorted(_BUILTIN_BACKENDS)} or 'ext:package.module.Class'",
+            )
         if ca_backend == "internal":
             internal = ca.get("internal") or {}
             if not internal.get("root_cert_path"):
@@ -279,6 +301,33 @@ class AcmeehConfig(ConfigKit):
                 errors.append(
                     "ca.acme_proxy.challenge_handler is required when ca.backend is 'acme_proxy'",
                 )
+            handler_types = {
+                "callback_dns": "dns-01",
+                "file_http": "http-01",
+                "callback_http": "http-01",
+            }
+            handler = proxy_ca.get("challenge_handler")
+            wanted_type = proxy_ca.get("challenge_type", "dns-01")
+            if handler in handler_types and handler_types[handler] != wanted_type:
+                errors.append(
+                    f"ca.acme_proxy.challenge_handler '{handler}' solves "
+                    f"{handler_types[handler]} challenges but ca.acme_proxy.challenge_type "
+                    f"is '{wanted_type}'",
+                )
+            if proxy_ca.get("verify_ssl") is False:
+                warnings.append(
+                    "ca.acme_proxy.verify_ssl is false — the upstream CA certificate "
+                    "is not verified",
+                )
+        elif ca_backend == "external":
+            external = ca.get("external") or {}
+            for key in ("sign_url", "revoke_url"):
+                url = external.get(key) or ""
+                if url.startswith("http://") and not external.get("allow_insecure_http"):
+                    errors.append(
+                        f"ca.external.{key} uses plain http (the CA credentials would be "
+                        "sent in clear); use https or set ca.external.allow_insecure_http",
+                    )
         elif ca_backend == "hsm":
             hsm = ca.get("hsm") or {}
             if not hsm.get("pkcs11_library"):

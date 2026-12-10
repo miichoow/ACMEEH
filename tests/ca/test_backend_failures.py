@@ -20,7 +20,7 @@ from acmeeh.core.types import (
     OrderStatus,
 )
 from acmeeh.models.order import Identifier, Order
-from acmeeh.services.certificate import CertificateService
+from acmeeh.services.certificate import _CLIENT_SIGNING_ERROR, CertificateService
 
 
 def _make_ready_order(order_id=None, account_id=None):
@@ -140,7 +140,7 @@ class TestCABackendTransientFailure:
             OrderStatus.INVALID,
             error={
                 "type": "urn:ietf:params:acme:error:serverInternal",
-                "detail": "Certificate signing failed: Connection timeout to upstream CA",
+                "detail": _CLIENT_SIGNING_ERROR,
             },
         )
 
@@ -163,13 +163,14 @@ class TestCABackendTransientFailure:
 
         # Upstream internals are not leaked in the HTTP response ...
         assert "PKCS#11" not in exc_info.value.detail
-        # ... but the detail is kept on the invalidated order.
+        # ... also not on the invalidated order the client can read (BUG-031).
         error = next(
             c.kwargs["error"]
             for c in order_repo.transition_status.call_args_list
             if c.kwargs.get("error")
         )
-        assert "PKCS#11 session expired on slot 3" in error["detail"]
+        assert error["detail"] == _CLIENT_SIGNING_ERROR
+        assert "PKCS#11" not in error["detail"]
 
 
 class TestCABackendPermanentFailure:
@@ -197,7 +198,7 @@ class TestCABackendPermanentFailure:
             OrderStatus.INVALID,
             error={
                 "type": "urn:ietf:params:acme:error:serverInternal",
-                "detail": "Certificate signing failed: Policy violation: requested key usage not allowed",
+                "detail": _CLIENT_SIGNING_ERROR,
             },
         )
 

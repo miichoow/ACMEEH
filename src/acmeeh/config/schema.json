@@ -319,6 +319,7 @@
           "properties": {
             "sign_url":         { "type": "string", "default": "" },
             "revoke_url":       { "type": "string", "default": "" },
+            "allow_insecure_http": { "type": "boolean", "default": false },
             "auth_header":      { "type": "string", "default": "Authorization" },
             "auth_value":       { "type": "string", "default": "" },
             "ca_cert_path":     { "type": ["string", "null"], "default": null },
@@ -346,7 +347,8 @@
             "timeout_seconds":          { "$ref": "#/$defs/positive_integer", "default": 300 },
             "max_retries":              { "$ref": "#/$defs/non_negative_integer", "default": 5 },
             "order_ready_timeout":      { "$ref": "#/$defs/positive_integer", "default": 30 },
-            "upstream_profile":         { "type": ["string", "null"], "default": null }
+            "upstream_profile":         { "type": ["string", "null"], "default": null },
+            "startup_timeout_seconds":  { "$ref": "#/$defs/positive_integer", "default": 60 }
           }
         },
         "hsm": {

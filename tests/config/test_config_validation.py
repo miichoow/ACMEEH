@@ -385,6 +385,126 @@ class TestDnsConfiguration:
         _make_config(tmp_path, {"challenges": {"dns01": {"require_authoritative": True}}})
 
 
+class TestCaAndUrlValidation:
+    """Static checks that used to be accepted silently (BUG-040, BUG-049)."""
+
+    def test_unknown_backend_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigValidationError, match="ca.backend 'nonsense' is unknown"):
+            _make_config(tmp_path, {"ca": {"backend": "nonsense"}})
+
+    def test_ext_backend_prefix_is_accepted(self, tmp_path):
+        _make_config(tmp_path, {"ca": {"backend": "ext:my.module.Backend"}})
+
+    def test_http_external_url_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigValidationError, match="must use https"):
+            _make_config(tmp_path, {"server": {"external_url": "http://acme.example.com"}})
+
+    @pytest.mark.parametrize("host", ["localhost:8080", "127.0.0.1", "[::1]:8080"])
+    def test_http_loopback_is_allowed_for_development(self, tmp_path, host):
+        _make_config(tmp_path, {"server": {"external_url": f"http://{host}"}})
+
+    def test_invalid_trusted_proxy_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigValidationError, match="not-a-cidr"):
+            _make_config(
+                tmp_path,
+                {"proxy": {"enabled": True, "trusted_proxies": ["10.0.0.0/8", "not-a-cidr"]}},
+            )
+
+    def test_valid_trusted_proxies(self, tmp_path):
+        _make_config(
+            tmp_path,
+            {
+                "proxy": {
+                    "enabled": True,
+                    "trusted_proxies": ["10.0.0.0/8", "2001:db8::/32", "1.2.3.4"],
+                }
+            },
+        )
+
+    @pytest.mark.parametrize("key", ["sign_url", "revoke_url"])
+    def test_plain_http_external_ca_is_rejected(self, tmp_path, key):
+        with pytest.raises(ConfigValidationError, match="plain http"):
+            _make_config(
+                tmp_path,
+                {
+                    "ca": {
+                        "backend": "external",
+                        "external": {"sign_url": "https://ca/sign", key: "http://ca/x"},
+                    }
+                },
+            )
+
+    def test_plain_http_external_ca_can_be_allowed_explicitly(self, tmp_path):
+        _make_config(
+            tmp_path,
+            {
+                "ca": {
+                    "backend": "external",
+                    "external": {"sign_url": "http://ca/sign", "allow_insecure_http": True},
+                }
+            },
+        )
+
+    @pytest.mark.parametrize(
+        ("handler", "challenge_type"),
+        [("callback_dns", "http-01"), ("file_http", "dns-01"), ("callback_http", "dns-01")],
+    )
+    def test_incompatible_proxy_handler_is_rejected(self, tmp_path, handler, challenge_type):
+        with pytest.raises(ConfigValidationError, match="solves"):
+            _make_config(
+                tmp_path,
+                {
+                    "ca": {
+                        "backend": "acme_proxy",
+                        "acme_proxy": {
+                            "directory_url": "https://up/dir",
+                            "email": "a@example.com",
+                            "challenge_handler": handler,
+                            "challenge_type": challenge_type,
+                        },
+                    }
+                },
+            )
+
+    def test_compatible_proxy_handler_and_custom_handlers_are_accepted(self, tmp_path):
+        for handler, challenge_type in (("callback_dns", "dns-01"), ("ext:my.Factory", "http-01")):
+            from acmeeh.config.acmeeh_config import AcmeehConfig
+
+            AcmeehConfig.reset()
+            _make_config(
+                tmp_path,
+                {
+                    "ca": {
+                        "backend": "acme_proxy",
+                        "acme_proxy": {
+                            "directory_url": "https://up/dir",
+                            "email": "a@example.com",
+                            "challenge_handler": handler,
+                            "challenge_type": challenge_type,
+                        },
+                    }
+                },
+            )
+
+    def test_disabled_upstream_verification_warns(self, tmp_path, caplog):
+        with caplog.at_level(logging.WARNING):
+            _make_config(
+                tmp_path,
+                {
+                    "ca": {
+                        "backend": "acme_proxy",
+                        "acme_proxy": {
+                            "directory_url": "https://up/dir",
+                            "email": "a@example.com",
+                            "challenge_handler": "callback_dns",
+                            "verify_ssl": False,
+                        },
+                    }
+                },
+            )
+        assert "verify_ssl is false" in caplog.text
+
+
 class TestAriSettings:
     def test_retry_after_default(self, tmp_path):
         config = _make_config(tmp_path, {"ari": {"enabled": True}})

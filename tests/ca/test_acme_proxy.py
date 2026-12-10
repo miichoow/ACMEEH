@@ -678,3 +678,117 @@ class TestIsRetryable:
             pass
 
         assert _is_retryable(AcmeNetworkError("POST request failed after 6 attempts")) is False
+
+
+class TestAccountRecovery:
+    """The upstream forgot our account: register again and retry once (BUG-030)."""
+
+    @staticmethod
+    def _backend(ca_settings, client):
+        backend = AcmeProxyBackend(ca_settings)
+        backend._client = client
+        backend._handler = MagicMock()
+        backend._identifier_cls = MagicMock()
+        backend._challenge_type = "dns-01"
+        return backend
+
+    def test_sign_recreates_the_account_and_retries(self, ca_settings, profile):
+        cert_pem = _make_self_signed_cert_pem()
+        client = MagicMock()
+        client.get_certificate.return_value = (cert_pem, None)
+        client.create_order.side_effect = [
+            RuntimeError("urn:ietf:params:acme:error:accountDoesNotExist: no such account"),
+            None,
+        ]
+        backend = self._backend(ca_settings, client)
+
+        result = backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+
+        assert result.pem_chain == cert_pem
+        client.create_account.assert_called_once()
+        assert client.create_order.call_count == 2
+
+    def test_only_one_retry(self, ca_settings, profile):
+        client = MagicMock()
+        client.create_order.side_effect = RuntimeError("accountDoesNotExist")
+        backend = self._backend(ca_settings, client)
+
+        with pytest.raises(CAError):
+            backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+        client.create_account.assert_called_once()
+        assert client.create_order.call_count == 2
+
+    def test_other_errors_do_not_trigger_registration(self, ca_settings, profile):
+        client = MagicMock()
+        client.create_order.side_effect = RuntimeError("rate limited")
+        backend = self._backend(ca_settings, client)
+
+        with pytest.raises(CAError):
+            backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+        client.create_account.assert_not_called()
+
+    def test_revoke_recreates_the_account_too(self, ca_settings):
+        client = MagicMock()
+        client.revoke_certificate.side_effect = [RuntimeError("accountDoesNotExist"), None]
+        backend = self._backend(ca_settings, client)
+
+        backend.revoke(serial_number="abc", certificate_pem=_make_self_signed_cert_pem())
+
+        client.create_account.assert_called_once()
+        assert client.revoke_certificate.call_count == 2
+
+
+class TestBoundedStartup:
+    """An unreachable upstream directory fails startup quickly (BUG-049)."""
+
+    def _start(self, proxy, acme_client):
+        mock_acmeow = MagicMock()
+        mock_acmeow.AcmeClient = acme_client
+        backend = AcmeProxyBackend(_make_ca_settings(proxy))
+        with (
+            patch("acmeeh.ca.acme_proxy.load_upstream_handler", return_value=MagicMock()),
+            patch("acmeeh.ca.acme_proxy.Path.mkdir"),
+            patch.dict("sys.modules", {"acmeow": mock_acmeow, "acmeow.enums": MagicMock()}),
+        ):
+            backend.startup_check()
+        return backend
+
+    def test_hanging_directory_is_reported_after_the_deadline(self):
+        import threading
+        import time
+
+        release = threading.Event()
+
+        def hang(**kwargs):
+            release.wait(10)
+            return MagicMock()
+
+        proxy = _make_proxy_settings(startup_timeout_seconds=1)
+        start = time.monotonic()
+        try:
+            with pytest.raises(CAError, match="did not answer within 1s") as exc_info:
+                self._start(proxy, hang)
+        finally:
+            release.set()
+        assert time.monotonic() - start < 5
+        assert exc_info.value.retryable is True
+
+    def test_initialisation_error_is_wrapped(self):
+        def boom(**kwargs):
+            raise OSError("connection refused")
+
+        with pytest.raises(CAError, match="Failed to initialise ACMEOW client.*refused"):
+            self._start(_make_proxy_settings(), boom)
+
+    def test_fast_startup_is_unchanged(self):
+        client = MagicMock()
+        client.profiles = {}
+        backend = self._start(_make_proxy_settings(), lambda **kwargs: client)
+        assert backend._client is client
+
+    def test_disabled_tls_verification_is_logged(self, caplog):
+        client = MagicMock()
+        client.profiles = {}
+        with caplog.at_level("WARNING"):
+            self._start(_make_proxy_settings(verify_ssl=False), lambda **kwargs: client)
+        assert "TLS verification of the upstream CA is DISABLED" in caplog.text

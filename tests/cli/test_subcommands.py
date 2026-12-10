@@ -185,6 +185,7 @@ class TestServeSubcommand:
         with (
             patch("acmeeh.config.acmeeh_config.AcmeehConfig", return_value=mock_config) as MockCls,
             patch("acmeeh.logging.configure_logging"),
+            patch("acmeeh.cli.main._validate_ca_offline"),
             pytest.raises(SystemExit) as exc_info,
         ):
             # The singleton metaclass returns mock_config when called

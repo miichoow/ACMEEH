@@ -549,6 +549,7 @@ class AcmeProxySettings:
     max_retries: int
     order_ready_timeout: int = 30
     upstream_profile: str | None = None
+    startup_timeout_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -654,6 +655,7 @@ def _build_ca(data: dict | None) -> CASettings:
             max_retries=proxy_d.get("max_retries", 5),
             order_ready_timeout=proxy_d.get("order_ready_timeout", 30),
             upstream_profile=proxy_d.get("upstream_profile") or None,
+            startup_timeout_seconds=proxy_d.get("startup_timeout_seconds", 60),
         ),
         hsm=HsmSettings(
             pkcs11_library=hsm_d.get("pkcs11_library", ""),

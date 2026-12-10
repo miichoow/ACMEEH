@@ -178,11 +178,13 @@ class TestMain:
             patch("acmeeh.config.AcmeehConfig", return_value=mock_cfg),
             patch("acmeeh.logging.configure_logging"),
             patch("acmeeh.cli.main._print_settings_summary"),
+            patch("acmeeh.cli.main._validate_ca_offline") as offline,
             pytest.raises(SystemExit) as exc_info,
         ):
             main(["--config", tmp_config, "--validate-only"])
 
         assert exc_info.value.code == 0
+        offline.assert_called_once_with(mock_cfg)
 
     def test_config_validation_error_exits_1(self, tmp_config):
         """ConfigValidationError during config load exits 1."""

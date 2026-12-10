@@ -61,6 +61,12 @@ log = logging.getLogger(__name__)
 
 _ISSUED_CERT_CLOCK_SKEW_SECONDS = 300
 
+# What the client sees when the CA fails: upstream internals (URLs, upstream
+# error types, HSM details) stay in the server log.
+_CLIENT_SIGNING_ERROR = (
+    "Certificate signing failed; the certificate authority could not issue the certificate"
+)
+
 
 class CertificateService:
     """Manage certificate issuance, download, and revocation."""
@@ -534,7 +540,7 @@ class CertificateService:
                 OrderStatus.INVALID,
                 error={
                     "type": exc.acme_error_type,
-                    "detail": f"Certificate signing failed: {exc.detail}",
+                    "detail": _CLIENT_SIGNING_ERROR,
                 },
             )
             if self._notifier:
@@ -545,7 +551,7 @@ class CertificateService:
                     {
                         "domains": domains,
                         "order_id": str(order_id),
-                        "error_detail": exc.detail,
+                        "error_detail": _CLIENT_SIGNING_ERROR,
                     },
                 )
             if self._backend.deferred:
