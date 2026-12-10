@@ -414,6 +414,10 @@ class Container:
             self.ca_backend.startup_check()
             # Access root_cert/root_key on the unwrapped backend — the
             # CircuitBreakerCABackend wrapper does not expose these attrs.
+            if hasattr(_raw_ca, "crl_url"):
+                _raw_ca.crl_url = (  # type: ignore[attr-defined]
+                    settings.server.external_url.rstrip("/") + settings.crl.path
+                )
             if hasattr(_raw_ca, "root_cert") and _raw_ca.root_cert:
                 self.crl_manager = _CRL(
                     _raw_ca.root_cert,  # type: ignore[attr-defined]

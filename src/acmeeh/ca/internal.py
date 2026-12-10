@@ -93,6 +93,9 @@ class InternalCABackend(CABackend):
         super().__init__(ca_settings)
         self._root_cert: x509.Certificate | None = None
         self._root_key: PrivateKeyTypes | None = None
+        # URL of the published CRL; when set, issued certificates carry a
+        # CRL distribution point extension (RFC 5280 s4.2.1.13).
+        self.crl_url: str | None = None
         self._chain_pem: str | None = None
         self._hash_algorithm = _HASH_ALGORITHMS.get(
             ca_settings.internal.hash_algorithm,
@@ -584,6 +587,22 @@ class InternalCABackend(CABackend):
             ),
             critical=False,
         )
+
+        # CRL distribution point, so relying parties can find the CRL
+        if self.crl_url:
+            builder = builder.add_extension(
+                x509.CRLDistributionPoints(
+                    [
+                        x509.DistributionPoint(
+                            full_name=[x509.UniformResourceIdentifier(self.crl_url)],
+                            relative_name=None,
+                            reasons=None,
+                            crl_issuer=None,
+                        ),
+                    ],
+                ),
+                critical=False,
+            )
 
         # Subject key identifier from CSR public key
         return builder.add_extension(

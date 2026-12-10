@@ -550,6 +550,33 @@ class TestSign:
         delta = result.not_after - result.not_before
         assert 89 <= delta.days <= 91
 
+    def test_sign_adds_crl_distribution_point_when_url_set(
+        self, loaded_backend: InternalCABackend
+    ) -> None:
+        loaded_backend.crl_url = "https://acme.example.com/crl"
+        result = loaded_backend.sign(
+            _make_csr_dns("example.com"),
+            profile=_default_profile(),
+            validity_days=30,
+            serial_number=4242,
+        )
+        cert = x509.load_pem_x509_certificate(result.pem_chain.encode())
+        ext = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
+        assert ext[0].full_name[0].value == "https://acme.example.com/crl"
+
+    def test_sign_has_no_crl_distribution_point_by_default(
+        self, loaded_backend: InternalCABackend
+    ) -> None:
+        result = loaded_backend.sign(
+            _make_csr_dns("example.com"),
+            profile=_default_profile(),
+            validity_days=30,
+            serial_number=4243,
+        )
+        cert = x509.load_pem_x509_certificate(result.pem_chain.encode())
+        with pytest.raises(x509.ExtensionNotFound):
+            cert.extensions.get_extension_for_class(x509.CRLDistributionPoints)
+
     def test_sign_ip_san_fallback(self, loaded_backend: InternalCABackend) -> None:
         csr = _make_csr_ip("10.0.0.1")
         profile = _default_profile()

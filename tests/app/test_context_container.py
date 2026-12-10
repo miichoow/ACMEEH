@@ -499,6 +499,8 @@ class TestContainerCRL:
             # startup_check() should have been called
             cb_mock.startup_check.assert_called()
             assert c.crl_manager is mock_crl_cls.return_value
+            # the internal CA is told where the CRL is published
+            assert raw_mock.crl_url == "https://acme.example.com" + settings.crl.path
 
     def test_crl_manager_none_when_no_root_cert(self, mock_db, _patched):
         """When startup_check is called but root_cert is missing on raw backend."""
