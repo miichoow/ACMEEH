@@ -333,6 +333,58 @@ class TestSmtpValidation:
         assert custom.use_ssl is True
 
 
+class TestDnsConfiguration:
+    """Resolver syntax and the require_authoritative/require_dnssec exclusion."""
+
+    @pytest.mark.parametrize(
+        "section",
+        [
+            ("dns", "resolvers"),
+            ("challenges", "dns01", "resolvers"),
+            ("challenges", "dnspersist01", "resolvers"),
+        ],
+    )
+    def test_invalid_resolver_is_rejected(self, tmp_path, section):
+        overrides: dict = {}
+        node = overrides
+        for key in section[:-1]:
+            node = node.setdefault(key, {})
+        node[section[-1]] = ["10.0.0.1", "not-a-resolver"]
+        with pytest.raises(ConfigValidationError, match="not-a-resolver"):
+            _make_config(tmp_path, overrides)
+
+    def test_resolvers_with_ports_are_accepted(self, tmp_path):
+        config = _make_config(
+            tmp_path,
+            {
+                "challenges": {
+                    "enabled": ["dns-01"],
+                    "dns01": {"resolvers": ["127.0.0.1:5353", "[::1]:5354", "192.0.2.1"]},
+                }
+            },
+        )
+        assert config.settings.challenges.dns01.resolvers == (
+            "127.0.0.1:5353",
+            "[::1]:5354",
+            "192.0.2.1",
+        )
+
+    @pytest.mark.parametrize("section", ["dns01", "dnspersist01"])
+    def test_authoritative_with_dnssec_is_rejected(self, tmp_path, section):
+        with pytest.raises(ConfigValidationError, match="cannot be combined"):
+            _make_config(
+                tmp_path,
+                {
+                    "challenges": {
+                        section: {"require_authoritative": True, "require_dnssec": True},
+                    }
+                },
+            )
+
+    def test_either_option_alone_is_accepted(self, tmp_path):
+        _make_config(tmp_path, {"challenges": {"dns01": {"require_authoritative": True}}})
+
+
 class TestAriSettings:
     def test_retry_after_default(self, tmp_path):
         config = _make_config(tmp_path, {"ari": {"enabled": True}})

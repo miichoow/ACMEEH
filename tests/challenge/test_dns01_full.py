@@ -287,51 +287,67 @@ class TestDns01Validator:
             )
         assert exc_info.value.retryable is True
 
-    @patch("acmeeh.challenge.dns01.dns.resolver.resolve")
     @patch("acmeeh.challenge.dns01.dns.resolver.zone_for_name")
     @patch("acmeeh.challenge.dns01.dns.resolver.Resolver")
-    def test_authoritative_ns_resolution_fallback(
+    def test_authoritative_ns_resolution(
         self,
         mock_resolver_cls,
         mock_zone_for_name,
-        mock_global_resolve,
     ):
-        """Authoritative NS resolution finds NS IPs and uses them."""
-        # Primary resolver (will be replaced by authoritative)
-        resolver = MagicMock()
-        mock_resolver_cls.return_value = resolver
-
-        answer = _make_answer([EXPECTED_DIGEST])
-        resolver.resolve.return_value = answer
-
-        # zone_for_name returns a zone
-        mock_zone = MagicMock()
-        mock_zone_for_name.return_value = mock_zone
-
-        # NS query returns one NS record
-        ns_rdata = MagicMock()
-        ns_rdata.target.to_text.return_value = "ns1.example.com."
-        ns_answer = MagicMock()
-        ns_answer.__iter__ = lambda self: iter([ns_rdata])
-
-        # A record for NS
-        a_rdata = MagicMock()
-        a_rdata.address = "198.51.100.1"
-        a_answer = MagicMock()
-        a_answer.__iter__ = lambda self: iter([a_rdata])
-
+        """The zone's NS records are looked up through the configured resolver."""
         import dns.exception
 
-        def resolve_side_effect(name, rdtype):
+        resolver = MagicMock()
+        mock_resolver_cls.return_value = resolver
+        mock_zone_for_name.return_value = MagicMock()
+
+        ns_rdata = MagicMock()
+        ns_rdata.target.to_text.return_value = "ns1.example.com."
+        a_rdata = MagicMock()
+        a_rdata.address = "198.51.100.1"
+
+        def resolve_side_effect(name, rdtype, *args, **kwargs):
             if rdtype == "NS":
-                return ns_answer
+                return [ns_rdata]
             if rdtype == "A":
-                return a_answer
+                return [a_rdata]
             if rdtype == "AAAA":
                 raise dns.exception.DNSException("no AAAA")
-            return MagicMock()
+            return _make_answer([EXPECTED_DIGEST])
 
-        mock_global_resolve.side_effect = resolve_side_effect
+        resolver.resolve.side_effect = resolve_side_effect
+
+        settings = SimpleNamespace(
+            timeout_seconds=30,
+            resolvers=("192.0.2.53",),
+            require_dnssec=False,
+            require_authoritative=True,
+        )
+        Dns01Validator(settings=settings).validate(
+            token="test-token",
+            jwk={"kty": "EC"},
+            identifier_type="dns",
+            identifier_value="example.com",
+        )
+
+        # zone discovery went through the configured resolver, not the system's
+        assert mock_zone_for_name.call_args.kwargs["resolver"] is resolver
+        # the final TXT query is pinned to the authoritative address
+        assert resolver.nameservers == ["198.51.100.1"]
+
+    @patch("acmeeh.challenge.dns01.dns.resolver.zone_for_name")
+    @patch("acmeeh.challenge.dns01.dns.resolver.Resolver")
+    def test_authoritative_lookup_failure_fails_closed(
+        self,
+        mock_resolver_cls,
+        mock_zone_for_name,
+    ):
+        """BUG-054: no fallback to the recursive resolver when the NS lookup fails."""
+        import dns.exception
+
+        resolver = MagicMock()
+        mock_resolver_cls.return_value = resolver
+        mock_zone_for_name.side_effect = dns.exception.DNSException("boom")
 
         settings = SimpleNamespace(
             timeout_seconds=30,
@@ -339,13 +355,96 @@ class TestDns01Validator:
             require_dnssec=False,
             require_authoritative=True,
         )
-        validator = Dns01Validator(settings=settings)
-        validator.validate(
-            token="test-token",
-            jwk={"kty": "EC"},
-            identifier_type="dns",
-            identifier_value="example.com",
+        with pytest.raises(ChallengeError) as exc_info:
+            Dns01Validator(settings=settings).validate(
+                token="test-token",
+                jwk={"kty": "EC"},
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert exc_info.value.retryable is True
+        assert "authoritative" in exc_info.value.detail
+        resolver.resolve.assert_not_called()
+
+    @patch("acmeeh.challenge.dns01.dns.resolver.zone_for_name")
+    @patch("acmeeh.challenge.dns01.dns.resolver.Resolver")
+    def test_authoritative_without_any_address_fails_closed(
+        self,
+        mock_resolver_cls,
+        mock_zone_for_name,
+    ):
+        import dns.exception
+
+        resolver = MagicMock()
+        mock_resolver_cls.return_value = resolver
+        ns_rdata = MagicMock()
+        ns_rdata.target.to_text.return_value = "ns1.example.com."
+
+        def resolve_side_effect(name, rdtype, *args, **kwargs):
+            if rdtype == "NS":
+                return [ns_rdata]
+            raise dns.exception.DNSException("no address")
+
+        resolver.resolve.side_effect = resolve_side_effect
+        settings = SimpleNamespace(
+            timeout_seconds=30,
+            resolvers=(),
+            require_dnssec=False,
+            require_authoritative=True,
         )
+        with pytest.raises(ChallengeError) as exc_info:
+            Dns01Validator(settings=settings).validate(
+                token="test-token",
+                jwk={"kty": "EC"},
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert "no authoritative nameserver address" in exc_info.value.detail
+
+    def test_resolver_with_port_is_applied(self):
+        """BUG-044: ``ip:port`` and ``[ipv6]:port`` resolvers are accepted."""
+        import dns.resolver
+
+        captured = {}
+
+        def _resolve(self, qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
+            captured["ns"] = [
+                (n, 53) if isinstance(n, str) else (n.answer_nameserver(), n.answer_port())
+                for n in self.nameservers
+            ]
+            return _make_answer([EXPECTED_DIGEST])
+
+        settings = SimpleNamespace(
+            timeout_seconds=30,
+            resolvers=("127.0.0.1:5353", "[::1]:5354", "192.0.2.1"),
+            require_dnssec=False,
+            require_authoritative=False,
+        )
+        with patch.object(dns.resolver.Resolver, "resolve", _resolve):
+            Dns01Validator(settings=settings).validate(
+                token="test-token",
+                jwk={"kty": "EC"},
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert captured["ns"] == [("127.0.0.1", 5353), ("::1", 5354), ("192.0.2.1", 53)]
+
+    def test_invalid_resolver_is_a_non_retryable_configuration_error(self):
+        settings = SimpleNamespace(
+            timeout_seconds=30,
+            resolvers=("not-an-ip",),
+            require_dnssec=False,
+            require_authoritative=False,
+        )
+        with pytest.raises(ChallengeError) as exc_info:
+            Dns01Validator(settings=settings).validate(
+                token="test-token",
+                jwk={"kty": "EC"},
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert exc_info.value.retryable is False
+        assert "resolver configuration" in exc_info.value.detail
 
     @patch("acmeeh.challenge.dns01.dns.resolver.Resolver")
     def test_multiple_txt_records_one_matching(self, mock_resolver_cls):

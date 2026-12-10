@@ -646,7 +646,7 @@ class TestDnsErrors:
             _validate(validator)
         assert captured["nameservers"] == ["192.0.2.53"]
 
-    def test_authoritative_lookup_failure_falls_back(self):
+    def test_authoritative_lookup_failure_fails_closed(self):
         validator = DnsPersist01Validator(settings=_settings(require_authoritative=True))
         with (
             patch(
@@ -658,5 +658,32 @@ class TestDnsErrors:
                 "resolve",
                 return_value=_make_answer([f"{ISSUER}; accounturi={ACCOUNT_URI}"]),
             ),
+            pytest.raises(ChallengeError) as exc_info,
         ):
             _validate(validator)
+        assert exc_info.value.retryable is True
+        assert "authoritative" in exc_info.value.detail
+
+    def test_authoritative_without_address_fails_closed(self):
+        validator = DnsPersist01Validator(settings=_settings(require_authoritative=True))
+        ns_record = MagicMock()
+        ns_record.target.to_text.return_value = "ns1.example.com."
+
+        def _resolve(self, qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
+            if rdtype == "NS":
+                return [ns_record]
+            raise dns.exception.DNSException("no address")
+
+        with (
+            patch("dns.resolver.zone_for_name", return_value="example.com."),
+            patch.object(dns.resolver.Resolver, "resolve", _resolve),
+            pytest.raises(ChallengeError) as exc_info,
+        ):
+            _validate(validator)
+        assert "no authoritative nameserver address" in exc_info.value.detail
+
+    def test_invalid_resolver_is_not_retryable(self):
+        validator = DnsPersist01Validator(settings=_settings(resolvers=("bad",)))
+        with pytest.raises(ChallengeError) as exc_info:
+            _validate(validator)
+        assert exc_info.value.retryable is False

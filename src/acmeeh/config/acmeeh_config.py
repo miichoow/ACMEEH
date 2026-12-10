@@ -448,6 +448,31 @@ class AcmeehConfig(ConfigKit):
                     f"notifications.disabled_types contains unknown type(s): "
                     f"{', '.join(unknown)} — valid values: {sorted(valid_values)}",
                 )
+        # -- DNS resolvers / challenge DNS options --
+        from acmeeh.challenge.dnsutil import validate_nameserver_spec  # noqa: PLC0415
+
+        for label, specs in (
+            ("dns.resolvers", dns_cfg.get("resolvers")),
+            ("challenges.dns01.resolvers", (challenges.get("dns01") or {}).get("resolvers")),
+            (
+                "challenges.dnspersist01.resolvers",
+                (challenges.get("dnspersist01") or {}).get("resolvers"),
+            ),
+        ):
+            for spec in specs or []:
+                try:
+                    validate_nameserver_spec(spec)
+                except ValueError as exc:
+                    errors.append(f"{label}: {exc} (expected ip, ip:port or [ipv6]:port)")
+        for label in ("dns01", "dnspersist01"):
+            section = challenges.get(label) or {}
+            if section.get("require_authoritative") and section.get("require_dnssec"):
+                errors.append(
+                    f"challenges.{label}: require_authoritative and require_dnssec cannot be "
+                    "combined — authoritative servers do not validate DNSSEC, so the "
+                    "authenticated-data flag would never be set; query a validating "
+                    "resolver with require_dnssec instead",
+                )
         if email.get("validate_mx") and not dns_cfg.get("resolvers"):
             warnings.append(
                 "email.validate_mx is true but dns.resolvers is empty — "

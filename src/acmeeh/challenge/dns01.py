@@ -18,6 +18,7 @@ import dns.rdatatype
 import dns.resolver
 
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
+from acmeeh.challenge.dnsutil import authoritative_nameserver_ips, build_resolver
 from acmeeh.core.jws import key_authorization
 from acmeeh.core.types import ChallengeType
 
@@ -89,58 +90,36 @@ class Dns01Validator(ChallengeValidator):
         # Configure resolver
         require_dnssec = getattr(self.settings, "require_dnssec", False)
         require_authoritative = getattr(self.settings, "require_authoritative", False)
-        resolver = dns.resolver.Resolver()
-        if resolvers:
-            resolver.nameservers = list(resolvers)
-        resolver.lifetime = timeout
-        if require_dnssec:
-            resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
+        try:
+            resolver = build_resolver(resolvers, timeout=timeout, dnssec=require_dnssec)
+        except ValueError as exc:
+            msg = f"DNS-01 resolver configuration error: {exc}"
+            log.error(msg)  # noqa: TRY400
+            raise ChallengeError(msg, retryable=False) from exc
 
-        # Step 4b: authoritative NS resolution (when enabled)
+        # Step 4b: authoritative NS resolution (when enabled).  The lookup uses
+        # the configured resolver and fails closed: if the zone's servers
+        # cannot be determined the challenge is not validated against some
+        # other resolver.
         if require_authoritative:
             try:
-                zone = dns.resolver.zone_for_name(domain)
-                ns_answer = dns.resolver.resolve(zone, "NS")
-                ns_ips = []
-                for rdata in ns_answer:
-                    ns_name = rdata.target.to_text()
-                    try:
-                        a_answer = dns.resolver.resolve(ns_name, "A")
-                        for a_rdata in a_answer:
-                            ns_ips.append(a_rdata.address)
-                    except dns.exception.DNSException:
-                        pass
-                    try:
-                        aaaa_answer = dns.resolver.resolve(ns_name, "AAAA")
-                        for aaaa_rdata in aaaa_answer:
-                            ns_ips.append(aaaa_rdata.address)
-                    except dns.exception.DNSException:
-                        pass
-
-                if ns_ips:
-                    resolver = dns.resolver.Resolver(configure=False)
-                    resolver.nameservers = ns_ips
-                    resolver.lifetime = timeout
-                    if require_dnssec:
-                        resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
-                    log.debug(
-                        "DNS-01 using authoritative NS for %s: %s",
-                        domain,
-                        ns_ips,
-                    )
-                else:
-                    log.warning(
-                        "DNS-01 authoritative NS lookup for %s yielded "
-                        "no IPs — falling back to standard resolution",
-                        domain,
-                    )
+                ns_ips = authoritative_nameserver_ips(domain, resolver)
             except dns.exception.DNSException as exc:
-                log.warning(
-                    "DNS-01 authoritative NS lookup failed for %s: %s "
-                    "— falling back to standard resolution",
-                    domain,
-                    exc,
+                msg = (
+                    f"DNS-01 validation failed: cannot determine the authoritative "
+                    f"nameservers of {domain}: {exc}"
                 )
+                log.warning(msg)
+                raise ChallengeError(msg, retryable=True) from exc
+            if not ns_ips:
+                msg = (
+                    f"DNS-01 validation failed: no authoritative nameserver address "
+                    f"found for {domain}"
+                )
+                log.warning(msg)
+                raise ChallengeError(msg, retryable=True)
+            resolver = build_resolver(ns_ips, timeout=timeout, dnssec=require_dnssec)
+            log.debug("DNS-01 using authoritative NS for %s: %s", domain, ns_ips)
 
         # Step 5: query and compare
         try:

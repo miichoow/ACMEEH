@@ -358,7 +358,17 @@ class TestAuthoritativeResolution:
         )
         captured = {}
 
+        ns_record = MagicMock()
+        ns_record.target.to_text.return_value = "ns1.example.com."
+        a_record = MagicMock(address="192.0.2.10")
+
         def _resolve(self, qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
+            if rdtype == "NS":
+                return [ns_record]
+            if rdtype == "A":
+                return [a_record]
+            if rdtype != "TXT":
+                raise dns.exception.DNSException
             captured["nameservers"] = list(self.nameservers)
             answer = MagicMock()
             rdata = MagicMock()
@@ -367,20 +377,8 @@ class TestAuthoritativeResolution:
             answer.response = MagicMock(flags=0)
             return answer
 
-        ns_record = MagicMock()
-        ns_record.target.to_text.return_value = "ns1.example.com."
-        a_record = MagicMock(address="192.0.2.10")
-
-        def _module_resolve(qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
-            if rdtype == "NS":
-                return [ns_record]
-            if rdtype == "A":
-                return [a_record]
-            raise dns.exception.DNSException
-
         with (
             patch("dns.resolver.zone_for_name", return_value="example.com."),
-            patch("dns.resolver.resolve", side_effect=_module_resolve),
             patch.object(dns.resolver.Resolver, "resolve", _resolve),
         ):
             validator.validate(
@@ -404,7 +402,17 @@ class TestAuthoritativeResolution:
         )
         captured = {}
 
+        ns_record = MagicMock()
+        ns_record.target.to_text.return_value = "ns1.example.com."
+        a_record = MagicMock(address="192.0.2.10")
+
         def _resolve(self, qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
+            if rdtype == "NS":
+                return [ns_record]
+            if rdtype == "A":
+                return [a_record]
+            if rdtype != "TXT":
+                raise dns.exception.DNSException
             captured["edns"] = self.edns
             captured["ednsflags"] = self.ednsflags
             answer = MagicMock()
@@ -414,20 +422,8 @@ class TestAuthoritativeResolution:
             answer.response = MagicMock(flags=dns.flags.AD)
             return answer
 
-        ns_record = MagicMock()
-        ns_record.target.to_text.return_value = "ns1.example.com."
-        a_record = MagicMock(address="192.0.2.10")
-
-        def _module_resolve(qname, rdtype, *args, **kwargs):  # noqa: ANN001, ARG001
-            if rdtype == "NS":
-                return [ns_record]
-            if rdtype == "A":
-                return [a_record]
-            raise dns.exception.DNSException
-
         with (
             patch("dns.resolver.zone_for_name", return_value="example.com."),
-            patch("dns.resolver.resolve", side_effect=_module_resolve),
             patch.object(dns.resolver.Resolver, "resolve", _resolve),
         ):
             validator.validate(

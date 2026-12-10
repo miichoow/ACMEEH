@@ -36,6 +36,10 @@ import dns.rdatatype
 import dns.resolver
 
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
+from acmeeh.challenge.dnsutil import (
+    authoritative_nameserver_ips,
+    build_resolver,
+)
 from acmeeh.core.types import ChallengeType
 
 if TYPE_CHECKING:
@@ -132,42 +136,6 @@ def validation_domain_name(domain: str) -> str:
     """
     base = domain.removeprefix("*.").rstrip(".")
     return f"{PERSIST_LABEL}.{base}"
-
-
-def parse_nameserver(spec: str) -> str | dns.nameserver.Do53Nameserver:
-    """Parse a configured resolver into something dnspython accepts.
-
-    A plain address is returned unchanged. An ``address:port`` form — needed
-    for split-horizon resolvers that do not listen on 53 — becomes a
-    :class:`dns.nameserver.Do53Nameserver`, since ``Resolver.nameservers``
-    itself carries no port. IPv6 addresses use the bracketed ``[::1]:5353``
-    form, because a bare IPv6 address is full of colons.
-
-    Examples
-    --------
-    >>> parse_nameserver("192.0.2.53")
-    '192.0.2.53'
-    >>> parse_nameserver("192.0.2.53:5353").port
-    5353
-
-    """
-    spec = spec.strip()
-
-    if spec.startswith("["):
-        address, _, port = spec.partition("]")
-        address = address[1:]
-        port = port.lstrip(":")
-        if not port:
-            return address
-        return dns.nameserver.Do53Nameserver(address, int(port))
-
-    # A bare IPv6 address has several colons; only a single one can be a
-    # port separator.
-    if spec.count(":") == 1:
-        address, _, port = spec.partition(":")
-        return dns.nameserver.Do53Nameserver(address, int(port))
-
-    return spec
 
 
 def ancestors(domain: str, *, min_labels: int = 2) -> list[str]:
@@ -405,58 +373,37 @@ class DnsPersist01Validator(ChallengeValidator):
         require_dnssec = getattr(self.settings, "require_dnssec", False)
         require_authoritative = getattr(self.settings, "require_authoritative", False)
 
-        resolver = dns.resolver.Resolver()
-        if resolvers:
-            resolver.nameservers = [parse_nameserver(r) for r in resolvers]
-        resolver.lifetime = timeout
-        if require_dnssec:
-            resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
+        try:
+            resolver = build_resolver(resolvers, timeout=timeout, dnssec=require_dnssec)
+        except ValueError as exc:
+            msg = f"DNS-PERSIST-01 resolver configuration error: {exc}"
+            log.error(msg)  # noqa: TRY400
+            raise ChallengeError(msg, retryable=False) from exc
 
         if not require_authoritative:
             return resolver
 
-        ns_ips = self._authoritative_nameservers(domain)
-        if not ns_ips:
-            log.warning(
-                "DNS-PERSIST-01 authoritative NS lookup for %s yielded no IPs "
-                "— falling back to standard resolution",
-                domain,
-            )
-            return resolver
-
-        authoritative = dns.resolver.Resolver(configure=False)
-        authoritative.nameservers = ns_ips
-        authoritative.lifetime = timeout
-        if require_dnssec:
-            authoritative.use_edns(edns=0, ednsflags=dns.flags.DO)
-        log.debug("DNS-PERSIST-01 using authoritative NS for %s: %s", domain, ns_ips)
-        return authoritative
-
-    @staticmethod
-    def _authoritative_nameservers(domain: str) -> list[str]:
-        """Resolve the IPs of the authoritative nameservers for *domain*."""
-        ns_ips: list[str] = []
+        # Fail closed: the zone's servers are looked up through the configured
+        # resolver and an unanswerable lookup never downgrades to it.
         try:
-            zone = dns.resolver.zone_for_name(domain)
-            ns_answer = dns.resolver.resolve(zone, "NS")
+            ns_ips = authoritative_nameserver_ips(domain, resolver)
         except dns.exception.DNSException as exc:
-            log.warning(
-                "DNS-PERSIST-01 authoritative NS lookup failed for %s: %s "
-                "— falling back to standard resolution",
-                domain,
-                exc,
+            msg = (
+                f"DNS-PERSIST-01 validation failed: cannot determine the authoritative "
+                f"nameservers of {domain}: {exc}"
             )
-            return []
+            log.warning(msg)
+            raise ChallengeError(msg, retryable=True) from exc
+        if not ns_ips:
+            msg = (
+                f"DNS-PERSIST-01 validation failed: no authoritative nameserver "
+                f"address found for {domain}"
+            )
+            log.warning(msg)
+            raise ChallengeError(msg, retryable=True)
 
-        for rdata in ns_answer:
-            ns_name = rdata.target.to_text()
-            for rrtype in ("A", "AAAA"):
-                try:
-                    for addr in dns.resolver.resolve(ns_name, rrtype):
-                        ns_ips.append(addr.address)
-                except dns.exception.DNSException:  # noqa: PERF203
-                    continue
-        return ns_ips
+        log.debug("DNS-PERSIST-01 using authoritative NS for %s: %s", domain, ns_ips)
+        return build_resolver(ns_ips, timeout=timeout, dnssec=require_dnssec)
 
     def _query(self, query_name: str, domain: str) -> dns.resolver.Answer:
         """Query TXT records at the Validation Domain Name.
