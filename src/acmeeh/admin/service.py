@@ -39,6 +39,42 @@ log = logging.getLogger(__name__)
 _MAX_DNS_NAME_LENGTH = 253
 _MAX_DNS_LABEL_LENGTH = 63
 _DNS_LABEL_RE = re.compile(r"[a-z0-9-]+")
+_OID_RE = re.compile(r"\d+(\.\d+)+")
+
+# Fields a CSR profile may contain (docs/admin.rst "Field Reference").
+_PROFILE_KEYS = frozenset(
+    {
+        "authorized_keys",
+        "authorized_signature_algorithms",
+        "authorized_key_usages",
+        "authorized_extended_key_usages",
+        "common_name_minimum",
+        "common_name_maximum",
+        "common_name_regex",
+        "san_minimum",
+        "san_maximum",
+        "san_regex",
+        "san_types",
+        "subject_regex",
+        "wildcard_in_common_name",
+        "wildcard_in_san",
+        "max_subdomain_depth",
+        "depth_base_domains",
+        "reuse_key",
+        "renewal_window_days",
+    }
+)
+_KEY_TYPE_LABELS = (
+    "RSA",
+    "EC.secp256r1",
+    "EC.secp384r1",
+    "EC.secp521r1",
+    "Ed25519",
+    "Ed448",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
+)
 
 
 class AdminUserService:
@@ -1620,7 +1656,7 @@ class AdminUserService:
                     status=400,
                 )
             for k, v in ak.items():
-                if not isinstance(v, (int, float)):
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
                     msg = "about:blank"
                     raise AcmeProblem(
                         msg,
@@ -1655,7 +1691,7 @@ class AdminUserService:
             "max_subdomain_depth",
         ):
             val = profile_data.get(field)
-            if val is not None and not isinstance(val, int):
+            if val is not None and (isinstance(val, bool) or not isinstance(val, int)):
                 msg = "about:blank"
                 raise AcmeProblem(
                     msg,
@@ -1699,6 +1735,83 @@ class AdminUserService:
                         f"'depth_base_domains[{i}]' must be a non-empty string",
                         status=400,
                     )
+
+        problems = AdminUserService._profile_data_problems(profile_data)
+        if problems:
+            msg = "about:blank"
+            raise AcmeProblem(
+                msg,
+                "Invalid profile_data: " + "; ".join(problems),
+                status=400,
+            )
+
+    @staticmethod
+    def _profile_data_problems(profile_data: dict[str, Any]) -> list[str]:  # noqa: C901, PLR0912
+        """Strict checks: unknown keys/labels and inconsistent bounds (all reported at once)."""
+        from acmeeh.services import csr_validator as cv  # noqa: PLC0415
+
+        problems: list[str] = []
+
+        unknown = sorted(set(profile_data) - _PROFILE_KEYS)
+        if unknown:
+            problems.append(
+                f"unknown field(s) {', '.join(unknown)} (allowed: {', '.join(sorted(_PROFILE_KEYS))})"
+            )
+
+        key_labels = _KEY_TYPE_LABELS
+        for label in profile_data.get("authorized_keys") or {}:
+            if label not in key_labels:
+                problems.append(
+                    f"authorized_keys: unknown key type '{label}' (allowed: {', '.join(key_labels)})"
+                )
+        for value in (profile_data.get("authorized_keys") or {}).values():
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+                problems.append("authorized_keys: minimum sizes must be >= 0")
+                break
+
+        for field, allowed in (
+            ("authorized_signature_algorithms", set(cv._SIG_ALG_NAMES.values())),  # noqa: SLF001
+            ("authorized_key_usages", set(cv._KEY_USAGE_ATTRS)),  # noqa: SLF001
+            ("san_types", {"DNS_NAME", "IP_ADDRESS", "RFC822_NAME", "URI"}),
+        ):
+            for item in profile_data.get(field) or []:
+                if item not in allowed:
+                    problems.append(
+                        f"{field}: unknown value {item!r} (allowed: {', '.join(sorted(allowed))})"
+                    )
+        eku_names = set(cv._EKU_NAMES.values())  # noqa: SLF001
+        for item in profile_data.get("authorized_extended_key_usages") or []:
+            if item not in eku_names and not (isinstance(item, str) and _OID_RE.fullmatch(item)):
+                problems.append(
+                    f"authorized_extended_key_usages: unknown value {item!r} "
+                    f"(allowed: {', '.join(sorted(eku_names))} or a dotted OID)"
+                )
+
+        for field in ("common_name_minimum", "common_name_maximum", "san_minimum", "san_maximum"):
+            val = profile_data.get(field)
+            if isinstance(val, int) and not isinstance(val, bool) and val < -1:
+                problems.append(f"{field} must be >= -1 (-1 means unlimited)")
+        val = profile_data.get("renewal_window_days")
+        if isinstance(val, int) and not isinstance(val, bool) and val < 0:
+            problems.append("renewal_window_days must be >= 0")
+
+        for low, high in (
+            ("common_name_minimum", "common_name_maximum"),
+            ("san_minimum", "san_maximum"),
+        ):
+            lo, hi = profile_data.get(low), profile_data.get(high)
+            if (
+                isinstance(lo, int)
+                and isinstance(hi, int)
+                and not isinstance(lo, bool)
+                and not isinstance(hi, bool)
+                and lo >= 0
+                and hi >= 0
+                and lo > hi
+            ):
+                problems.append(f"{low} ({lo}) must not exceed {high} ({hi})")
+
+        return problems
 
     # -- internal helpers --
 

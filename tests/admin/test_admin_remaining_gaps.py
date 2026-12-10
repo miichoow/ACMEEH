@@ -1534,7 +1534,54 @@ class TestValidateProfileDataEdgeCases:
     def test_authorized_keys_valid_passes(self):
         # Should not raise
         AdminUserService._validate_profile_data(
-            {"authorized_keys": {"RSA": 2048, "EC": 256}},
+            {"authorized_keys": {"RSA": 2048, "EC.secp256r1": 256, "Ed25519": 0}},
+        )
+
+    @pytest.mark.parametrize(
+        ("profile", "fragment"),
+        [
+            ({"authorized_keyz": {}}, "unknown field(s) authorized_keyz"),
+            ({"authorized_keys": {"rsa": 2048}}, "unknown key type 'rsa'"),
+            ({"authorized_keys": {"EC": 256}}, "unknown key type 'EC'"),
+            ({"authorized_keys": {"ECDSA": 256}}, "unknown key type 'ECDSA'"),
+            ({"authorized_keys": {"RSA": -1}}, "minimum sizes must be >= 0"),
+            ({"authorized_keys": {"RSA": True}}, "must be a number"),
+            ({"authorized_signature_algorithms": ["sha256WithRSAEncryption"]}, "unknown value"),
+            ({"authorized_key_usages": ["digitalSignature"]}, "unknown value 'digitalSignature'"),
+            ({"authorized_extended_key_usages": ["server_auth"]}, "unknown value 'server_auth'"),
+            ({"san_types": ["dns"]}, "san_types: unknown value 'dns'"),
+            ({"common_name_minimum": 5, "common_name_maximum": 2}, "must not exceed"),
+            ({"san_minimum": 3, "san_maximum": 1}, "san_minimum (3) must not exceed"),
+            ({"san_minimum": -5}, "must be >= -1"),
+            ({"renewal_window_days": -1}, "renewal_window_days must be >= 0"),
+            ({"san_maximum": True}, "must be an integer"),
+            ({"renewal_window_days": True}, "must be an integer"),
+        ],
+    )
+    def test_strict_profile_checks(self, profile, fragment):
+        with pytest.raises(AcmeProblem) as exc_info:
+            AdminUserService._validate_profile_data(profile)
+        assert exc_info.value.status == 400
+        assert fragment in exc_info.value.detail
+
+    def test_all_problems_are_reported_at_once(self):
+        with pytest.raises(AcmeProblem) as exc_info:
+            AdminUserService._validate_profile_data(
+                {"bogus": 1, "authorized_keys": {"rsa": 1}, "san_types": ["dns"]}
+            )
+        detail = exc_info.value.detail
+        assert "bogus" in detail and "'rsa'" in detail and "'dns'" in detail
+
+    def test_unlimited_and_zero_bounds_are_accepted(self):
+        AdminUserService._validate_profile_data(
+            {
+                "common_name_minimum": -1,
+                "common_name_maximum": -1,
+                "san_minimum": 0,
+                "san_maximum": 0,
+                "renewal_window_days": 0,
+                "authorized_extended_key_usages": ["serverAuth", "1.3.6.1.5.5.7.3.17"],
+            }
         )
 
     def test_list_field_not_list_raises_400(self):
@@ -1615,11 +1662,11 @@ class TestValidateProfileDataEdgeCases:
                 "common_name_regex": r"^[\w.]+\.example\.com$",
                 "san_regex": r"^[\w.]+\.example\.com$",
                 "subject_regex": r".*",
-                "authorized_keys": {"RSA": 2048, "EC": 384},
-                "authorized_signature_algorithms": ["sha256WithRSAEncryption"],
-                "authorized_key_usages": ["digitalSignature"],
+                "authorized_keys": {"RSA": 2048, "EC.secp384r1": 384},
+                "authorized_signature_algorithms": ["SHA256withRSA"],
+                "authorized_key_usages": ["digital_signature"],
                 "authorized_extended_key_usages": ["serverAuth"],
-                "san_types": ["dns"],
+                "san_types": ["DNS_NAME"],
                 "depth_base_domains": ["example.com"],
                 "common_name_minimum": 1,
                 "common_name_maximum": 64,
