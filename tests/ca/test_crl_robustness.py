@@ -15,6 +15,7 @@ from cryptography.x509.oid import NameOID
 
 from acmeeh.ca.crl import CRLManager
 from acmeeh.config.settings import CrlSettings
+from acmeeh.core.types import RevocationReason
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -56,6 +57,7 @@ def _generate_ca():
 class FakeRevokedCert:
     serial_number: str
     revoked_at: datetime
+    revocation_reason: RevocationReason | None = None
 
 
 class StubCertRepo:
@@ -238,3 +240,89 @@ class TestFirstTimeBuildFailure:
         manager = CRLManager(root_cert, root_key, repo, settings)
         with pytest.raises(RuntimeError, match="DB down"):
             manager.force_rebuild()
+
+
+class TestCrlExtensions:
+    """RFC 5280: CRLNumber, AuthorityKeyIdentifier and CRLReason (BUG-025)."""
+
+    @staticmethod
+    def _parse(manager):
+        return x509.load_der_x509_crl(manager.force_rebuild())
+
+    @staticmethod
+    def _manager(revoked=()):
+        root_cert, root_key = _generate_ca()
+        return CRLManager(root_cert, root_key, StubCertRepo(list(revoked)), _crl_settings()), (
+            root_cert
+        )
+
+    def test_crl_number_strictly_increases(self):
+        manager, _ = self._manager()
+        first = self._parse(manager).extensions.get_extension_for_class(x509.CRLNumber).value
+        second = self._parse(manager).extensions.get_extension_for_class(x509.CRLNumber).value
+        assert second.crl_number > first.crl_number
+
+    def test_authority_key_identifier_without_ski_uses_the_public_key(self):
+        manager, root_cert = self._manager()
+        crl = self._parse(manager)
+        aki = crl.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+        expected = x509.AuthorityKeyIdentifier.from_issuer_public_key(root_cert.public_key())
+        assert aki.key_identifier == expected.key_identifier
+
+    def test_authority_key_identifier_uses_the_ca_ski_when_present(self):
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CA with SKI")])
+        now = datetime.now(UTC)
+        ski = x509.SubjectKeyIdentifier(b"\x01" * 20)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(7)
+            .not_valid_before(now)
+            .not_valid_after(now + timedelta(days=30))
+            .add_extension(ski, critical=False)
+            .sign(key, hashes.SHA256())
+        )
+        manager = CRLManager(cert, key, StubCertRepo(), _crl_settings())
+        crl = x509.load_der_x509_crl(manager.force_rebuild())
+        aki = crl.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+        assert aki.key_identifier == b"\x01" * 20
+
+    def test_reason_codes_are_published(self):
+        now = datetime.now(UTC)
+        manager, _ = self._manager(
+            [
+                FakeRevokedCert("a1", now, RevocationReason.KEY_COMPROMISE),
+                FakeRevokedCert("a2", now, RevocationReason.SUPERSEDED),
+                FakeRevokedCert("a3", now, RevocationReason.UNSPECIFIED),
+                FakeRevokedCert("a4", now, None),
+            ]
+        )
+        crl = self._parse(manager)
+        reasons = {}
+        for entry in crl:
+            try:
+                reasons[entry.serial_number] = entry.extensions.get_extension_for_class(
+                    x509.CRLReason
+                ).value.reason
+            except x509.ExtensionNotFound:
+                reasons[entry.serial_number] = None
+        assert reasons == {
+            0xA1: x509.ReasonFlags.key_compromise,
+            0xA2: x509.ReasonFlags.superseded,
+            0xA3: None,
+            0xA4: None,
+        }
+
+    def test_crl_signature_is_valid(self):
+        manager, root_cert = self._manager([FakeRevokedCert("a1", datetime.now(UTC))])
+        assert self._parse(manager).is_signature_valid(root_cert.public_key())
+
+    def test_aki_is_omitted_when_it_cannot_be_derived(self):
+        manager, _ = self._manager()
+        manager._root_cert = MagicMock()
+        manager._root_cert.extensions.get_extension_for_class.side_effect = RuntimeError("boom")
+        manager._root_cert.public_key.side_effect = RuntimeError("boom")
+        assert manager._authority_key_identifier() is None

@@ -14,11 +14,18 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509 import (
+    AuthorityKeyIdentifier,
     CertificateRevocationListBuilder,
+    CRLNumber,
+    CRLReason,
+    ExtensionNotFound,
+    ReasonFlags,
     RevokedCertificateBuilder,
+    SubjectKeyIdentifier,
 )
 
 from acmeeh.ca.cert_utils import signing_hash
+from acmeeh.core.types import RevocationReason
 
 if TYPE_CHECKING:
     from cryptography import x509
@@ -27,6 +34,19 @@ if TYPE_CHECKING:
     from acmeeh.repositories.certificate import CertificateRepository
 
 log = logging.getLogger(__name__)
+
+# RFC 5280 §5.3.1 reason codes; ``unspecified`` is conveyed by omitting the extension.
+_REASON_FLAGS: dict[RevocationReason | None, ReasonFlags] = {
+    RevocationReason.KEY_COMPROMISE: ReasonFlags.key_compromise,
+    RevocationReason.CA_COMPROMISE: ReasonFlags.ca_compromise,
+    RevocationReason.AFFILIATION_CHANGED: ReasonFlags.affiliation_changed,
+    RevocationReason.SUPERSEDED: ReasonFlags.superseded,
+    RevocationReason.CESSATION_OF_OPERATION: ReasonFlags.cessation_of_operation,
+    RevocationReason.CERTIFICATE_HOLD: ReasonFlags.certificate_hold,
+    RevocationReason.REMOVE_FROM_CRL: ReasonFlags.remove_from_crl,
+    RevocationReason.PRIVILEGE_WITHDRAWN: ReasonFlags.privilege_withdrawn,
+    RevocationReason.AA_COMPROMISE: ReasonFlags.aa_compromise,
+}
 
 _HEX_BASE = 16
 _STALE_MULTIPLIER = 2
@@ -264,6 +284,21 @@ class CRLManager:
                 exc_info=True,
             )
 
+    def _authority_key_identifier(self) -> AuthorityKeyIdentifier | None:
+        """AKI of the CA that signs the CRL (matches the issued certificates)."""
+        try:
+            ski = self._root_cert.extensions.get_extension_for_class(SubjectKeyIdentifier)
+            return AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski.value)
+        except ExtensionNotFound:
+            pass
+        except Exception:  # noqa: BLE001
+            log.debug("Cannot read the CA subject key identifier", exc_info=True)
+        try:
+            return AuthorityKeyIdentifier.from_issuer_public_key(self._root_cert.public_key())  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001
+            log.debug("Cannot derive the CRL authority key identifier", exc_info=True)
+            return None
+
     def _build(self) -> bytes:
         """Build a fresh DER-encoded CRL."""
         now = datetime.now(UTC)
@@ -292,9 +327,22 @@ class CRLManager:
                 .serial_number(serial)
                 .revocation_date(cert.revoked_at or now)
             )
+            reason = _REASON_FLAGS.get(cert.revocation_reason)
+            if reason is not None:
+                rev_builder = rev_builder.add_extension(CRLReason(reason), critical=False)
             builder = builder.add_revoked_certificate(
                 rev_builder.build(),
             )
+
+        # RFC 5280 §5.2: CRLNumber (monotonic) and AuthorityKeyIdentifier.
+        # A microsecond timestamp increases with every rebuild, on any instance.
+        builder = builder.add_extension(
+            CRLNumber(time.time_ns() // 1000),
+            critical=False,
+        )
+        aki = self._authority_key_identifier()
+        if aki is not None:
+            builder = builder.add_extension(aki, critical=False)
 
         crl = builder.sign(
             self._root_key,

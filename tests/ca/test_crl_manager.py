@@ -34,6 +34,7 @@ def _make_revoked_cert(serial="abcdef0123456789", revoked_at=None):
     cert = MagicMock()
     cert.serial_number = serial
     cert.revoked_at = revoked_at or datetime.now(UTC)
+    cert.revocation_reason = None
     return cert
 
 
@@ -56,6 +57,7 @@ def _setup_crl_builder_mock(MockCRLBuilder):
     mock_builder.last_update.return_value = mock_builder
     mock_builder.next_update.return_value = mock_builder
     mock_builder.add_revoked_certificate.return_value = mock_builder
+    mock_builder.add_extension.return_value = mock_builder
 
     mock_crl = MagicMock()
     mock_builder.sign.return_value = mock_crl
@@ -70,6 +72,7 @@ def _setup_rev_builder_mock(MockRevBuilder):
     MockRevBuilder.return_value = mock_rev
     mock_rev.serial_number.return_value = mock_rev
     mock_rev.revocation_date.return_value = mock_rev
+    mock_rev.add_extension.return_value = mock_rev
     mock_rev.build.return_value = MagicMock(name="revoked_certificate_object")
     return mock_rev
 
