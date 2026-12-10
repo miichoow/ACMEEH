@@ -1682,11 +1682,17 @@ ACME Renewal Information (draft-ietf-acme-ari).
    * - ``renewal_percentage``
      - float
      - ``0.6667``
-     - Suggested renewal point (fraction of validity)
+     - Fraction of the certificate lifetime *elapsed* before renewal is suggested
+       (``0.6667`` = after two thirds).  The suggested window runs from that point to
+       the middle of the remaining lifetime, so it always ends before expiry
    * - ``path``
      - string
      - ``/renewalInfo``
      - ARI endpoint path
+   * - ``retry_after_seconds``
+     - integer
+     - ``21600``
+     - ``Retry-After`` value (poll interval) returned with every renewalInfo response
 
 audit_export
 ------------

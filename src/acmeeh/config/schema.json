@@ -666,7 +666,8 @@
       "properties": {
         "enabled":             { "type": "boolean", "default": false },
         "renewal_percentage":  { "type": "number", "minimum": 0.01, "maximum": 1.0, "default": 0.6667 },
-        "path":                { "type": "string", "default": "/renewalInfo" }
+        "path":                { "type": "string", "default": "/renewalInfo" },
+        "retry_after_seconds": { "$ref": "#/$defs/positive_integer", "default": 21600 }
       }
     },
 

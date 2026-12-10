@@ -661,14 +661,13 @@ class TestShouldRenew:
         """Certificate in the renewal window: should_renew returns True.
 
         A 90-day cert with 66.67% renewal_percentage has a window starting
-        at notAfter - 60 days.  If we are 50 days before expiry (i.e. past
-        the window start), should_renew must be True.
+        60 days after issuance.  80 days after issuance we are past the
+        window start, so should_renew must be True.
         """
         now = datetime.now(UTC)
         not_before = now - timedelta(days=80)
         not_after = now + timedelta(days=10)
-        # validity = 90 days, window offset = 90 * 0.6667 ~ 60 days
-        # window_start = not_after - 60 days = now - 50 days  (in the past)
+        # validity = 90 days; window_start = not_before + 60 days = now - 20 days
 
         cert_repo = RenewalCertRepo()
         cert = FakeRenewalCert(
@@ -688,14 +687,13 @@ class TestShouldRenew:
         """Certificate NOT yet in the renewal window: should_renew returns False.
 
         A 90-day cert with 66.67% renewal percentage has a window starting
-        at notAfter - 60 days.  If we are 70 days before expiry (i.e. still
-        before the window start), should_renew must be False.
+        60 days after issuance.  Only 20 days after issuance we are still
+        before the window start, so should_renew must be False.
         """
         now = datetime.now(UTC)
         not_before = now - timedelta(days=20)
         not_after = now + timedelta(days=70)
-        # validity = 90 days, window offset = 90 * 0.6667 ~ 60 days
-        # window_start = not_after - 60 days = now + 10 days  (in the future)
+        # validity = 90 days; window_start = not_before + 60 days = now + 40 days
 
         cert_repo = RenewalCertRepo()
         cert = FakeRenewalCert(

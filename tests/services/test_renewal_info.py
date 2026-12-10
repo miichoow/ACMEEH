@@ -69,7 +69,7 @@ def service(cert_repo, settings):
 
 
 class TestWindowComputation:
-    """suggestedWindow.start = notAfter - (validity * renewal_pct)."""
+    """suggestedWindow starts after ``renewal_percentage`` of the lifetime has elapsed."""
 
     def test_window_start_computation(self, cert_repo):
         now = datetime.now(UTC)
@@ -97,15 +97,16 @@ class TestWindowComputation:
         assert "start" in window
         assert "end" in window
 
-        # Verify the end is notAfter
-        window_end = datetime.fromisoformat(window["end"])
-        assert abs((window_end - not_after).total_seconds()) < 2
-
-        # Verify start = notAfter - (validity * pct)
-        expected_offset = validity_seconds * pct
-        expected_start = not_after - timedelta(seconds=expected_offset)
+        # start = notBefore + validity * pct
+        expected_start = not_before + timedelta(seconds=validity_seconds * pct)
         window_start = datetime.fromisoformat(window["start"])
         assert abs((window_start - expected_start).total_seconds()) < 2
+
+        # the window ends halfway between its start and expiry, never at expiry
+        window_end = datetime.fromisoformat(window["end"])
+        expected_end = window_start + (not_after - window_start) / 2
+        assert abs((window_end - expected_end).total_seconds()) < 2
+        assert window_end < not_after
 
     def test_different_renewal_percentage(self, cert_repo):
         now = datetime.now(UTC)
@@ -128,9 +129,38 @@ class TestWindowComputation:
         assert result is not None
 
         validity = (not_after - not_before).total_seconds()
-        expected_start = not_after - timedelta(seconds=validity * 0.5)
+        expected_start = not_before + timedelta(seconds=validity * 0.5)
         window_start = datetime.fromisoformat(result["suggestedWindow"]["start"])
         assert abs((window_start - expected_start).total_seconds()) < 2
+
+    @pytest.mark.parametrize("pct", [0.01, 0.5, 0.6667, 1.0])
+    def test_higher_percentage_means_later_and_window_stays_before_expiry(self, cert_repo, pct):
+        now = datetime.now(UTC)
+        not_before, not_after = now - timedelta(days=10), now + timedelta(days=80)
+        cert_repo.add(FakeCert(uuid4(), "pct01", not_before, not_after))
+        service = RenewalInfoService(cert_repo, _ari_settings(renewal_percentage=pct))
+
+        window = service.get_renewal_info("pct01")["suggestedWindow"]
+        start = datetime.fromisoformat(window["start"])
+        end = datetime.fromisoformat(window["end"])
+        assert not_before <= start < end < not_after
+        # even at 100 % the window opens 10 % of the lifetime before expiry
+        assert start <= not_after - (not_after - not_before) * 0.1 + timedelta(seconds=2)
+
+    def test_percentage_is_monotonic(self, cert_repo):
+        now = datetime.now(UTC)
+        cert_repo.add(
+            FakeCert(uuid4(), "mono01", now - timedelta(days=10), now + timedelta(days=80))
+        )
+        starts = [
+            datetime.fromisoformat(
+                RenewalInfoService(cert_repo, _ari_settings(renewal_percentage=p)).get_renewal_info(
+                    "mono01"
+                )["suggestedWindow"]["start"]
+            )
+            for p in (0.1, 0.4, 0.7)
+        ]
+        assert starts == sorted(starts)
 
 
 class TestCertIDEncoding:
@@ -255,6 +285,23 @@ class TestRevokedCert:
         window_start = datetime.fromisoformat(result["suggestedWindow"]["start"])
         # Window start should be approximately "now" (within a few seconds)
         assert abs((window_start - now).total_seconds()) < 5
+        # and ends soon after, even though the certificate itself expires later
+        window_end = datetime.fromisoformat(result["suggestedWindow"]["end"])
+        assert timedelta(minutes=59) < window_end - now < timedelta(minutes=61)
+
+    def test_revoked_and_expired_certificate_still_has_a_valid_window(self, cert_repo, service):
+        now = datetime.now(UTC)
+        cert_repo.add(
+            FakeCert(
+                id=uuid4(),
+                serial_number="revoked02",
+                not_before_cert=now - timedelta(days=90),
+                not_after_cert=now - timedelta(days=1),
+                revoked_at=now - timedelta(days=5),
+            )
+        )
+        window = service.get_renewal_info("revoked02")["suggestedWindow"]
+        assert datetime.fromisoformat(window["start"]) < datetime.fromisoformat(window["end"])
 
 
 class TestCertNotFound:
@@ -286,4 +333,13 @@ class TestRetryAfter:
         assert result is not None
         assert "retryAfter" in result
         assert isinstance(result["retryAfter"], int)
-        assert result["retryAfter"] >= 3600  # Minimum 1 hour
+        assert result["retryAfter"] == 21600  # fixed default, independent of the window
+
+    def test_retry_after_is_configurable_and_independent_of_the_window(self, cert_repo):
+        now = datetime.now(UTC)
+        cert_repo.add(
+            FakeCert(uuid4(), "retry02", now - timedelta(days=1), now + timedelta(days=89))
+        )
+        service = RenewalInfoService(cert_repo, _ari_settings(retry_after_seconds=900))
+        # the window opens in ~60 days, yet the client is told to poll again soon
+        assert service.get_renewal_info("retry02")["retryAfter"] == 900

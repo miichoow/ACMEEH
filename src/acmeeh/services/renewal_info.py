@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from acmeeh.repositories.certificate import CertificateRepository
 
 log = logging.getLogger(__name__)
+
+# Even with a renewal percentage of 100 % the window opens this fraction of the
+# validity before expiry.
+_MIN_REMAINING_FRACTION = 0.1
 
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -120,20 +124,21 @@ class RenewalInfoService:
 
         now = datetime.now(UTC)
 
-        # Compute suggested window
-        validity_duration = (cert.not_after_cert - cert.not_before_cert).total_seconds()
-        renewal_offset = validity_duration * self._settings.renewal_percentage
+        # ``renewal_percentage`` is the elapsed fraction of the validity after
+        # which renewal is suggested.  The window runs from that point to the
+        # middle of the remaining lifetime so it always ends before expiry.
+        validity = cert.not_after_cert - cert.not_before_cert
+        start = cert.not_before_cert + validity * self._settings.renewal_percentage
+        window_start_dt = min(start, cert.not_after_cert - validity * _MIN_REMAINING_FRACTION)
+        window_end_dt = window_start_dt + (cert.not_after_cert - window_start_dt) / 2
 
-        window_start = cert.not_after_cert.timestamp() - renewal_offset
-        window_start_dt = datetime.fromtimestamp(window_start, tz=UTC)
-        window_end_dt = cert.not_after_cert
-
-        # If cert is revoked, window starts now
+        # A revoked certificate must be replaced right away
         if cert.revoked_at is not None:
             window_start_dt = now
+            window_end_dt = now + timedelta(hours=1)
 
-        # Compute retry-after (seconds until window start, min 1 hour)
-        retry_after = max(int((window_start_dt - now).total_seconds()), 3600)
+        # Poll interval (RFC 9773 §4.3.3): fixed and bounded
+        retry_after = self._settings.retry_after_seconds
 
         return {
             "suggestedWindow": {

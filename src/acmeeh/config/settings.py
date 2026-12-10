@@ -1219,6 +1219,7 @@ class AriSettings:
     enabled: bool
     renewal_percentage: float
     path: str
+    retry_after_seconds: int = 21600
 
 
 def _build_ari(data: dict | None) -> AriSettings:
@@ -1227,6 +1228,7 @@ def _build_ari(data: dict | None) -> AriSettings:
         enabled=d.get("enabled", False),
         renewal_percentage=d.get("renewal_percentage", 0.6667),
         path=d.get("path", "/renewalInfo"),
+        retry_after_seconds=d.get("retry_after_seconds", 21600),
     )
 
 

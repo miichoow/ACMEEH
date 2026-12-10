@@ -333,6 +333,16 @@ class TestSmtpValidation:
         assert custom.use_ssl is True
 
 
+class TestAriSettings:
+    def test_retry_after_default(self, tmp_path):
+        config = _make_config(tmp_path, {"ari": {"enabled": True}})
+        assert config.settings.ari.retry_after_seconds == 21600
+
+    def test_retry_after_custom(self, tmp_path):
+        config = _make_config(tmp_path, {"ari": {"enabled": True, "retry_after_seconds": 600}})
+        assert config.settings.ari.retry_after_seconds == 600
+
+
 class TestTosValidation:
     """Test TOS config validation."""
 
