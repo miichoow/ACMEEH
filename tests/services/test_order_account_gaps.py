@@ -623,6 +623,22 @@ class TestAccountServiceCreateOrFind:
         # _notify_registration_failure filters for mailto: -- none here
         # but the method should still be entered (line 140)
 
+    def test_non_string_contact_is_rejected_not_a_server_error(self):
+        """A non-string contact must give a client error even with a notifier."""
+        account_repo = MagicMock()
+        account_repo.find_by_thumbprint.return_value = None
+        notifier = MagicMock()
+
+        svc = _build_account_service(
+            account_repo=account_repo,
+            notification_service=notifier,
+        )
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_or_find(_JWK, contact=[5, "mailto:test@example.com"])
+        assert exc_info.value.status == 400
+        notifier.notify.assert_called_once()
+        assert notifier.notify.call_args.args[2]["contacts"] == ["mailto:test@example.com"]
+
 
 # ===================================================================
 # AccountService -- EAB parsing  (lines 235-236, 255, 261)

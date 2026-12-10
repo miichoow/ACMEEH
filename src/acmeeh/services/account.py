@@ -357,9 +357,11 @@ class AccountService:
         contact: list[str],
     ) -> None:
         """Send a notification about a failed registration attempt."""
+        # The contacts failed validation, so they may not even be strings.
+        uris = [uri for uri in contact if isinstance(uri, str)] if isinstance(contact, list) else []
         recipients = [
             uri.removeprefix(_MAILTO_PREFIX)
-            for uri in contact
+            for uri in uris
             if uri.lower().startswith(_MAILTO_PREFIX)
         ]
         if recipients and self._notifier is not None:
@@ -368,7 +370,7 @@ class AccountService:
                 None,
                 {
                     "error_detail": "Contact validation failed",
-                    "contacts": contact,
+                    "contacts": uris,
                 },
                 explicit_recipients=recipients,
             )
