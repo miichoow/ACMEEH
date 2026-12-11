@@ -533,6 +533,22 @@ CREATE INDEX IF NOT EXISTS idx_admin_token_blacklist_expires
     ON admin.token_blacklist (expires_at);
 
 -- =========================================================================
+-- Admin login throttling (shared by every worker and instance)
+-- =========================================================================
+CREATE TABLE IF NOT EXISTS admin.login_failures (
+    rate_key   VARCHAR(512) NOT NULL,
+    failed_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_login_failures_key
+    ON admin.login_failures (rate_key, failed_at);
+
+CREATE TABLE IF NOT EXISTS admin.login_lockouts (
+    rate_key      VARCHAR(512) PRIMARY KEY,
+    locked_until  TIMESTAMPTZ  NOT NULL
+);
+
+-- =========================================================================
 -- CRL cache (HA-safe — shared across instances)
 -- =========================================================================
 CREATE TABLE IF NOT EXISTS crl_cache (

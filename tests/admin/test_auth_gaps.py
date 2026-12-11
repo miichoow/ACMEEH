@@ -176,6 +176,96 @@ def _clear_blacklist():
 # ===========================================================================
 
 
+class _FakeLoginDb:
+    """Just enough of the database to emulate the two login throttling tables."""
+
+    def __init__(self):
+        self.failures: dict[str, int] = {}
+        self.lockouts: dict[str, int] = {}
+        self.statements: list[str] = []
+
+    def execute(self, sql, params=()):
+        self.statements.append(sql)
+        if sql.startswith("INSERT INTO admin.login_failures"):
+            self.failures[params[0]] = self.failures.get(params[0], 0) + 1
+        elif sql.startswith("INSERT INTO admin.login_lockouts"):
+            self.lockouts[params[0]] = params[1]
+        elif sql.startswith("DELETE FROM admin.login_failures WHERE rate_key"):
+            self.failures.pop(params[0], None)
+        elif sql.startswith("DELETE FROM admin.login_lockouts WHERE rate_key"):
+            self.lockouts.pop(params[0], None)
+
+    def fetch_value(self, sql, params=()):
+        if "FROM admin.login_lockouts" in sql:
+            return self.lockouts.get(params[0])
+        return self.failures.get(params[0], 0)
+
+
+class TestLoginRateLimiterShared:
+    """The lockout lives in the database: another worker's limiter sees it (BUG-072)."""
+
+    def _pair(self, db):
+        workers = []
+        for _ in range(2):
+            limiter = LoginRateLimiter(max_attempts=3, window_seconds=60, lockout_seconds=120)
+            limiter.set_db(db)
+            workers.append(limiter)
+        return workers
+
+    def test_lockout_is_seen_by_every_worker(self):
+        db = _FakeLoginDb()
+        a, b = self._pair(db)
+        for _ in range(3):
+            a.record_failure("1.2.3.4:bob")
+        with pytest.raises(AcmeProblem) as exc_info:
+            b.check("1.2.3.4:bob")  # never saw a failure itself
+        assert exc_info.value.status == 429
+        assert exc_info.value.extra_headers["Retry-After"] == "120"
+
+    def test_failures_from_both_workers_add_up(self):
+        db = _FakeLoginDb()
+        a, b = self._pair(db)
+        a.record_failure("k")
+        b.record_failure("k")
+        a.check("k")  # 2 of 3: not locked yet
+        b.record_failure("k")
+        with pytest.raises(AcmeProblem):
+            a.check("k")
+
+    def test_success_clears_the_shared_state(self):
+        db = _FakeLoginDb()
+        a, b = self._pair(db)
+        for _ in range(3):
+            a.record_failure("k")
+        b.record_success("k")
+        a.check("k")
+        assert db.failures == {} and db.lockouts == {}
+
+    def test_other_keys_are_not_affected(self):
+        db = _FakeLoginDb()
+        a, _ = self._pair(db)
+        for _ in range(3):
+            a.record_failure("1.2.3.4:bob")
+        a.check("1.2.3.4:alice")
+
+    def test_database_error_falls_back_to_memory(self):
+        db = MagicMock()
+        db.execute.side_effect = RuntimeError("db down")
+        db.fetch_value.side_effect = RuntimeError("db down")
+        limiter = LoginRateLimiter(max_attempts=2, window_seconds=60, lockout_seconds=120)
+        limiter.set_db(db)
+        limiter.record_failure("k")
+        limiter.record_failure("k")
+        db.fetch_value.side_effect = RuntimeError("db down")
+        with pytest.raises(AcmeProblem):
+            limiter.check("k")
+
+    def test_unexpected_database_answer_never_locks_anyone_out(self):
+        limiter = LoginRateLimiter()
+        limiter.set_db(MagicMock())  # fetch_value returns a MagicMock
+        limiter.check("k")
+
+
 class TestLoginRateLimiter:
     """Tests for LoginRateLimiter.check, record_failure, record_success."""
 

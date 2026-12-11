@@ -152,6 +152,11 @@ class LoginRateLimiter:
     Tracks failed attempts per IP/username and blocks after
     max_attempts within window_seconds.
     Lockout lasts lockout_seconds.
+
+    Once a database is attached (:meth:`set_db`) the counters live in
+    ``admin.login_failures`` / ``admin.login_lockouts`` so every gunicorn
+    worker and instance enforces the same lockout; the in-memory dicts are
+    only the fallback when there is no database or it fails.
     """
 
     def __init__(
@@ -173,25 +178,75 @@ class LoginRateLimiter:
         self._attempts: dict[str, list[float]] = {}
         self._lockouts: dict[str, float] = {}
         self._lock = threading.Lock()
+        self._db: Database | None = None
+
+    def set_db(self, db: Database | None) -> None:
+        """Share the counters between workers and instances through *db*."""
+        self._db = db
+
+    @staticmethod
+    def _locked_out(remaining: int) -> AcmeProblem:
+        return AcmeProblem(
+            ADMIN_UNAUTHORIZED,
+            f"Too many failed login attempts. Try again in {remaining} seconds.",
+            status=429,
+            headers={"Retry-After": str(remaining)},
+        )
 
     def check(self, key: str) -> None:
         """Raise ``AcmeProblem`` if the key is locked out."""
+        if self._db is not None:
+            try:
+                remaining = self._db.fetch_value(
+                    "SELECT CEIL(EXTRACT(EPOCH FROM locked_until - now()))::int "
+                    "FROM admin.login_lockouts "
+                    "WHERE rate_key = %s AND locked_until > now()",
+                    (key,),
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("Login lockout lookup failed, using the in-memory state")
+            else:
+                if isinstance(remaining, int) and remaining > 0:
+                    raise self._locked_out(remaining)
+                return
         now = time.monotonic()
         with self._lock:
             lockout_until = self._lockouts.get(key, 0)
             if now < lockout_until:
-                remaining = int(lockout_until - now)
-                raise AcmeProblem(
-                    ADMIN_UNAUTHORIZED,
-                    f"Too many failed login attempts. Try again in {remaining} seconds.",
-                    status=429,
-                    headers={
-                        "Retry-After": str(remaining),
-                    },
+                raise self._locked_out(int(lockout_until - now))
+
+    def _record_failure_db(self, key: str) -> bool:
+        """Record a failure in the database; return ``False`` if that was not possible."""
+        assert self._db is not None
+        try:
+            self._db.execute(
+                "DELETE FROM admin.login_failures "
+                "WHERE failed_at < now() - interval '1 second' * %s",
+                (self._window,),
+            )
+            self._db.execute("DELETE FROM admin.login_lockouts WHERE locked_until < now()")
+            self._db.execute("INSERT INTO admin.login_failures (rate_key) VALUES (%s)", (key,))
+            count = self._db.fetch_value(
+                "SELECT COUNT(*) FROM admin.login_failures WHERE rate_key = %s",
+                (key,),
+            )
+            if isinstance(count, int) and count >= self._max_attempts:
+                self._db.execute(
+                    "INSERT INTO admin.login_lockouts (rate_key, locked_until) "
+                    "VALUES (%s, now() + interval '1 second' * %s) "
+                    "ON CONFLICT (rate_key) DO UPDATE SET locked_until = EXCLUDED.locked_until",
+                    (key, self._lockout),
                 )
+                log.warning("Login lockout triggered for key: %s", key)
+        except Exception:  # noqa: BLE001
+            log.exception("Login failure bookkeeping failed, using the in-memory state")
+            return False
+        return True
 
     def record_failure(self, key: str) -> None:
         """Record a failed login attempt."""
+        if self._db is not None and self._record_failure_db(key):
+            return
         now = time.monotonic()
         with self._lock:
             attempts = self._attempts.setdefault(key, [])
@@ -208,6 +263,12 @@ class LoginRateLimiter:
 
     def record_success(self, key: str) -> None:
         """Clear attempts on successful login."""
+        if self._db is not None:
+            try:
+                self._db.execute("DELETE FROM admin.login_failures WHERE rate_key = %s", (key,))
+                self._db.execute("DELETE FROM admin.login_lockouts WHERE rate_key = %s", (key,))
+            except Exception:  # noqa: BLE001
+                log.exception("Login lockout reset failed")
         with self._lock:
             self._attempts.pop(key, None)
             self._lockouts.pop(key, None)

@@ -237,7 +237,10 @@ class Container:
         self.admin_service: AdminUserService | None = None
 
         if settings.admin_api.enabled:
-            from acmeeh.admin.auth import get_token_blacklist  # noqa: PLC0415
+            from acmeeh.admin.auth import (  # noqa: PLC0415
+                get_login_limiter,
+                get_token_blacklist,
+            )
             from acmeeh.admin.repository import (  # noqa: PLC0415
                 AdminUserRepository as _AUR,  # noqa: N814
             )
@@ -256,6 +259,7 @@ class Container:
 
             # Wire DB into token blacklist for HA-safe revocation
             get_token_blacklist().set_db(db)
+            get_login_limiter().set_db(db)
 
             self.admin_user_repo = _AUR(db)
             self.admin_audit_repo = _ALR(db)
