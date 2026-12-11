@@ -1107,8 +1107,19 @@ class CertificateService:
         # Validate CSR key strength against global minimums
         self._validate_csr_key_strength(csr, order_id, account_id)
 
-        # Validate CSR SANs match order identifiers
-        self._validate_csr_identifiers(csr, order)
+        # Validate CSR SANs match order identifiers.  Like every other CSR check,
+        # a failure ends the order: it must not stay ``processing`` forever.
+        try:
+            self._validate_csr_identifiers(csr, order)
+        except AcmeProblem as exc:
+            self._orders.transition_status(
+                order_id,
+                OrderStatus.PROCESSING,
+                OrderStatus.INVALID,
+                error={"type": exc.error_type, "detail": exc.detail},
+            )
+            security_events.csr_rejected(account_id, exc.detail)
+            raise
 
         # CSR profile validation
         self._validate_csr_profile(csr, account_id, order_id)

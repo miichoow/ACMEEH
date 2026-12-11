@@ -367,3 +367,36 @@ class TestCsrKeyChecks:
         svc._validate_csr_key_strength(
             _csr(_key(), [x509.DNSName("example.com")]), uuid4(), uuid4()
         )
+
+
+class TestCsrIdentifierMismatchEndsTheOrder:
+    """A SAN mismatch must not leave the order ``processing`` forever (BUG-073)."""
+
+    @pytest.mark.parametrize(
+        "sans",
+        [
+            [x509.DNSName("example.com"), x509.DNSName("extra.example.com")],  # extra
+            [x509.DNSName("other.example.com")],  # missing + extra
+            [x509.DNSName("example.com"), x509.DNSName("example.com")],  # duplicate
+            [x509.DNSName("example.com"), x509.RFC822Name("a@example.com")],  # unsupported type
+        ],
+    )
+    def test_order_becomes_invalid(self, sans):
+        svc, order_repo, _ = _service()
+        order = _order()
+        csr = _csr(_key(), sans)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc._parse_and_validate_csr(_csr_der(csr), order, order.id, order.account_id)
+        assert exc_info.value.error_type == BAD_CSR
+        order_repo.transition_status.assert_called_once()
+        args, kwargs = order_repo.transition_status.call_args
+        assert args == (order.id, OrderStatus.PROCESSING, OrderStatus.INVALID)
+        assert kwargs["error"]["type"] == BAD_CSR
+        assert kwargs["error"]["detail"] == exc_info.value.detail
+
+    def test_matching_csr_leaves_the_order_alone(self):
+        svc, order_repo, _ = _service()
+        order = _order()
+        csr = _csr(_key(), [x509.DNSName("example.com")])
+        svc._parse_and_validate_csr(_csr_der(csr), order, order.id, order.account_id)
+        order_repo.transition_status.assert_not_called()
