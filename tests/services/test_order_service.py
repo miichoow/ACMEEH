@@ -333,6 +333,21 @@ class TestValidateIpIdentifier:
         with pytest.raises(AcmeProblem, match="Invalid IP address"):
             svc._validate_ip_identifier("not-an-ip")
 
+    @pytest.mark.parametrize("value", ["fe80::1%eth0", "fe80::1%1", "2001:db8::1%" + "z" * 300])
+    def test_zone_rejected(self, value):
+        """BUG-089: a zoned IPv6 address cannot go in a certificate."""
+        svc = _make_service()
+        with pytest.raises(AcmeProblem, match="zone"):
+            svc._validate_ip_identifier(value)
+
+
+def test_canonical_ip():
+    from acmeeh.services.order import canonical_ip
+
+    assert canonical_ip("2001:0DB8:0:0::1") == "2001:db8::1"
+    assert canonical_ip("10.0.0.1") == "10.0.0.1"
+    assert canonical_ip("not-an-ip") is None
+
 
 # ---------------------------------------------------------------------------
 # TestDomainMatches

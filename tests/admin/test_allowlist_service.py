@@ -213,6 +213,24 @@ class TestCreateAllowedIdentifier:
             service.create_allowed_identifier("ip", "not-an-ip")
         assert "400" in str(exc_info.value.status)
 
+    def test_ipv6_stored_canonical(self, service):
+        """BUG-089: stored in RFC 5952 form so it matches what ACME clients send."""
+        ident = service.create_allowed_identifier("ip", "2001:0DB8:0:0::1")
+        assert ident.identifier_value == "2001:db8::1"
+
+    def test_ipv6_canonical_duplicate_rejected(self, service):
+        service.create_allowed_identifier("ip", "2001:db8::2")
+        with pytest.raises(Exception) as exc_info:
+            service.create_allowed_identifier("ip", "2001:DB8::2")
+        assert "409" in str(exc_info.value.status)
+
+    @pytest.mark.parametrize("value", ["fe80::1%eth0", "fe80::2%" + "z" * 300])
+    def test_ip_zone_rejected(self, service, value):
+        with pytest.raises(Exception) as exc_info:
+            service.create_allowed_identifier("ip", value)
+        assert "400" in str(exc_info.value.status)
+        assert "zone" in exc_info.value.detail
+
     def test_dns_lowercased(self, service):
         ident = service.create_allowed_identifier("dns", "UPPER.COM")
         assert ident.identifier_value == "upper.com"

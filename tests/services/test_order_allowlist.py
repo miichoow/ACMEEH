@@ -320,6 +320,24 @@ class TestEnforcementEnabled:
         )
         assert order.status == OrderStatus.PENDING
 
+    @pytest.mark.parametrize(
+        ("stored", "requested"),
+        [
+            ("2001:DB8::1", "2001:db8::1"),
+            ("2001:0db8:0:0::1", "2001:db8::1"),
+            ("2001:db8::1", "2001:DB8::1"),
+        ],
+    )
+    def test_ip_compared_in_canonical_form(self, stored, requested):
+        """BUG-089: two spellings of one IPv6 address are the same identifier."""
+        repo = StubAllowlistRepo()
+        account_id = uuid4()
+        repo.set_allowed(account_id, [("ip", stored)])
+
+        svc = _make_service(enforce=True, allowlist_repo=repo, allow_ip=True)
+        order, _ = svc.create_order(account_id, [{"type": "ip", "value": requested}])
+        assert order.status == OrderStatus.PENDING
+
     def test_ip_mismatch_rejected(self):
         repo = StubAllowlistRepo()
         account_id = uuid4()

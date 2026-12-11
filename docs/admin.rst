@@ -742,6 +742,10 @@ internationalised labels converted to their A-label form. Labels may only contai
 and hyphens (1-63 characters), the whole name is at most 253 characters and IP literals must be
 added with type ``ip``.
 
+IP values are stored in canonical form (RFC 5952 for IPv6: ``2001:0DB8::1`` becomes
+``2001:db8::1``) and compared in that form, whatever spelling the ACME client sends. Addresses
+with a zone (``fe80::1%eth0``) are refused, both here and in orders.
+
 .. note::
 
    A wildcard entry ``*.example.com`` authorises ``example.com`` itself and every deeper level

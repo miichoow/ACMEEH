@@ -880,12 +880,15 @@ class OrderService:
     def _validate_ip_identifier(self, value: str) -> None:
         """Validate an IP identifier."""
         try:
-            ipaddress.ip_address(value)
+            addr = ipaddress.ip_address(value)
         except ValueError as err:
             raise AcmeProblem(
                 MALFORMED,
                 f"Invalid IP address '{value}'",
             ) from err
+        if getattr(addr, "scope_id", None):
+            # A zone (fe80::1%eth0) is local to one host and cannot go in a certificate
+            raise AcmeProblem(MALFORMED, f"IP address '{value}' must not carry a zone")
 
     @staticmethod
     def _domain_matches(domain: str, pattern: str) -> bool:
@@ -975,12 +978,13 @@ class OrderService:
             return
 
         allowed_dns = [v for t, v in allowed if t == "dns"]
-        allowed_ips = {v for t, v in allowed if t == "ip"}
+        # IPs compare in canonical form (RFC 5952): "2001:DB8::1" and "2001:0db8::1" are one address
+        allowed_ips = {canonical_ip(v) for t, v in allowed if t == "ip"} - {None}
 
         rejected = []
         for ident in identifiers:
             if ident.type == IdentifierType.IP:
-                if ident.value not in allowed_ips:
+                if canonical_ip(ident.value) not in allowed_ips:
                     rejected.append(ident)
             else:
                 # DNS: a wildcard identifier is only covered by a wildcard
@@ -1057,6 +1061,14 @@ def _build_identifiers_from_sans(
         else:
             identifiers.append({"type": "ip", "value": san})
     return identifiers
+
+
+def canonical_ip(value: str) -> str | None:
+    """Return the canonical text of an IP address (RFC 5952 for IPv6), or None if invalid."""
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
 
 
 def _parse_optional_datetime(value: str) -> datetime:

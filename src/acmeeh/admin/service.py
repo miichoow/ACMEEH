@@ -1003,6 +1003,13 @@ class AdminUserService:
                     f"Invalid IP address '{identifier_value}'",
                     status=400,
                 )
+            if getattr(addr, "scope_id", None):
+                msg = "about:blank"
+                raise AcmeProblem(
+                    msg,
+                    f"IP address '{identifier_value}' must not carry a zone",
+                    status=400,
+                )
             if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
                 msg = "about:blank"
                 raise AcmeProblem(
@@ -1010,6 +1017,8 @@ class AdminUserService:
                     f"IP address '{identifier_value}' is not allowed (loopback, unspecified, or multicast)",
                     status=400,
                 )
+            # Store the canonical form (RFC 5952), as DNS values are stored lower-cased
+            identifier_value = str(addr)
         else:
             identifier_value = self._normalize_dns_value(identifier_value)
 
