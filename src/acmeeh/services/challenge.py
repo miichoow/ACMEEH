@@ -295,6 +295,11 @@ class ChallengeService:
     # Internal validation logic
     # ------------------------------------------------------------------
 
+    def get_challenge(self, challenge_id: UUID, account_id: UUID) -> Challenge:
+        """Return a challenge of *account_id* (404 if unknown, 403 if another account's)."""
+        challenge, _ = self._lookup_and_verify(challenge_id, account_id)
+        return challenge
+
     def _lookup_and_verify(
         self,
         challenge_id: UUID,

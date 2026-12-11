@@ -36,12 +36,8 @@ def trigger_challenge(challenge_id):
     payload = g.payload
 
     if payload is None:
-        # POST-as-GET: return current state
-        challenge = container.challenges.find_by_id(challenge_id)
-        if challenge is None:
-            from acmeeh.app.errors import MALFORMED, AcmeProblem
-
-            raise AcmeProblem(MALFORMED, "Challenge not found", status=404)
+        # POST-as-GET: return current state, to the owning account only
+        challenge = container.challenge_service.get_challenge(challenge_id, g.account.id)
         body = serialize_challenge(
             challenge,
             container.urls,

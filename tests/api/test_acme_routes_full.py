@@ -25,7 +25,9 @@ from flask import Flask
 
 from acmeeh.app.errors import (
     MALFORMED,
+    UNAUTHORIZED,
     UNSUPPORTED_IDENTIFIER,
+    AcmeProblem,
     register_error_handlers,
 )
 from acmeeh.core.jws import JWSObject
@@ -1196,7 +1198,7 @@ class TestTriggerChallenge:
         ch = _mock_challenge()
         container = _container()
         container.account_service.find_by_id.return_value = acct
-        container.challenges.find_by_id.return_value = ch
+        container.challenge_service.get_challenge.return_value = ch
 
         jws_obj = self._jws(acct, payload=None, payload_b64="")
 
@@ -1215,6 +1217,31 @@ class TestTriggerChallenge:
         assert data["token"] == "test-token"
         # Link: rel="up" should reference the parent authz
         assert 'rel="up"' in resp.headers.get("Link", "")
+        container.challenge_service.get_challenge.assert_called_once_with(ch.id, acct.id)
+
+    # -- POST-as-GET: another account's challenge (BUG-087) -----------------
+
+    def test_post_as_get_other_account_forbidden(self):
+        acct = _mock_account()
+        container = _container()
+        container.account_service.find_by_id.return_value = acct
+        container.challenge_service.get_challenge.side_effect = AcmeProblem(
+            UNAUTHORIZED, "Challenge does not belong to this account", status=403
+        )
+
+        jws_obj = self._jws(acct, payload=None, payload_b64="")
+
+        app = self._app(container)
+        p1, p2, p3, p4, p5 = _jws_patches(jws_obj)
+        with p1, p2, p3, p4, p5:
+            with app.test_client() as c:
+                resp = c.post(
+                    f"/chall/{uuid4()}",
+                    data=b"{}",
+                    content_type="application/jose+json",
+                )
+        assert resp.status_code == 403
+        assert "token" not in resp.get_json()
 
     # -- POST-as-GET: challenge not found -----------------------------------
 
@@ -1222,7 +1249,9 @@ class TestTriggerChallenge:
         acct = _mock_account()
         container = _container()
         container.account_service.find_by_id.return_value = acct
-        container.challenges.find_by_id.return_value = None
+        container.challenge_service.get_challenge.side_effect = AcmeProblem(
+            MALFORMED, "Challenge not found", status=404
+        )
 
         jws_obj = self._jws(acct, payload=None, payload_b64="")
 

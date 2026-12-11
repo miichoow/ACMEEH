@@ -178,6 +178,34 @@ def jwk():
 # =========================================================================
 
 
+class TestGetChallenge:
+    """POST-as-GET read of a challenge checks the owning account (BUG-087)."""
+
+    def test_own_challenge_is_returned(self, service, challenge_repo, authz_repo):
+        account_id = uuid4()
+        authz_id = uuid4()
+        challenge = _make_challenge(authz_id=authz_id)
+        challenge_repo.find_by_id.return_value = challenge
+        authz_repo.find_by_id.return_value = _make_authz(authz_id=authz_id, account_id=account_id)
+        assert service.get_challenge(challenge.id, account_id) is challenge
+
+    def test_other_accounts_challenge_is_refused(self, service, challenge_repo, authz_repo):
+        authz_id = uuid4()
+        challenge = _make_challenge(authz_id=authz_id)
+        challenge_repo.find_by_id.return_value = challenge
+        authz_repo.find_by_id.return_value = _make_authz(authz_id=authz_id, account_id=uuid4())
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.get_challenge(challenge.id, uuid4())
+        assert exc_info.value.status == 403
+        assert UNAUTHORIZED in exc_info.value.error_type
+
+    def test_unknown_challenge_is_404(self, service, challenge_repo):
+        challenge_repo.find_by_id.return_value = None
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.get_challenge(uuid4(), uuid4())
+        assert exc_info.value.status == 404
+
+
 class TestInitiateValidationLookupFailures:
     """_lookup_and_verify edge cases: not found, wrong account, missing authz."""
 
