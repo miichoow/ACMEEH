@@ -149,3 +149,105 @@ class TestAuditWebhookHookEvents:
         call_args = mock_urlopen.call_args
         # urlopen is called as urlopen(req, timeout=7)
         assert call_args[1]["timeout"] == 7
+
+
+class TestAuditSyslogHook:
+    """UDP syslog export (BUG-064)."""
+
+    def test_sends_an_rfc5424_datagram(self):
+        from unittest.mock import MagicMock
+
+        from acmeeh.hooks.audit_export_hook import AuditSyslogHook
+
+        hook = AuditSyslogHook(config={"syslog_host": "10.0.0.9", "syslog_port": 1514})
+        with patch("acmeeh.hooks.audit_export_hook.socket.socket") as sock_cls:
+            sock = sock_cls.return_value.__enter__.return_value = MagicMock()
+            hook.on_certificate_issuance({"serial_number": "AB", "id": object})
+        payload, addr = sock.sendto.call_args.args
+        assert addr == ("10.0.0.9", 1514)
+        assert payload.startswith(b"<134>1 - - acmeeh - certificate.issuance - ")
+        assert b'"serial_number": "AB"' in payload
+
+    def test_no_host_sends_nothing(self):
+        from acmeeh.hooks.audit_export_hook import AuditSyslogHook
+
+        with patch("acmeeh.hooks.audit_export_hook.socket.socket") as sock_cls:
+            AuditSyslogHook(config={}).on_account_registration({})
+        sock_cls.assert_not_called()
+
+    def test_network_error_is_logged_not_raised(self):
+        from acmeeh.hooks.audit_export_hook import AuditSyslogHook
+
+        hook = AuditSyslogHook(config={"syslog_host": "10.0.0.9"})
+        with (
+            patch("acmeeh.hooks.audit_export_hook.socket.socket", side_effect=OSError("down")),
+            patch("acmeeh.hooks.audit_export_hook.log") as log,
+        ):
+            hook.on_certificate_revocation({})
+        log.exception.assert_called_once()
+
+    def test_webhook_serialises_non_json_values(self):
+        import uuid
+
+        with patch("urllib.request.urlopen") as urlopen:
+            AuditWebhookHook(
+                config={"webhook_url": "https://siem.example.com"}
+            ).on_account_registration({"account_id": uuid.UUID(int=1)})
+        assert b"00000000-0000-0000-0000-000000000001" in urlopen.call_args.args[0].data
+
+
+class TestAuditExportWiring:
+    """``audit_export`` registers its hooks automatically (BUG-064)."""
+
+    @staticmethod
+    def _hooks(export):
+        from acmeeh.config.settings import (
+            _build_audit_export,
+            _build_hooks,
+            _with_audit_export_hooks,
+        )
+
+        return _with_audit_export_hooks(_build_hooks(None), _build_audit_export(export))
+
+    def test_nothing_configured_registers_nothing(self):
+        assert self._hooks(None).registered == ()
+
+    def test_webhook_and_syslog_are_registered(self):
+        hooks = self._hooks(
+            {"webhook_url": "https://siem/h", "syslog_host": "10.0.0.9", "syslog_port": 6514}
+        )
+        by_class = {e.class_path.rsplit(".", 1)[1]: e.config for e in hooks.registered}
+        assert by_class == {
+            "AuditWebhookHook": {"webhook_url": "https://siem/h"},
+            "AuditSyslogHook": {"syslog_host": "10.0.0.9", "syslog_port": 6514},
+        }
+
+    def test_hook_already_registered_by_the_operator_is_not_duplicated(self):
+        from acmeeh.config.settings import (
+            _build_audit_export,
+            _build_hooks,
+            _with_audit_export_hooks,
+        )
+
+        base = _build_hooks(
+            {
+                "registered": [
+                    {
+                        "class": "acmeeh.hooks.audit_export_hook.AuditWebhookHook",
+                        "config": {"webhook_url": "x"},
+                    }
+                ]
+            }
+        )
+        out = _with_audit_export_hooks(base, _build_audit_export({"webhook_url": "https://siem/h"}))
+        assert len(out.registered) == 1
+        assert out.registered[0].config == {"webhook_url": "x"}
+
+    def test_registry_loads_the_wired_hooks(self):
+        from acmeeh.hooks.registry import HookRegistry
+
+        registry = HookRegistry(
+            self._hooks({"webhook_url": "https://siem/h", "syslog_host": "10.0.0.9"})
+        )
+        assert len(registry._hooks) == 2
+        registry.shutdown()

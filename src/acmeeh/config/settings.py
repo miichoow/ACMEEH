@@ -15,7 +15,7 @@ Access pattern::
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -1255,6 +1255,41 @@ def _build_audit_export(data: dict | None) -> AuditExportSettings:
     )
 
 
+def _with_audit_export_hooks(hooks: HookSettings, export: AuditExportSettings) -> HookSettings:
+    """Register the audit export hooks that ``audit_export`` asks for.
+
+    A hook already registered under ``hooks.registered`` with the same class is left alone.
+    """
+    wanted: list[tuple[str, dict[str, Any]]] = []
+    if export.webhook_url:
+        wanted.append(
+            (
+                "acmeeh.hooks.audit_export_hook.AuditWebhookHook",
+                {"webhook_url": export.webhook_url},
+            )
+        )
+    if export.syslog_host:
+        wanted.append(
+            (
+                "acmeeh.hooks.audit_export_hook.AuditSyslogHook",
+                {"syslog_host": export.syslog_host, "syslog_port": export.syslog_port},
+            )
+        )
+    known = {entry.class_path for entry in hooks.registered}
+    extra = tuple(
+        HookEntrySettings(
+            class_path=class_path,
+            enabled=True,
+            events=(),
+            timeout_seconds=None,
+            config=config,
+        )
+        for class_path, config in wanted
+        if class_path not in known
+    )
+    return replace(hooks, registered=hooks.registered + extra) if extra else hooks
+
+
 # ---------------------------------------------------------------------------
 # Data Retention
 # ---------------------------------------------------------------------------
@@ -1341,7 +1376,9 @@ def build_settings(data: dict) -> AcmeehSettings:
         logging=_build_logging(data.get("logging")),
         database=_build_database(data.get("database")),
         notifications=_build_notifications(data.get("notifications")),
-        hooks=_build_hooks(data.get("hooks")),
+        hooks=_with_audit_export_hooks(
+            _build_hooks(data.get("hooks")), _build_audit_export(data.get("audit_export"))
+        ),
         nonce=_build_nonce(data.get("nonce")),
         order=_build_order(data.get("order")),
         quotas=_build_quotas(data.get("quotas")),
