@@ -41,11 +41,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# A single bare address: no hfields (``?subject=``), fragment, list (``,``/``;``) or whitespace.
+# A single bare address: no hfields (``?subject=``), fragment, list (``,``/``;``), whitespace or
+# control character (PostgreSQL text cannot even hold NUL).
 _MAILTO_RE = re.compile(
-    r"mailto:([^@\s?#,;<>]+@[^@\s?#,;<>]+\.[^@\s?#,;<>]+)",
+    r"mailto:([^@\s?#,;<>\x00-\x1f\x7f]+@[^@\s?#,;<>\x00-\x1f\x7f]+"
+    r"\.[^@\s?#,;<>\x00-\x1f\x7f]+)",
     re.IGNORECASE,
 )
+
+# Size of ``account_contacts.contact_uri``: longer URIs are refused before any write.
+MAX_CONTACT_URI_LENGTH = 512
 
 _MAILTO_PREFIX = "mailto:"
 
@@ -224,6 +229,23 @@ class AccountService:
                 self._eab_repo.release(eab_kid)  # type: ignore[union-attr, arg-type]
             raise
 
+        # Contacts go in one transaction right after the account. Should that still fail, the
+        # account is removed again: the client got an error, so it must not be left with a
+        # half-registered account (missing contacts, ``email.require_contact`` bypassed) that a
+        # retry with the same key would merely find.
+        created_contacts = [replace(entity, account_id=account_id) for entity in contact_entities]
+        if created_contacts:
+            try:
+                self._contacts.replace_for_account(account_id, created_contacts)
+            except Exception:
+                try:
+                    self._accounts.delete(account_id)
+                except Exception:
+                    log.exception("Could not remove account %s after a contact failure", account_id)
+                if claimed:
+                    self._eab_repo.release(eab_kid)  # type: ignore[union-attr, arg-type]
+                raise
+
         # Bind the credential to the new account
         if eab_kid is not None and self._eab_repo is not None:
             self._eab_repo.bind_account(eab_kid, account_id)
@@ -239,13 +261,6 @@ class AccountService:
                     account_id,
                     exc_info=True,
                 )
-
-        # Create contacts
-        created_contacts: list[AccountContact] = []
-        for entity in contact_entities:
-            entity = replace(entity, account_id=account_id)
-            self._contacts.create(entity)
-            created_contacts.append(entity)
 
         log.info(
             "Created account %s (thumbprint=%s)",
@@ -601,9 +616,18 @@ class AccountService:
             raise AcmeProblem(INVALID_CONTACT, "'contact' must be an array of URIs")
 
         entities: list[AccountContact] = []
+        seen: set[str] = set()
         for uri in contact_uris:
             if not isinstance(uri, str):
                 raise AcmeProblem(INVALID_CONTACT, "Each contact must be a string URI")
+            if len(uri) > MAX_CONTACT_URI_LENGTH:
+                raise AcmeProblem(
+                    INVALID_CONTACT,
+                    f"Contact URI is longer than {MAX_CONTACT_URI_LENGTH} characters",
+                )
+            if uri in seen:
+                raise AcmeProblem(INVALID_CONTACT, f"Duplicate contact URI '{uri}'")
+            seen.add(uri)
             match = _MAILTO_RE.fullmatch(uri)
             if match is None:
                 raise AcmeProblem(

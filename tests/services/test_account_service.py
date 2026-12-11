@@ -459,3 +459,101 @@ class TestAccountPolicyLockdown:
         assert exc_info.value.error_type == UNAUTHORIZED
         assert exc_info.value.status == 403
         assert "disabled by server policy" in str(exc_info.value.detail)
+
+
+# ---------------------------------------------------------------------------
+# Contacts the database would refuse (BUG-083)
+# ---------------------------------------------------------------------------
+
+
+class TestContactsRefusedBeforeAnyWrite:
+    JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
+
+    @pytest.mark.parametrize(
+        "contact",
+        [
+            ["mailto:a@example.com", "mailto:a@example.com"],
+            ["mailto:" + "a" * 520 + "@example.com"],
+            ["mailto:a\x00b@example.com"],
+            ["mailto:a\x7fb@example.com"],
+        ],
+        ids=["duplicate", "too-long", "nul", "del"],
+    )
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_new")
+    def test_new_account_not_created(self, mock_tp, contact):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = None
+        contact_repo = MagicMock()
+        svc = _make_service(account_repo=repo, contact_repo=contact_repo)
+        with pytest.raises(AcmeProblem) as exc:
+            svc.create_or_find(self.JWK, contact=contact)
+        assert exc.value.error_type in (INVALID_CONTACT, UNSUPPORTED_CONTACT)
+        repo.create.assert_not_called()
+        contact_repo.replace_for_account.assert_not_called()
+
+    def test_contact_update_refused(self):
+        repo = MagicMock()
+        account = _make_account()
+        repo.find_by_id.return_value = account
+        contact_repo = MagicMock()
+        svc = _make_service(account_repo=repo, contact_repo=contact_repo)
+        with pytest.raises(AcmeProblem) as exc:
+            svc.update_contacts(account.id, ["mailto:a@example.com", "mailto:a@example.com"])
+        assert exc.value.error_type == INVALID_CONTACT
+        contact_repo.replace_for_account.assert_not_called()
+
+    @patch("acmeeh.services.account.security_events")
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_new")
+    def test_contacts_written_in_one_call_with_the_account_id(self, mock_tp, mock_se):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = None
+        contact_repo = MagicMock()
+        svc = _make_service(account_repo=repo, contact_repo=contact_repo)
+        account, contacts, created = svc.create_or_find(
+            self.JWK, contact=["mailto:a@example.com", "mailto:b@example.com"]
+        )
+        assert created is True
+        contact_repo.replace_for_account.assert_called_once()
+        account_id, written = contact_repo.replace_for_account.call_args.args
+        assert account_id == account.id
+        assert [c.contact_uri for c in written] == ["mailto:a@example.com", "mailto:b@example.com"]
+        assert all(c.account_id == account.id for c in written)
+        assert contacts == written
+
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_new")
+    def test_contact_write_failure_removes_the_account(self, mock_tp):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = None
+        contact_repo = MagicMock()
+        contact_repo.replace_for_account.side_effect = RuntimeError("db down")
+        svc = _make_service(account_repo=repo, contact_repo=contact_repo)
+        with pytest.raises(RuntimeError):
+            svc.create_or_find(self.JWK, contact=["mailto:a@example.com"])
+        created = repo.create.call_args.args[0]
+        repo.delete.assert_called_once_with(created.id)
+
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_new")
+    def test_contact_write_failure_releases_the_single_use_eab(self, mock_tp):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = None
+        contact_repo = MagicMock()
+        contact_repo.replace_for_account.side_effect = RuntimeError("db down")
+        eab_repo = MagicMock()
+        svc = AccountService(
+            account_repo=repo,
+            contact_repo=contact_repo,
+            email_settings=_email_settings(),
+            tos_settings=_tos_settings(),
+            eab_repo=eab_repo,
+            eab_required=True,
+            eab_reusable=False,
+        )
+        cred = SimpleNamespace(id=uuid4(), kid="kid-1")
+        with (
+            patch.object(svc, "_parse_and_verify_eab", return_value=cred),
+            pytest.raises(RuntimeError),
+        ):
+            svc.create_or_find(self.JWK, contact=["mailto:a@example.com"], eab_payload={"x": 1})
+        eab_repo.claim.assert_called_once_with("kid-1")
+        eab_repo.release.assert_called_once_with("kid-1")
+        eab_repo.bind_account.assert_not_called()
