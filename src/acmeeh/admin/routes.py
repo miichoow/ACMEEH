@@ -142,6 +142,10 @@ def _parse_int_param(name: str) -> int | None:
         )
 
 
+# Sizes of the columns the admin API fills (checked against the schema by tests/pg).
+ADMIN_USERNAME_MAX_LENGTH = 100  # admin.users.username
+EAB_LABEL_MAX_LENGTH = 255  # admin.eab_credentials.label
+
 # Upper bound for ``offset`` (PostgreSQL OFFSET is a bigint; anything near it is nonsense anyway).
 _MAX_OFFSET = 2_147_483_647
 # Upper bound for the notification purge age (100 years); ``make_interval`` overflows long before int max.
@@ -295,8 +299,7 @@ def create_user() -> ResponseReturnValue:
             status=400,
         )
 
-    # Sizes of admin.users.username / email
-    username = _require_str(data, "username", max_length=100)
+    username = _require_str(data, "username", max_length=ADMIN_USERNAME_MAX_LENGTH)
     email = _require_str(data, "email", max_length=512)
     role_str = _require_str(data, "role") if "role" in data else "auditor"
 
@@ -555,8 +558,7 @@ def create_eab() -> ResponseReturnValue:
             status=400,
         )
 
-    # Size of admin.eab_credentials.label
-    label = _require_str(data, "label", max_length=255) if "label" in data else ""
+    label = _require_str(data, "label", max_length=EAB_LABEL_MAX_LENGTH) if "label" in data else ""
 
     container = get_container()
     cred = _get_admin_service().create_eab(
