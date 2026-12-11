@@ -165,7 +165,7 @@ def _order_settings() -> OrderSettings:
 
 def _challenge_settings() -> ChallengeSettings:
     return ChallengeSettings(
-        enabled=("http-01",),
+        enabled=("http-01", "dns-01", "tls-alpn-01"),
         auto_accept=False,
         http01=Http01Settings(
             port=80,

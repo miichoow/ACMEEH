@@ -311,6 +311,8 @@ class OrderService:
         ]
 
         auto_accept = self._challenge_settings.auto_accept
+        if not auto_accept:
+            self._require_applicable_challenges(parsed, enabled_types)
 
         # NOTE: Repository methods each acquire their own pool connection
         # (PyPGKit BaseRepository has no conn= parameter), so wrapping
@@ -352,6 +354,27 @@ class OrderService:
             )
 
         return order, authz_ids
+
+    def _require_applicable_challenges(
+        self,
+        parsed: list[Identifier],
+        enabled_types: list[ChallengeType],
+    ) -> None:
+        """Refuse an identifier no enabled challenge type can validate.
+
+        Otherwise the order would get an authorization without any challenge
+        (e.g. ``*.example.com`` when only http-01 is enabled) and stay
+        ``pending`` until it expires.
+        """
+        for ident in parsed:
+            is_wildcard = ident.type == IdentifierType.DNS and ident.value.startswith(
+                _WILDCARD_PREFIX
+            )
+            if not any(self._challenge_applicable(t, ident, is_wildcard) for t in enabled_types):
+                raise AcmeProblem(
+                    UNSUPPORTED_IDENTIFIER,
+                    f"No enabled challenge type can validate the identifier '{ident.value}'",
+                )
 
     def _check_account_quota(self, account_id: UUID) -> None:
         """Enforce per-account order-creation quota if configured."""

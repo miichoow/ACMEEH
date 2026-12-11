@@ -123,7 +123,7 @@ def _challenge_settings() -> ChallengeSettings:
     from acmeeh.config.settings import BackgroundWorkerSettings
 
     return ChallengeSettings(
-        enabled=("http-01",),
+        enabled=("http-01", "dns-01", "tls-alpn-01"),
         auto_accept=False,
         http01=Http01Settings(
             port=80,

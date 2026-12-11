@@ -595,6 +595,57 @@ class TestOrderReadyWhenAuthorizationsAlreadyValid:
         assert [c.kwargs["wildcard"] for c in calls] == [True, False]
         assert [c.args[2] for c in calls] == ["example.com", "example.com"]
 
+    @pytest.mark.parametrize(
+        ("enabled", "ident", "refused"),
+        [
+            (("http-01",), "*.example.com", True),  # http-01 cannot validate a wildcard
+            (("http-01",), "example.com", False),
+            (("dns-01",), "*.example.com", False),
+            (("http-01", "dns-01"), "*.example.com", False),
+        ],
+    )
+    def test_identifier_without_applicable_challenge(self, enabled, ident, refused):
+        """No challenge type can validate it: refuse at new-order instead of a dead authz."""
+        from acmeeh.core.types import IdentifierType
+        from acmeeh.models.order import Identifier
+
+        svc = _make_service(challenge_settings=_challenge_settings(enabled=enabled))
+        parsed = [Identifier(type=IdentifierType.DNS, value=ident)]
+        enabled_types = [ChallengeType(t) for t in enabled]
+        if refused:
+            with pytest.raises(AcmeProblem, match="No enabled challenge type") as exc_info:
+                svc._require_applicable_challenges(parsed, enabled_types)
+            assert exc_info.value.error_type == UNSUPPORTED_IDENTIFIER
+        else:
+            svc._require_applicable_challenges(parsed, enabled_types)
+
+    def test_ip_identifier_needs_tls_alpn(self):
+        from acmeeh.core.types import IdentifierType
+        from acmeeh.models.order import Identifier
+
+        svc = _make_service()
+        ip = [Identifier(type=IdentifierType.IP, value="10.0.0.1")]
+        with pytest.raises(AcmeProblem):
+            svc._require_applicable_challenges(ip, [ChallengeType.HTTP_01, ChallengeType.DNS_01])
+        svc._require_applicable_challenges(ip, [ChallengeType.TLS_ALPN_01])
+
+    def test_create_order_refuses_wildcard_with_http01_only(self):
+        orders = MagicMock()
+        svc = _make_service(
+            order_repo=orders,
+            challenge_settings=_challenge_settings(enabled=("http-01",)),
+        )
+        with pytest.raises(AcmeProblem, match="No enabled challenge type"):
+            svc.create_order(uuid4(), [{"type": "dns", "value": "*.example.com"}])
+        orders.create.assert_not_called()
+
+    def test_auto_accept_needs_no_challenge(self):
+        svc = _make_service(
+            challenge_settings=_challenge_settings(enabled=("http-01",), auto_accept=True)
+        )
+        order, _ = svc.create_order(uuid4(), [{"type": "dns", "value": "*.example.com"}])
+        assert order is not None
+
     def test_new_authorization_leaves_order_pending(self):
         order, orders, OrderStatus = self._create(None)
         assert order.status == OrderStatus.PENDING
