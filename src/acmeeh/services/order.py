@@ -11,6 +11,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import secrets
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -59,7 +60,36 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _MAX_LABEL_LENGTH = 63
+_MAX_NAME_LENGTH = 253
 _WILDCARD_PREFIX = "*."
+# RFC 1123 s2.1 / RFC 5890: letters, digits and interior hyphens only.
+_LDH_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+
+
+def _validate_dns_syntax(value: str) -> None:
+    """Reject DNS identifiers that are not a valid host name (RFC 8555 s7.1.4).
+
+    *value* is already lowercased and in A-label form.  A single leading
+    * label is the only wildcard form (RFC 8555 s7.1.3); partial
+    wildcards, empty labels, a trailing dot, underscores, spaces and other
+    punctuation would otherwise end up in the issued certificate.
+    """
+    name = value.removeprefix(_WILDCARD_PREFIX)
+    if len(name) > _MAX_NAME_LENGTH or not name:
+        raise AcmeProblem(REJECTED_IDENTIFIER, f"Invalid DNS name '{value}': bad length")
+    labels = name.split(".")
+    for label in labels:
+        if not _LDH_LABEL.fullmatch(label) or len(label) > _MAX_LABEL_LENGTH:
+            raise AcmeProblem(
+                REJECTED_IDENTIFIER,
+                f"Invalid DNS name '{value}': label '{label}' is not a valid host name label",
+            )
+    if labels[-1].isdigit():
+        # An all-numeric last label would read as an (abbreviated) IP address.
+        raise AcmeProblem(
+            REJECTED_IDENTIFIER,
+            f"Invalid DNS name '{value}': the last label must not be all digits",
+        )
 
 
 def _normalize_idn(value: str) -> str:
@@ -770,6 +800,10 @@ class OrderService:
                 f"permitted; only single-level wildcards "
                 f"(*.example.com) are allowed",
             )
+
+        # Partial wildcards (a*.x) and a '*' that is not the leftmost label (x.*.y)
+        # are not wildcards in the RFC 8555 sense; the syntax check refuses them
+        _validate_dns_syntax(value)
 
         if is_wildcard and not self._policy.allow_wildcards:
             raise AcmeProblem(

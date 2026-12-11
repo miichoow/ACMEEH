@@ -183,6 +183,45 @@ class TestValidateDnsIdentifier:
         with pytest.raises(AcmeProblem, match="Multi-level wildcard"):
             svc._validate_dns_identifier("*.*.example.com")
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "a*.example.com",  # partial wildcard: not a wildcard, must not bypass allow_wildcards
+            "x.*.example.com",  # '*' not leftmost
+            "a_b.example.com",
+            "a b.example.com",
+            "a..example.com",
+            "-a.example.com",
+            "a-.example.com",
+            "example.com.",  # trailing dot
+            "a/b.example.com",
+            "a@b.example.com",
+            "0x7f.1",  # all-numeric last label
+            "10.0.0.1",
+            "*.",
+            ("a" * 64) + ".example.com",
+            ".".join(["a" * 60] * 5),  # > 253 characters
+        ],
+    )
+    def test_invalid_host_names_rejected(self, name):
+        svc = _make_service()
+        with pytest.raises(AcmeProblem):
+            svc._validate_dns_identifier(name)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "example.com",
+            "*.example.com",
+            "a-b.example.com",
+            "xn--bcher-kva.example",
+            "localhost",
+            "a1.b2.c3",
+        ],
+    )
+    def test_valid_host_names_accepted(self, name):
+        _make_service()._validate_dns_identifier(name)
+
     def test_wildcard_when_policy_disallows(self):
         svc = _make_service(identifier_policy=_policy(allow_wildcards=False))
         with pytest.raises(AcmeProblem, match="not allowed"):
