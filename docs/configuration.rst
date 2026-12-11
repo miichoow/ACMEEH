@@ -915,6 +915,11 @@ ca.acme_proxy
        Let's Encrypt. ``null`` uses the upstream default. Validated at
        startup against the upstream directory's ``meta.profiles``.
        Requires ACMEOW >= 1.3.0.
+   * - ``startup_timeout_seconds``
+     - integer
+     - ``60``
+     - Deadline for the first contact with the upstream ACME directory at startup; an
+       unreachable directory stops the backend after this delay.
 
 ca.hsm
 ^^^^^^

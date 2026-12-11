@@ -341,6 +341,10 @@ Configuration
    * - ``revoke_url``
      - ``""``
      - URL of the revocation endpoint
+   * - ``allow_insecure_http``
+     - ``false``
+     - Accept a plain ``http://`` ``sign_url`` or ``revoke_url``. Refused at startup by
+       default because the CA credentials would travel in clear; only for a throw-away test CA.
    * - ``auth_header``
      - ``Authorization``
      - Authentication header name
@@ -605,6 +609,11 @@ Configuration
        Checked at startup against the profiles the upstream directory
        advertises; an unknown name stops the backend from starting.
        Requires ACMEOW >= 1.3.0.
+   * - ``startup_timeout_seconds``
+     - ``60``
+     - Deadline for the first contact with the upstream ACME directory at startup. An
+       unreachable directory stops the backend after this delay with a clear message instead of
+       blocking for the whole request timeout.
 
 Behavioral Notes
 ^^^^^^^^^^^^^^^^
