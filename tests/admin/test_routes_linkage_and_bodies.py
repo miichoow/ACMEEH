@@ -196,6 +196,30 @@ class TestBulkRevokeValidation:
         assert "at least one" in resp.get_json()["detail"]
         service.search_certificates.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "filt",
+        [
+            {"domain": False},
+            {"domain": 0},
+            {"account_id": 0},
+            {"serial_number": False},
+            {"serial_numbers": {}},
+            {"serial_numbers": [1]},
+            {"issued_before": False},
+            {"expiring_before": 0},
+        ],
+    )
+    def test_criterion_of_wrong_type_rejected(self, client, auth, service, filt):
+        """A falsy criterion of another type must not leave only 'status = active' (BUG-085)."""
+        resp = self._post(client, auth, {"filter": filt, "dry_run": True})
+        assert resp.status_code == 400
+        service.search_certificates.assert_not_called()
+
+    def test_domain_reduced_to_nothing_rejected(self, client, auth, service):
+        resp = self._post(client, auth, {"filter": {"domain": " . "}, "dry_run": True})
+        assert resp.status_code == 400
+        service.search_certificates.assert_not_called()
+
     def test_unknown_key_rejected(self, client, auth, service):
         resp = self._post(client, auth, {"filter": {"domian": "a.test"}, "dry_run": True})
         assert resp.status_code == 400

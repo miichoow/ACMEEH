@@ -1580,7 +1580,21 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             f"Allowed: {', '.join(sorted(_BULK_REVOKE_FILTER_KEYS))}",
             status=400,
         )
-    if not any(filt.get(k) not in (None, "", []) for k in _BULK_REVOKE_FILTER_KEYS):
+    # Type-check every criterion first: a value of another type (false, 0, {}) would pass a
+    # "not empty" test and then be ignored when the query is built, leaving only
+    # "status = active", i.e. every active certificate.
+    for key in sorted(_BULK_REVOKE_FILTER_KEYS):
+        value = filt.get(key)
+        if value is None:
+            continue
+        if key == "serial_numbers":
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                msg = "about:blank"
+                raise AcmeProblem(msg, "'serial_numbers' must be a list of strings", status=400)
+        elif not isinstance(value, str):
+            msg = "about:blank"
+            raise AcmeProblem(msg, f"'{key}' must be a string", status=400)
+    if not any(filt.get(k) for k in _BULK_REVOKE_FILTER_KEYS):
         msg = "about:blank"
         raise AcmeProblem(
             msg,
@@ -1613,7 +1627,11 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             msg = "about:blank"
             raise AcmeProblem(msg, "'account_id' must be a UUID", status=400) from None
     if filt.get("domain"):
-        search_filters["domain"] = str(filt["domain"]).lower().rstrip(".")
+        domain = filt["domain"].strip().lower().rstrip(".")
+        if not domain:
+            msg = "about:blank"
+            raise AcmeProblem(msg, "'domain' must be a host name", status=400)
+        search_filters["domain"] = domain
     for key, search_key in (
         ("issued_before", "issued_before"),
         ("issued_after", "issued_after"),
@@ -1638,10 +1656,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
     if serial_numbers is None and filt.get("serial_number"):
         serial_numbers = [filt["serial_number"]]
     if serial_numbers:
-        if not isinstance(serial_numbers, list):
-            msg = "about:blank"
-            raise AcmeProblem(msg, "'serial_numbers' must be a list", status=400)
-        search_filters["serial_numbers"] = [str(x) for x in serial_numbers]
+        search_filters["serial_numbers"] = list(serial_numbers)
 
     # Default to active (non-revoked, non-expired) certificates
     search_filters["status"] = "active"
