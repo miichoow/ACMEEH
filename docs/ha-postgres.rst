@@ -40,6 +40,10 @@ test cluster, together with the production configuration, procedures and accepta
      - Clients to load balancer, ACMEEH to PostgreSQL (``verify-full``), PostgreSQL replication,
        Patroni REST API and etcd are all TLS; nothing travels in clear text.
 
+If automatic failover is more than you need, `Simple variant: one primary, one standby, manual
+failover`_ keeps the data protection (standby + pgBackRest) with far fewer components; the
+comparison is in `Which level to choose`_.
+
 The measured figures are in `Validation results`_; **they come from a test cluster on one machine and must
 be re-measured on your servers** with the plan in `Validation plan for your servers`_.
 
@@ -572,6 +576,264 @@ A restore forgets everything after its target.  For a certificate authority that
 Timings measured on the test cluster (a 93 MB database on one workstation) are small; time a restore of
 your real data volume, since that is what decides your recovery time.
 
+
+Simple variant: one primary, one standby, manual failover
+=========================================================
+
+The Patroni design above buys an automatic failover in about 30 s.  If your clients renew days
+ahead and retry daily (renewal at two thirds of a 47-day lifetime leaves about 16 days of margin),
+that speed may not be worth the extra moving parts (etcd, Patroni, HAProxy, VRRP).  This variant
+keeps what protects the **data** (a streaming standby, pgBackRest with continuous WAL archiving)
+and replaces the automatic failover by a short, written procedure run by a person.
+
+.. note::
+
+   This variant is built from standard PostgreSQL and pgBackRest procedures.  Unlike the Patroni
+   design it has **not** been exercised on the test cluster.  Rehearse the failover and the restore
+   on your own servers (see `Rehearsal`_) before relying on it.
+
+Which level to choose
+---------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 36 36
+
+   * -
+     - Simple variant
+     - Patroni design
+   * - Servers for PostgreSQL
+     - 2 (primary + standby), plus a backup repository outside both
+     - 3, plus a backup repository outside all three
+   * - Components to operate
+     - PostgreSQL, pgBackRest, a DNS name (or floating IP)
+     - PostgreSQL, Patroni, etcd, HAProxy, keepalived, pgBackRest
+   * - Failover
+     - Manual: about 10 to 30 minutes including the decision
+     - Automatic: 25 to 40 s (measured on the test cluster)
+   * - Data lost on failover
+     - Asynchronous: the last seconds of writes; synchronous: none, but see below
+     - None (quorum synchronous replication)
+   * - Split-brain protection
+     - You: the old primary must be stopped before promoting
+     - etcd quorum
+   * - Fits when
+     - Clients retry and renew with days of margin; an outage of an hour is acceptable
+     - Issuance must resume within a minute without anyone being awake
+
+Either way the pgBackRest repository must live **outside** the database servers: replication
+copies a mistaken ``DELETE`` instantly, only backups and archived WAL bring it back.
+
+Topology
+--------
+
+.. code-block:: text
+
+   ACME clients -> load balancer -> ACMEEH on node 1 and node 2 (all active)
+                                          |
+                      db.example.lu (DNS name, short TTL) ---> current primary
+
+   node 1: PostgreSQL PRIMARY ==== streaming replication ====> node 2: PostgreSQL STANDBY (read-only)
+        |  archive-push
+        v
+   pgBackRest repository (S3 / backup host / NFS), encrypted
+
+* ACMEEH instances connect to the **name** ``db.example.lu``, never to a node.  Failover means:
+  promote the standby, then repoint that name.
+* ACMEEH's pool refuses connections to a read-only server, so a stale name or a not-yet-promoted
+  standby gives clients 503 + ``Retry-After``, never a half-working server.
+* Use a DNS TTL of 30 s or less, or a floating IP moved by hand.  A libpq multi-host string
+  (``host: node1,node2`` with ``target_session_attrs=read-write``) would remove the DNS step but
+  has not been tested with ACMEEH's ``database.host``.
+
+Setting up the primary
+----------------------
+
+Same TLS material as in `TLS everywhere`_.  In ``postgresql.conf``:
+
+.. code-block:: ini
+
+   listen_addresses = '*'
+   ssl = on
+   ssl_cert_file = '/etc/postgresql/tls/server.pem'
+   ssl_key_file  = '/etc/postgresql/tls/server.key'
+   ssl_ca_file   = '/etc/postgresql/tls/ca.pem'
+   password_encryption = scram-sha-256
+
+   wal_level = replica
+   max_wal_senders = 5
+   max_replication_slots = 5
+   wal_log_hints = on                     # lets pg_rewind rebuild the old primary
+   wal_keep_size = '2GB'                  # slack if the standby is down for a while
+   hot_standby = on
+
+   archive_mode = on
+   archive_command = 'pgbackrest --stanza=acmeeh archive-push %p'
+
+In ``pg_hba.conf`` (TLS only):
+
+.. code-block:: text
+
+   hostssl  acmeeh       acmeeh      10.0.0.0/24   scram-sha-256
+   hostssl  replication  replicator  10.0.0.0/24   scram-sha-256
+
+Create the replication role and a slot, so the primary keeps the WAL the standby still needs:
+
+.. code-block:: sql
+
+   CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD '<REPLICATION_PASSWORD>';
+   SELECT pg_create_physical_replication_slot('standby1');
+
+Build the standby from the primary:
+
+.. code-block:: bash
+
+   sudo -u postgres pg_basebackup -D /var/lib/postgresql/16/main -R -S standby1 -X stream \
+        --checkpoint=fast -P \
+        -d "host=node1 user=replicator sslmode=verify-full sslrootcert=/etc/postgresql/tls/ca.pem"
+
+``-R`` writes ``standby.signal`` and ``primary_conninfo``.  Check on the primary that
+``SELECT * FROM pg_stat_replication`` shows ``state = streaming``.  Then install
+``deploy/ha/pgbackrest.conf`` and a backup schedule (`Backup and restore`_).
+``deploy/ha/pgbackrest-cron.sh`` tests the primary role through the Patroni API; in this variant
+run ``pgbackrest backup`` from cron on the current primary only, or replace that test by
+``psql -tAc "SELECT NOT pg_is_in_recovery()"``.
+
+Asynchronous or synchronous replication
+---------------------------------------
+
+With **one** standby you must choose, and each choice has a price:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 40 40
+
+   * - Setting
+     - Asynchronous (default)
+     - Synchronous (``synchronous_standby_names = 'FIRST 1 (standby1)'``)
+   * - Failover
+     - The last transactions (usually under a few seconds) can be lost.
+     - No acknowledged write is lost.
+   * - Standby down
+     - Issuance continues.
+     - **Every commit blocks**: issuance stops until the standby returns or you relax the setting
+       (``ALTER SYSTEM SET synchronous_standby_names = ''; SELECT pg_reload_conf();``).
+   * - Choose it when
+     - Clients retry and the loss window is acceptable.  This is the default recommendation.
+     - You cannot accept losing the record of a delivered certificate and someone can react
+       quickly when the standby fails.
+
+With asynchronous replication a promoted standby can hand out a **serial number that was already
+delivered**.  The failover procedure below moves the sequence ahead for that reason;
+``ca.internal.serial_source: random`` avoids the problem altogether.
+
+ACMEEH configuration
+--------------------
+
+Point every instance at the name, with the TLS settings of ``examples/ha-patroni.yaml``:
+
+.. code-block:: yaml
+
+   database:
+     host: db.example.lu
+     port: 5432
+     sslmode: verify-full
+     sslrootcert: /etc/acmeeh/tls/ca.pem
+     connection_timeout: 8.0
+
+Both nodes' server certificates must contain ``db.example.lu`` as a subject alternative name,
+otherwise ``verify-full`` fails once the name has moved.
+
+Planned switchover
+------------------
+
+#. Check that the latest backup is recent: ``pgbackrest --stanza=acmeeh info``.
+#. Stop the primary cleanly: ``systemctl stop postgresql``.  A clean stop ships all WAL to the
+   standby, so nothing is lost even with asynchronous replication.
+#. On the standby, check that everything was replayed, then promote:
+
+   .. code-block:: sql
+
+      SELECT pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn();   -- must be true
+      SELECT pg_promote(wait_seconds => 60);
+
+#. Move the serial sequence ahead (next section) and repoint ``db.example.lu``.
+#. Rebuild the old primary as a standby of the new one (`Rebuilding the former primary`_).
+
+Failover after a failure
+------------------------
+
+#. **Be sure the old primary is really down, and keep it down.**  Power it off or cut it off the
+   network.  Promoting while the old one still accepts writes creates two primaries (split-brain),
+   the case that etcd prevents in the Patroni design.
+#. Note how far the standby got:
+   ``SELECT pg_last_wal_replay_lsn(), now() - pg_last_xact_replay_timestamp();``
+   It tells you how much may have been lost.
+#. Promote: ``SELECT pg_promote(wait_seconds => 60);`` (or ``pg_ctl promote``).
+#. Move the serial sequence beyond anything the old primary may have handed out (same reasoning as
+   in `Consequences of restoring to a point in the past`_):
+
+   .. code-block:: sql
+
+      SELECT setval('certificate_serial_seq', (SELECT last_value FROM certificate_serial_seq) + 100000);
+
+#. Repoint ``db.example.lu`` (or move the floating IP).  ACMEEH instances reconnect by themselves:
+   the pool discards connections to a read-only server, and clients get 503 + ``Retry-After``
+   until the name resolves to the new primary.
+#. Verify that ``/readyz`` is green on every instance and that an ACME client obtains a certificate.
+#. Run ``pgbackrest --stanza=acmeeh check`` on the new primary and take a fresh full backup
+   (the timeline changed).
+#. Rebuild the failed server as the new standby.
+
+Rebuilding the former primary
+-----------------------------
+
+Preferably with ``pg_rewind``, which copies only the divergent blocks (this is what
+``wal_log_hints`` is for):
+
+.. code-block:: bash
+
+   sudo -u postgres pg_rewind --target-pgdata=/var/lib/postgresql/16/main -R \
+        --source-server="host=<new-primary> user=postgres dbname=postgres sslmode=verify-full sslrootcert=/etc/postgresql/tls/ca.pem"
+
+If ``pg_rewind`` refuses, restore from the repository as a standby:
+``pgbackrest --stanza=acmeeh --delta --type=standby restore``.  Start PostgreSQL and check
+``pg_stat_replication`` on the new primary.
+
+Monitoring
+----------
+
+Alert on:
+
+* replication: the standby missing from ``pg_stat_replication``, or ``replay_lag`` above a minute;
+* ``pg_stat_archiver``: ``failed_count`` increasing, or ``last_archived_time`` older than a few
+  minutes under load (a stuck archive fills the primary's disk with WAL);
+* backup age beyond what the schedule allows (``pgbackrest info``), and free space in the repository;
+* ``/readyz`` failing on any ACMEEH instance, and the log line ``Pool pressure at request teardown``;
+* failing renewals: the logs of the ACME clients, or the 5xx rate of ACMEEH.
+
+Rehearsal
+---------
+
+Run these on the real servers before going live, and after any change:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Test
+     - Expected
+   * - Planned switchover, with a client renewing in a loop
+     - A few 503 around the DNS change, then issuance resumes; no duplicate serial
+   * - Power off the primary, run the failover procedure
+     - Total time recorded (this is your real RTO); clients succeed afterwards
+   * - Standby unreachable for 30 minutes, then back
+     - It catches up through the slot, no WAL missing; with synchronous replication issuance
+       stops and the relaxing command restores it
+   * - Rebuild the old primary with ``pg_rewind``, then with a pgBackRest restore
+     - ``pg_stat_replication`` shows it streaming
+   * - Restore the latest backup on a scratch server
+     - Same data; time recorded (your real disaster-recovery time)
 
 Validation results
 ==================
