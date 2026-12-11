@@ -110,11 +110,16 @@ class CertificateRepository(BaseRepository[Certificate]):
         )
 
     def find_expiring(self, before: datetime, *, conn=None) -> list[Certificate]:
-        """Find non-revoked certificates expiring before the given time."""
+        """Find non-revoked certificates that are still valid but expire before *before*.
+
+        Certificates that have already expired are left out: a warning that a
+        certificate "expires soon" is wrong for one that expired long ago.
+        """
         db = conn or Database.get_instance()
         rows = db.fetch_all(
             "SELECT * FROM certificates "
             "WHERE not_after_cert < %s "
+            "  AND not_after_cert > now() "
             "  AND revoked_at IS NULL "
             "ORDER BY not_after_cert",
             (before,),

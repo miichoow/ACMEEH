@@ -324,6 +324,16 @@ class TestCertificateRepository:
         assert len(result) == 1
 
     @patch("acmeeh.repositories.certificate.Database")
+    def test_find_expiring_ignores_certificates_already_expired(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_all.return_value = []
+        self._make_repo(db).find_expiring(_utcnow())
+        sql = db.fetch_all.call_args.args[0]
+        assert "not_after_cert > now()" in sql
+        assert "not_after_cert < %s" in sql
+        assert "revoked_at IS NULL" in sql
+
+    @patch("acmeeh.repositories.certificate.Database")
     def test_find_expiring_with_conn(self, MockDB):
         conn = MagicMock()
         row = _cert_row()
