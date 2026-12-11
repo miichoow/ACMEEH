@@ -899,22 +899,29 @@ def compute_thumbprint(jwk_dict: dict[str, Any]) -> str:
         Base64url-encoded thumbprint.
 
     """
+    _require_jwk_object(jwk_dict)
     kty = jwk_dict.get("kty")
 
-    if kty == "RSA":
-        canonical = {
-            "e": jwk_dict["e"],
-            "kty": "RSA",
-            "n": jwk_dict["n"],
-        }
-    elif kty == "EC":
-        canonical = {
-            "crv": jwk_dict["crv"],
-            "kty": "EC",
-            "x": jwk_dict["x"],
-            "y": jwk_dict["y"],
-        }
-    else:
+    try:
+        if kty == "RSA":
+            canonical = {
+                "e": jwk_dict["e"],
+                "kty": "RSA",
+                "n": jwk_dict["n"],
+            }
+        elif kty == "EC":
+            canonical = {
+                "crv": jwk_dict["crv"],
+                "kty": "EC",
+                "x": jwk_dict["x"],
+                "y": jwk_dict["y"],
+            }
+        else:
+            canonical = {}
+    except KeyError as exc:
+        msg = f"JWK is missing the required member {exc}"
+        raise AcmeProblem(BAD_PUBLIC_KEY, msg) from exc
+    if not canonical:
         msg = f"Cannot compute thumbprint for kty '{kty}'"
         raise AcmeProblem(BAD_PUBLIC_KEY, msg)
 
@@ -974,6 +981,8 @@ def validate_eab_jws(
     inner_payload_b64 = eab_jws.get("payload", "")
     inner_sig_b64 = eab_jws.get("signature", "")
 
+    if not all(isinstance(v, str) for v in (inner_protected_b64, inner_payload_b64, inner_sig_b64)):
+        raise AcmeProblem(MALFORMED, "EAB inner JWS members must be strings")
     if not inner_protected_b64 or not inner_sig_b64:
         raise AcmeProblem(
             MALFORMED,
@@ -989,6 +998,9 @@ def validate_eab_jws(
     except Exception as exc:  # noqa: BLE001
         msg = f"Cannot decode EAB inner protected header: {exc}"
         raise AcmeProblem(MALFORMED, msg) from exc
+
+    if not isinstance(inner_header, dict):
+        raise AcmeProblem(MALFORMED, "EAB inner JWS protected header must be an object")
 
     # Verify algorithm is HS256
     if inner_header.get("alg") != "HS256":

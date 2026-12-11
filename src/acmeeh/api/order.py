@@ -32,6 +32,8 @@ def new_order():
     # ARI renewal: if 'replaces' is present, create a renewal order
     replaces = payload.get("replaces")
     if replaces is not None:
+        if not isinstance(replaces, str):
+            raise AcmeProblem(MALFORMED, "'replaces' must be a string (the ARI certID)")
         order, authz_ids = container.order_service.create_renewal_order(
             account_id=g.account.id,
             replacing_cert_id=replaces,

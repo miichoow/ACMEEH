@@ -306,12 +306,17 @@ class AccountService:
             On malformed headers or invalid/revoked/already-used credentials.
 
         """
+        protected = eab_payload.get("protected", "")
         try:
-            inner_header = json.loads(
-                base64.urlsafe_b64decode(
-                    eab_payload.get("protected", "") + "==",
-                ),
-            )
+            if not isinstance(protected, str):
+                msg = "'protected' must be a string"
+                raise ValueError(msg)  # noqa: TRY301
+            inner_header = json.loads(base64.urlsafe_b64decode(protected + "=="))
+            if not isinstance(inner_header, dict) or not isinstance(
+                inner_header.get("kid", ""), str
+            ):
+                msg = "the header must be an object with a string 'kid'"
+                raise ValueError(msg)  # noqa: TRY301
             eab_kid: str = inner_header.get("kid", "")
         except (ValueError, json.JSONDecodeError) as err:
             raise AcmeProblem(

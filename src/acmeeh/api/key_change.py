@@ -53,6 +53,9 @@ def _parse_inner_jws(payload: dict) -> JWSObject:
     try:
         protected_bytes = _b64url_decode(payload["protected"])
         protected_header = json.loads(protected_bytes)
+        if not isinstance(protected_header, dict):
+            msg = "the header must be a JSON object"
+            raise ValueError(msg)  # noqa: TRY301
     except Exception as exc:
         raise AcmeProblem(
             MALFORMED,
@@ -166,6 +169,11 @@ def key_change():
         raise AcmeProblem(
             MALFORMED,
             "Inner key change payload missing 'oldKey'",
+        )
+    if not isinstance(account_url, str) or not isinstance(old_key, dict):
+        raise AcmeProblem(
+            MALFORMED,
+            "Inner key change payload: 'account' must be a string and 'oldKey' an object",
         )
 
     # 7. Validate account URL matches the authenticated account

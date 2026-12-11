@@ -29,6 +29,14 @@ def new_account():
     container = get_container()
     payload = g.payload or {}
 
+    # RFC 8555 s7.3: ``termsOfServiceAgreed`` is a boolean and the binding a JWS object
+    tos_agreed = payload.get("termsOfServiceAgreed", False)
+    if not isinstance(tos_agreed, bool):
+        raise AcmeProblem(MALFORMED, "'termsOfServiceAgreed' must be a boolean")
+    eab_payload = payload.get("externalAccountBinding")
+    if eab_payload is not None and not isinstance(eab_payload, dict):
+        raise AcmeProblem(MALFORMED, "'externalAccountBinding' must be an object")
+
     # onlyReturnExisting
     if payload.get("onlyReturnExisting"):
         account = container.account_service.find_by_jwk(g.jwk_dict)
@@ -43,8 +51,8 @@ def new_account():
     account, contacts, created = container.account_service.create_or_find(
         jwk=g.jwk_dict,
         contact=payload.get("contact"),
-        tos_agreed=payload.get("termsOfServiceAgreed", False),
-        eab_payload=payload.get("externalAccountBinding"),
+        tos_agreed=tos_agreed,
+        eab_payload=eab_payload,
         request_url=g.jws.protected_header.get("url"),
     )
 
