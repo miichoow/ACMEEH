@@ -145,12 +145,21 @@ class CertificateRepository(BaseRepository[Certificate]):
         )
         return count or 0
 
-    def count_issued_since(self, account_id: UUID, since: datetime) -> int:
-        """Count certificates issued to an account since *since* (quota enforcement)."""
+    def count_issued_or_in_progress(self, account_id: UUID, since: datetime) -> int:
+        """Count certificates issued since *since*, plus those being signed right now.
+
+        Quota enforcement.  A certificate is only stored once signing ends, so an
+        order in ``processing`` already holds a slot.  Both counts are taken in ONE
+        statement (one snapshot): with two statements an order finishing in between
+        would be counted by neither, and a burst of finalizations overshoots.
+        """
         db = Database.get_instance()
         result = db.fetch_value(
-            "SELECT COUNT(*) FROM certificates WHERE account_id = %s AND created_at >= %s",
-            (account_id, since),
+            "SELECT (SELECT COUNT(*) FROM certificates "
+            "        WHERE account_id = %s AND created_at >= %s) "
+            "     + (SELECT COUNT(*) FROM orders "
+            "        WHERE account_id = %s AND status = %s)",
+            (account_id, since, account_id, "processing"),
         )
         return result if isinstance(result, int) else 0
 

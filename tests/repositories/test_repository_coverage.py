@@ -397,15 +397,19 @@ class TestCertificateRepository:
         assert params[-1] == account
 
     @patch("acmeeh.repositories.certificate.Database")
-    def test_count_issued_since(self, MockDB):
+    def test_count_issued_or_in_progress(self, MockDB):
         db = MockDB.get_instance.return_value
         repo = self._make_repo(db)
         account, since = _uuid(), _utcnow()
         db.fetch_value.return_value = 4
-        assert repo.count_issued_since(account, since) == 4
-        assert db.fetch_value.call_args.args[1] == (account, since)
+        assert repo.count_issued_or_in_progress(account, since) == 4
+        sql, params = db.fetch_value.call_args.args
+        assert params == (account, since, account, "processing")
+        # certificates and orders in progress are counted by ONE statement (one snapshot)
+        assert db.fetch_value.call_count == 1
+        assert "FROM certificates" in sql and "FROM orders" in sql
         db.fetch_value.return_value = None
-        assert repo.count_issued_since(account, since) == 0
+        assert repo.count_issued_or_in_progress(account, since) == 0
 
     @patch("acmeeh.repositories.certificate.Database")
     def test_search_no_filters(self, MockDB):
@@ -1034,23 +1038,6 @@ class TestOrderRepository:
         db.fetch_value.return_value = None
         repo = self._make_repo(db)
         assert repo.count_orders_since(_uuid(), _utcnow()) == 0
-
-    @patch("acmeeh.repositories.order.Database")
-    def test_count_processing(self, MockDB):
-        db = MockDB.get_instance.return_value
-        db.fetch_value.return_value = 2
-        repo = self._make_repo(db)
-        account = _uuid()
-        assert repo.count_processing(account) == 2
-        sql, params = db.fetch_value.call_args.args
-        assert "status = %s" in sql
-        assert params == (account, OrderStatus.PROCESSING.value)
-
-    @patch("acmeeh.repositories.order.Database")
-    def test_count_processing_not_int(self, MockDB):
-        db = MockDB.get_instance.return_value
-        db.fetch_value.return_value = None
-        assert self._make_repo(db).count_processing(_uuid()) == 0
 
 
 # ======================================================================

@@ -405,13 +405,11 @@ class CertificateService:
         limit = quotas.max_certificates_per_account_per_day
         if limit <= 0:
             return
-        # Orders being signed right now already hold a slot: their certificate
-        # is not stored yet, so counting only stored certificates lets a burst
-        # of finalizations overshoot the limit.
-        issued = self._certs.count_issued_since(
+        # Counts the orders being signed right now too (they already hold a slot)
+        issued = self._certs.count_issued_or_in_progress(
             order.account_id,
             datetime.now(UTC) - timedelta(days=1),
-        ) + self._orders.count_processing(order.account_id)
+        )
         if issued < limit:
             return
         log.warning(

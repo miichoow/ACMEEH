@@ -3040,7 +3040,6 @@ class TestCertificateQuota:
             max_orders_per_account_per_day=0,
         )
         settings.update(quota)
-        cert_order_repo.count_processing.return_value = 0
         return CertificateService(
             certificate_repo=cert_repo,
             order_repo=cert_order_repo,
@@ -3061,7 +3060,7 @@ class TestCertificateQuota:
     ):
         svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
         order = self._order(cert_order_repo)
-        cert_repo.count_issued_since.return_value = 3
+        cert_repo.count_issued_or_in_progress.return_value = 3
 
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, b"csr", order.account_id)
@@ -3077,27 +3076,13 @@ class TestCertificateQuota:
     ):
         svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
         order = self._order(cert_order_repo)
-        cert_repo.count_issued_since.return_value = 2
+        cert_repo.count_issued_or_in_progress.return_value = 2
         cert_order_repo.transition_status.return_value = None  # stop right after the quota check
 
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, b"csr", order.account_id)
         assert ORDER_NOT_READY in exc_info.value.error_type
-        cert_repo.count_issued_since.assert_called_once()
-
-    def test_orders_being_signed_hold_a_slot(
-        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
-    ):
-        """Their certificate is not stored yet: 2 issued + 1 processing = limit of 3."""
-        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
-        order = self._order(cert_order_repo)
-        cert_repo.count_issued_since.return_value = 2
-        cert_order_repo.count_processing.return_value = 1
-        with pytest.raises(AcmeProblem) as exc_info:
-            svc.finalize_order(order.id, b"csr", order.account_id)
-        assert exc_info.value.status == 429
-        cert_order_repo.count_processing.assert_called_once_with(order.account_id)
-        cert_order_repo.transition_status.assert_not_called()
+        cert_repo.count_issued_or_in_progress.assert_called_once()
 
     def test_check_and_claim_run_under_the_account_lock(
         self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
@@ -3108,9 +3093,11 @@ class TestCertificateQuota:
 
         svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
         order = self._order(cert_order_repo)
-        cert_repo.count_issued_since.return_value = 0
+        cert_repo.count_issued_or_in_progress.return_value = 0
         events = []
-        cert_repo.count_issued_since.side_effect = lambda *a, **k: events.append("count") or 0
+        cert_repo.count_issued_or_in_progress.side_effect = lambda *a, **k: (
+            events.append("count") or 0
+        )
         cert_order_repo.transition_status.side_effect = lambda *a, **k: events.append("claim")
 
         class Guard:
@@ -3153,14 +3140,14 @@ class TestCertificateQuota:
         cert_order_repo.transition_status.return_value = None
         with pytest.raises(AcmeProblem):
             svc.finalize_order(order.id, b"csr", order.account_id)
-        cert_repo.count_issued_since.assert_not_called()
+        cert_repo.count_issued_or_in_progress.assert_not_called()
 
     def test_notification_failure_does_not_hide_the_quota_error(
         self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
     ):
         svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
         order = self._order(cert_order_repo)
-        cert_repo.count_issued_since.return_value = 99
+        cert_repo.count_issued_or_in_progress.return_value = 99
         cert_notifier.notify.side_effect = RuntimeError("smtp down")
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, b"csr", order.account_id)
