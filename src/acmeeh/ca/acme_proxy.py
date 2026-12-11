@@ -372,8 +372,20 @@ class AcmeProxyBackend(CABackend):
             log.warning(
                 "ACME proxy: upstream no longer knows our account; registering it again",
             )
+            self._forget_stored_account()
             self._client.create_account()
             return operation()
+
+    def _forget_stored_account(self) -> None:
+        """Drop the locally stored account record so the next registration really happens.
+
+        ACMEOW's ``create_account()`` reuses a stored account without asking the
+        upstream, so after an upstream state loss the stale record must go first.
+        """
+        account = getattr(self._client, "account", None)
+        record = getattr(account, "_account_path", None)
+        if isinstance(record, Path):
+            record.unlink(missing_ok=True)
 
     def _execute_upstream_flow(
         self,

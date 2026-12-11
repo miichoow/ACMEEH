@@ -708,6 +708,23 @@ class TestAccountRecovery:
         client.create_account.assert_called_once()
         assert client.create_order.call_count == 2
 
+    def test_stale_account_record_is_removed_before_registering(
+        self, ca_settings, profile, tmp_path
+    ):
+        record = tmp_path / "account.json"
+        record.write_text("{}")
+        client = MagicMock()
+        client.account._account_path = record
+        client.get_certificate.return_value = (_make_self_signed_cert_pem(), None)
+        seen = []
+        client.create_account.side_effect = lambda: seen.append(record.exists())
+        client.create_order.side_effect = [RuntimeError("accountDoesNotExist"), None]
+        backend = self._backend(ca_settings, client)
+
+        backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+
+        assert seen == [False]
+
     def test_only_one_retry(self, ca_settings, profile):
         client = MagicMock()
         client.create_order.side_effect = RuntimeError("accountDoesNotExist")
