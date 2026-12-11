@@ -88,6 +88,12 @@ challenges:
     port: 443
     timeout_seconds: 10
     auto_validate: true
+    # Networks the validator refuses to connect to (SSRF protection).
+    blocked_networks:
+    - 127.0.0.0/8
+    - ::1/128
+    - 169.254.0.0/16
+    - fe80::/10
 ca:
   backend: internal
   default_validity_days: 90

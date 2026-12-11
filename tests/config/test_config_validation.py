@@ -1008,6 +1008,15 @@ class TestSchemaCompleteness:
         )
         assert config.settings.challenges.tlsalpn01.blocked_networks == ("10.0.0.0/8",)
 
+    @pytest.mark.parametrize("ctype", ["http01", "tlsalpn01"])
+    def test_blocked_networks_rejects_unparseable_entry(self, tmp_path, ctype):
+        """A typo must fail the load, not silently weaken the SSRF protection."""
+        with pytest.raises(Exception, match="blocked_networks"):
+            _make_config(
+                tmp_path,
+                {"challenges": {ctype: {"blocked_networks": ["10.0.0.0/8", "10.0.0.0/33"]}}},
+            )
+
     def test_challenge_retry_after_seconds(self, tmp_path):
         """challenges.retry_after_seconds custom value round-trip."""
         config = _make_config(

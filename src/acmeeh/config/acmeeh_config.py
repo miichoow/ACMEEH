@@ -267,6 +267,15 @@ class AcmeehConfig(ConfigKit):
                 ipaddress.ip_network(entry, strict=False)
             except ValueError:
                 errors.append(f"proxy.trusted_proxies: '{entry}' is not an IP address or CIDR")
+        for ctype in ("http01", "tlsalpn01"):
+            for entry in (challenges.get(ctype) or {}).get("blocked_networks") or []:
+                try:
+                    ipaddress.ip_network(entry, strict=False)
+                except ValueError:
+                    errors.append(
+                        f"challenges.{ctype}.blocked_networks: '{entry}' is not an IP "
+                        "address or CIDR (an ignored entry would weaken the SSRF protection)",
+                    )
 
         # -- CA --
         ca_backend = ca.get("backend", "internal")

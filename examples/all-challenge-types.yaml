@@ -50,6 +50,11 @@ challenges:
     port: 443
     timeout_seconds: 10
     auto_validate: true
+    blocked_networks:
+    - 127.0.0.0/8
+    - ::1/128
+    - 169.254.0.0/16
+    - fe80::/10
   dnspersist01:
     # Required: a published record must name one of these, and clients
     # see them in the challenge's issuer-domain-names field.
