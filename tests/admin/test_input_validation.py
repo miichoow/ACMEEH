@@ -676,6 +676,36 @@ class TestQueryParamValidation:
         )
         assert resp.status_code == 200
 
+    @pytest.mark.parametrize("path", ["/api/notifications", "/api/accounts", "/api/certificates"])
+    def test_offset_beyond_bigint_rejected(self, client, admin_service, path):
+        """BUG-088: a huge offset used to reach PostgreSQL (bigint out of range)."""
+        admin = _admin_user(admin_service)
+        resp = client.get(f"{path}?offset=100000000000000000000", headers=_auth_header(admin))
+        assert resp.status_code == 400
+        assert "offset" in resp.get_json()["detail"]
+
+    def test_certificates_account_id_must_be_uuid(self, client, admin_service):
+        admin = _admin_user(admin_service)
+        resp = client.get("/api/certificates?account_id=nope", headers=_auth_header(admin))
+        assert resp.status_code == 400
+        assert "UUID" in resp.get_json()["detail"]
+
+    def test_certificates_filters_are_converted(self, client, admin_service, monkeypatch):
+        """expiring_before goes to SQL as a datetime, account_id as a canonical UUID."""
+        seen = {}
+        monkeypatch.setattr(
+            admin_service, "search_certificates", lambda f, limit, offset: seen.update(f) or []
+        )
+        admin = _admin_user(admin_service)
+        acct = uuid4()
+        resp = client.get(
+            f"/api/certificates?account_id={str(acct).upper()}&expiring_before=2026-W50-1",
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 200
+        assert seen["account_id"] == str(acct)
+        assert seen["expiring_before"].isoformat() == "2026-12-07T00:00:00+00:00"
+
     def test_limit_non_integer(self, client, admin_service):
         admin = _admin_user(admin_service)
         resp = client.get(

@@ -230,6 +230,26 @@ class TestPurgeNotifications:
         )
         assert resp.status_code == 400
 
+    @pytest.mark.parametrize("days", [True, 36_501, 2_000_000_000, 3_000_000_000])
+    def test_days_out_of_range_returns_400(self, client, admin_service, days):
+        """BUG-088: no upper bound / a boolean used to reach make_interval (HTTP 500)."""
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        resp = client.post(
+            "/api/notifications/purge",
+            json={"days": days},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 400
+
+    def test_days_at_upper_bound_accepted(self, client, admin_service):
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        resp = client.post(
+            "/api/notifications/purge",
+            json={"days": 36_500},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 200
+
     def test_negative_days_returns_400(self, client, admin_service):
         admin = admin_service.add_user(role=AdminRole.ADMIN)
         resp = client.post(

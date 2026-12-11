@@ -142,6 +142,12 @@ def _parse_int_param(name: str) -> int | None:
         )
 
 
+# Upper bound for ``offset`` (PostgreSQL OFFSET is a bigint; anything near it is nonsense anyway).
+_MAX_OFFSET = 2_147_483_647
+# Upper bound for the notification purge age (100 years); ``make_interval`` overflows long before int max.
+_MAX_PURGE_DAYS = 36_500
+
+
 def _validate_pagination_params(page_settings: Any) -> tuple[int, int]:
     """Parse and validate limit/offset from query string."""
     limit = _parse_int_param("limit")
@@ -160,6 +166,8 @@ def _validate_pagination_params(page_settings: Any) -> tuple[int, int]:
         )
     if offset < 0:
         raise AcmeProblem("about:blank", "'offset' must not be negative", status=400)
+    if offset > _MAX_OFFSET:
+        raise AcmeProblem("about:blank", f"'offset' must not exceed {_MAX_OFFSET}", status=400)
     return limit, offset
 
 
@@ -1200,11 +1208,11 @@ def purge_notifications() -> ResponseReturnValue:
     """Purge old sent notifications."""
     data = _json_body() or {}
     days = data.get("days", 30)
-    if not isinstance(days, int) or days < 1:
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= _MAX_PURGE_DAYS:
         msg = "about:blank"
         raise AcmeProblem(
             msg,
-            "'days' must be a positive integer",
+            f"'days' must be an integer between 1 and {_MAX_PURGE_DAYS}",
             status=400,
         )
 
@@ -1329,7 +1337,7 @@ def search_certificates() -> ResponseReturnValue:
     """Search certificates with filters and pagination."""
     container = get_container()
     page_settings = container.settings.admin_api
-    filters = {}
+    filters: dict[str, Any] = {}
     for key in (
         "account_id",
         "serial",
@@ -1339,6 +1347,11 @@ def search_certificates() -> ResponseReturnValue:
         val = request.args.get(key)
         if val:
             filters[key] = val
+    if "account_id" in filters:
+        try:
+            filters["account_id"] = str(_UUID(filters["account_id"]))
+        except ValueError:
+            raise AcmeProblem("about:blank", "'account_id' must be a UUID", status=400) from None
 
     # Validate status
     cert_status = request.args.get("status")
@@ -1355,8 +1368,9 @@ def search_certificates() -> ResponseReturnValue:
     # Validate expiring_before as ISO 8601
     expiring_before = request.args.get("expiring_before")
     if expiring_before:
-        _parse_iso_datetime(expiring_before, "expiring_before")
-        filters["expiring_before"] = expiring_before
+        # Hand PostgreSQL the parsed value: Python accepts ISO forms (week dates...) it does not
+        parsed = _parse_iso_datetime(expiring_before, "expiring_before")
+        filters["expiring_before"] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
 
     limit, offset = _validate_pagination_params(page_settings)
 
