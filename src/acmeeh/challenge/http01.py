@@ -212,6 +212,10 @@ class Http01Validator(ChallengeValidator):
             # the next lookup.
             pinned_ips[host] = str(sorted(allowed_ips)[0])
 
+        # Like other public CAs, only follow redirects to the standard web ports
+        # (plus the configured validation port).
+        allowed_redirect_ports = {80, 443, port}
+
         def check_redirect_url(redirect_url: str) -> None:
             parts = urlsplit(redirect_url)
             if parts.scheme not in ("http", "https"):
@@ -226,6 +230,13 @@ class Http01Validator(ChallengeValidator):
                 log.warning(msg)
                 raise ChallengeError(msg, retryable=False)
             redirect_port = parts.port or (443 if parts.scheme == "https" else 80)
+            if redirect_port not in allowed_redirect_ports:
+                msg = (
+                    f"HTTP-01 validation failed: redirect to port {redirect_port} "
+                    f"is not allowed ({redirect_url})"
+                )
+                log.warning(msg)
+                raise ChallengeError(msg, retryable=False)
             check_host_allowed(parts.hostname, redirect_port)
 
         check_host_allowed(identifier_value, port)

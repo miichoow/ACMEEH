@@ -60,7 +60,7 @@ class TestRedirectChecks:
 
     @pytest.mark.parametrize(
         ("url", "port"),
-        [("https://other.example/x", 443), ("http://other.example:8080/x", 8080)],
+        [("https://other.example/x", 443), ("http://other.example:80/x", 80)],
     )
     def test_allowed_redirect_is_followed(self, opener_handlers, url, port):
         with patch(
@@ -69,6 +69,12 @@ class TestRedirectChecks:
             new_req = self._redirect(opener_handlers[0], url)
         assert gai.call_args.args[:2] == ("other.example", port)
         assert new_req.full_url == url
+
+    @pytest.mark.parametrize("url", ["http://other.example:8080/x", "https://other.example:8443/x"])
+    def test_redirect_to_non_standard_port_is_refused(self, opener_handlers, url):
+        with pytest.raises(ChallengeError, match="port .* is not allowed") as exc_info:
+            self._redirect(opener_handlers[0], url)
+        assert exc_info.value.retryable is False
 
     def test_pinned_handlers_open_with_pinned_classes(self, opener_handlers):
         _, http_handler, https_handler = opener_handlers
