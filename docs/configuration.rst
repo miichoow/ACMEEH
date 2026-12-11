@@ -575,6 +575,10 @@ challenges.tlsalpn01
      - boolean
      - ``true``
      - Auto-validate this challenge type
+   * - ``blocked_networks``
+     - string[]
+     - ``[127.0.0.0/8, ...]``
+     - Networks the validator refuses to connect to (SSRF protection), same default as HTTP-01
 
 challenges.dnspersist01
 ^^^^^^^^^^^^^^^^^^^^^^^

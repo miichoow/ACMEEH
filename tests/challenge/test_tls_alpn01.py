@@ -197,6 +197,22 @@ class TestTlsAlpn01Validator:
     KEY_AUTHZ = "test-token-abc.thumbprint123"
 
     @pytest.fixture(autouse=True)
+    def _fake_dns(self):
+        """Names resolve to a public address; IP literals resolve to themselves."""
+        self.resolved = {}
+
+        def fake_getaddrinfo(host, port, **_kw):
+            try:
+                ipaddress.ip_address(host)
+                answers = [host]
+            except ValueError:
+                answers = self.resolved.get(host, ["93.184.216.34"])
+            return [(2, 1, 6, "", (a, port)) for a in answers]
+
+        with patch("acmeeh.challenge.tls_alpn01.socket.getaddrinfo", side_effect=fake_getaddrinfo):
+            yield
+
+    @pytest.fixture(autouse=True)
     def _patch_key_authorization(self):
         with patch(
             "acmeeh.challenge.tls_alpn01.key_authorization",
@@ -596,6 +612,84 @@ class TestTlsAlpn01Validator:
         )
 
         mock_create_conn.assert_called_once_with(
-            ("example.com", 8443),
+            ("93.184.216.34", 8443),
             timeout=5,
         )
+
+    @pytest.mark.parametrize(
+        "address", ["127.0.0.1", "127.8.9.10", "169.254.169.254", "::1", "fe80::1"]
+    )
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_blocked_networks_are_never_contacted(self, mock_create_conn, address):
+        """The default blocklist applies to dns names and to IP identifiers (SSRF)."""
+        self.resolved["internal.example"] = [address]
+        validator = TlsAlpn01Validator(settings=None)
+        for kind, value in (("dns", "internal.example"), ("ip", address)):
+            with pytest.raises(ChallengeError, match="blocked networks") as exc_info:
+                validator.validate(
+                    token=self.TOKEN, jwk=self.JWK, identifier_type=kind, identifier_value=value
+                )
+            assert exc_info.value.retryable is False
+        mock_create_conn.assert_not_called()
+
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_blocked_address_is_skipped_when_another_one_is_allowed(self, mock_create_conn):
+        """A name with a blocked and a public address connects to the public one only."""
+        self.resolved["mixed.example"] = ["127.0.0.1", "93.184.216.34"]
+        mock_create_conn.side_effect = OSError("stop here")
+        with pytest.raises(ChallengeError, match="TLS connection"):
+            TlsAlpn01Validator(settings=None).validate(
+                token=self.TOKEN,
+                jwk=self.JWK,
+                identifier_type="dns",
+                identifier_value="mixed.example",
+            )
+        mock_create_conn.assert_called_once_with(("93.184.216.34", 443), timeout=10)
+
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_blocklist_is_configurable(self, mock_create_conn):
+        mock_create_conn.side_effect = OSError("stop here")
+        self.resolved["lan.example"] = ["10.1.2.3"]
+        settings = SimpleNamespace(port=443, timeout_seconds=5, blocked_networks=("10.0.0.0/8",))
+        with pytest.raises(ChallengeError, match="blocked networks"):
+            TlsAlpn01Validator(settings=settings).validate(
+                token=self.TOKEN,
+                jwk=self.JWK,
+                identifier_type="dns",
+                identifier_value="lan.example",
+            )
+        mock_create_conn.assert_not_called()
+
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_unresolvable_name_is_retryable(self, mock_create_conn):
+        import socket
+
+        with patch(
+            "acmeeh.challenge.tls_alpn01.socket.getaddrinfo", side_effect=socket.gaierror("nx")
+        ):
+            with pytest.raises(ChallengeError, match="could not resolve") as exc_info:
+                TlsAlpn01Validator(settings=None).validate(
+                    token=self.TOKEN,
+                    jwk=self.JWK,
+                    identifier_type="dns",
+                    identifier_value="nx.example",
+                )
+        assert exc_info.value.retryable is True
+        mock_create_conn.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "failure",
+        [ConnectionRefusedError("[Errno 111] Connection refused"), ssl.SSLError("EOF occurred")],
+    )
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_failure_detail_is_not_reported_to_the_client(self, mock_create_conn, failure):
+        """Refused / EOF / reset must look the same: no port-scanning oracle."""
+        mock_create_conn.side_effect = failure
+        with pytest.raises(ChallengeError) as exc_info:
+            TlsAlpn01Validator(settings=None).validate(
+                token=self.TOKEN,
+                jwk=self.JWK,
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert exc_info.value.detail == "TLS connection to example.com:443 failed"

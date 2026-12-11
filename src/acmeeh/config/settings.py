@@ -308,6 +308,14 @@ def _build_api(data: dict | None) -> ApiSettings:
 # ---------------------------------------------------------------------------
 
 
+DEFAULT_BLOCKED_NETWORKS: tuple[str, ...] = (
+    "127.0.0.0/8",
+    "::1/128",
+    "169.254.0.0/16",
+    "fe80::/10",
+)
+
+
 @dataclass(frozen=True)
 class Http01Settings:
     """HTTP-01 challenge validation settings."""
@@ -363,6 +371,7 @@ class TlsAlpn01Settings:
     timeout_seconds: int
     max_retries: int
     auto_validate: bool
+    blocked_networks: tuple[str, ...] = DEFAULT_BLOCKED_NETWORKS
 
 
 @dataclass(frozen=True)
@@ -436,17 +445,7 @@ def _build_challenges(data: dict | None) -> ChallengeSettings:
             timeout_seconds=h.get("timeout_seconds", 10),
             max_retries=h.get("max_retries", 3),
             auto_validate=h.get("auto_validate", True),
-            blocked_networks=tuple(
-                h.get(
-                    "blocked_networks",
-                    [
-                        "127.0.0.0/8",
-                        "::1/128",
-                        "169.254.0.0/16",
-                        "fe80::/10",
-                    ],
-                )
-            ),
+            blocked_networks=tuple(h.get("blocked_networks", DEFAULT_BLOCKED_NETWORKS)),
             max_response_bytes=h.get("max_response_bytes", 1048576),
         ),
         dns01=Dns01Settings(
@@ -463,6 +462,7 @@ def _build_challenges(data: dict | None) -> ChallengeSettings:
             timeout_seconds=t.get("timeout_seconds", 10),
             max_retries=t.get("max_retries", 3),
             auto_validate=t.get("auto_validate", True),
+            blocked_networks=tuple(t.get("blocked_networks", DEFAULT_BLOCKED_NETWORKS)),
         ),
         dnspersist01=DnsPersist01Settings(
             issuer_domain_names=tuple(

@@ -238,7 +238,12 @@
             "port":            { "$ref": "#/$defs/port", "default": 443 },
             "timeout_seconds": { "$ref": "#/$defs/positive_integer", "default": 10 },
             "max_retries":     { "$ref": "#/$defs/non_negative_integer", "default": 3 },
-            "auto_validate":   { "type": "boolean", "default": true }
+            "auto_validate":   { "type": "boolean", "default": true },
+            "blocked_networks": {
+              "type": "array",
+              "items": { "type": "string" },
+              "default": ["127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"]
+            }
           }
         },
         "dnspersist01": {

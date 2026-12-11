@@ -26,6 +26,7 @@ from cryptography import x509
 from cryptography.x509.oid import ObjectIdentifier
 
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
+from acmeeh.config.settings import DEFAULT_BLOCKED_NETWORKS
 from acmeeh.core.jws import key_authorization
 from acmeeh.core.types import ChallengeType
 
@@ -39,6 +40,41 @@ _ACME_IDENTIFIER_OID = ObjectIdentifier("1.3.6.1.5.5.7.1.31")
 
 # ALPN protocol identifier
 _ACME_TLS_ALPN = "acme-tls/1"
+
+
+def _pick_allowed_address(host: str, port: int, blocked: tuple[str, ...]) -> str:
+    """Resolve *host* and return one address outside every blocked network.
+
+    The connection is then made to that address (not re-resolved), so a
+    resolver answering differently on the second lookup cannot redirect the
+    validation to a blocked address (DNS rebinding).
+    """
+    nets = []
+    for cidr in blocked:
+        try:
+            nets.append(ipaddress.ip_network(cidr, strict=False))
+        except ValueError:
+            log.warning("Ignoring unparseable blocked_network: %s", cidr)
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        log.warning("TLS-ALPN-01: cannot resolve %s: %s", host, exc)
+        msg = f"TLS-ALPN-01 validation failed: could not resolve {host}"
+        raise ChallengeError(msg, retryable=True) from exc
+    allowed = []
+    for info in infos:
+        address = str(info[4][0])
+        try:
+            ip = ipaddress.ip_address(address.split("%", 1)[0])
+        except ValueError:
+            continue
+        if not any(ip in net for net in nets):
+            allowed.append(address)
+    if not allowed:
+        log.warning("TLS-ALPN-01: every address of %s is in a blocked network", host)
+        msg = f"TLS-ALPN-01 validation failed: {host} resolves only to blocked networks"
+        raise ChallengeError(msg, retryable=False)
+    return sorted(allowed)[0]
 
 
 class TlsAlpn01Validator(ChallengeValidator):
@@ -101,10 +137,15 @@ class TlsAlpn01Validator(ChallengeValidator):
         except ValueError:
             pass
 
+        target = _pick_allowed_address(
+            identifier_value,
+            port,
+            tuple(getattr(self.settings, "blocked_networks", DEFAULT_BLOCKED_NETWORKS)),
+        )
         try:
             with (
                 socket.create_connection(
-                    (identifier_value, port),
+                    (target, port),
                     timeout=timeout,
                 ) as sock,
                 ctx.wrap_socket(
@@ -136,8 +177,11 @@ class TlsAlpn01Validator(ChallengeValidator):
         except ChallengeError:
             raise
         except (ssl.SSLError, OSError) as exc:
-            msg = f"TLS connection to {identifier_value}:{port} failed: {exc}"
-            log.warning(msg)
+            # The exact failure (refused, reset, EOF, handshake error...) tells a
+            # client which ports are open on the server's network: log it, but
+            # report the same message whatever happened.
+            log.warning("TLS connection to %s:%s failed: %s", identifier_value, port, exc)
+            msg = f"TLS connection to {identifier_value}:{port} failed"
             raise ChallengeError(
                 msg,
                 retryable=True,
