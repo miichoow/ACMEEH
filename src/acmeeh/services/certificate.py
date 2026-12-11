@@ -72,6 +72,25 @@ _CLIENT_SIGNING_ERROR = (
 )
 
 
+def parse_revocation_reason(reason: Any) -> RevocationReason | None:  # noqa: ANN401
+    """Map a request's ``reason`` to a :class:`RevocationReason` (``None`` when absent).
+
+    Only a JSON integer is accepted: ``true`` and ``1.0`` would otherwise compare equal to 1
+    and silently become keyCompromise.
+    """
+    if reason is None:
+        return None
+    if isinstance(reason, bool) or not isinstance(reason, int):
+        raise AcmeProblem(BAD_REVOCATION_REASON, "The revocation reason must be an integer code")
+    try:
+        return RevocationReason(reason)
+    except ValueError:
+        raise AcmeProblem(
+            BAD_REVOCATION_REASON,
+            f"Invalid revocation reason code: {reason}. Must be 0-6, 8-10.",
+        ) from None
+
+
 class CertificateService:
     """Manage certificate issuance, download, and revocation."""
 
@@ -775,15 +794,7 @@ class CertificateService:
 
         """
         # Validate reason code
-        rev_reason = None
-        if reason is not None:
-            try:  # noqa: SIM105
-                rev_reason = RevocationReason(reason)
-            except ValueError:
-                raise AcmeProblem(
-                    BAD_REVOCATION_REASON,
-                    f"Invalid revocation reason code: {reason}. Must be 0-6, 8-10.",
-                ) from None
+        rev_reason = parse_revocation_reason(reason)
 
         # Parse the certificate
         try:
@@ -881,15 +892,7 @@ class CertificateService:
             or the upstream CA refuses the revocation.
 
         """
-        rev_reason = None
-        if reason is not None:
-            try:
-                rev_reason = RevocationReason(reason)
-            except ValueError:
-                raise AcmeProblem(
-                    BAD_REVOCATION_REASON,
-                    f"Invalid revocation reason code: {reason}. Must be 0-6, 8-10.",
-                ) from None
+        rev_reason = parse_revocation_reason(reason)
         if cert_record.revoked_at is not None:
             raise AcmeProblem(
                 ALREADY_REVOKED,

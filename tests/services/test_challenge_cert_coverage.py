@@ -2481,6 +2481,13 @@ class TestRevoke:
             cert_svc.revoke(b"fake-cert-der", reason=7)
         assert BAD_REVOCATION_REASON in exc_info.value.error_type
 
+    @pytest.mark.parametrize("reason", [True, False, 1.0, "1", [1]])
+    def test_reason_must_be_an_integer(self, cert_svc, reason):
+        """BUG-084: ``true`` / ``1.0`` must not become keyCompromise (1)."""
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke(b"fake-cert-der", reason=reason)
+        assert BAD_REVOCATION_REASON in exc_info.value.error_type
+
     def test_unparseable_certificate(self, cert_svc):
         with pytest.raises(AcmeProblem) as exc_info:
             cert_svc.revoke(b"not-a-cert", account_id=uuid4())
@@ -2966,6 +2973,12 @@ class TestRevokeByAdmin:
     def test_invalid_reason(self, cert_svc):
         with pytest.raises(AcmeProblem) as exc_info:
             cert_svc.revoke_by_admin(_make_certificate(), 7)
+        assert BAD_REVOCATION_REASON in exc_info.value.error_type
+
+    @pytest.mark.parametrize("reason", [True, 1.0])
+    def test_reason_must_be_an_integer(self, cert_svc, reason):
+        with pytest.raises(AcmeProblem) as exc_info:
+            cert_svc.revoke_by_admin(_make_certificate(), reason)
         assert BAD_REVOCATION_REASON in exc_info.value.error_type
 
     def test_already_revoked(self, cert_svc, cert_repo):

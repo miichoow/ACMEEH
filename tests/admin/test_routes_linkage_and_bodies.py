@@ -215,6 +215,14 @@ class TestBulkRevokeValidation:
         assert resp.status_code == 400
         service.search_certificates.assert_not_called()
 
+    @pytest.mark.parametrize("reason", [True, 1.0, "1"])
+    def test_reason_must_be_an_integer(self, client, auth, service, reason):
+        """BUG-084: ``true`` / ``1.0`` must not become keyCompromise (1)."""
+        resp = self._post(client, auth, {"filter": {"domain": "a.test"}, "reason": reason})
+        assert resp.status_code == 400
+        assert "revocation reason" in resp.get_json()["detail"]
+        service.search_certificates.assert_not_called()
+
     def test_domain_reduced_to_nothing_rejected(self, client, auth, service):
         resp = self._post(client, auth, {"filter": {"domain": " . "}, "dry_run": True})
         assert resp.status_code == 400

@@ -1607,6 +1607,8 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
     rev_reason = None
     if reason_code is not None:
         try:
+            if isinstance(reason_code, bool) or not isinstance(reason_code, int):
+                raise ValueError(reason_code)  # noqa: TRY301
             rev_reason = RevocationReason(reason_code)
         except ValueError:
             msg = "about:blank"
