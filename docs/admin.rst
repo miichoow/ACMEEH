@@ -747,6 +747,12 @@ added with type ``ip``.
    A wildcard entry ``*.example.com`` authorises ``example.com`` itself and every deeper level
    (``a.b.example.com``), not only a single label below the base.
 
+.. note::
+
+   A plain entry such as ``example.com`` authorises that exact name only. It does **not**
+   authorise the wildcard identifier ``*.example.com``: a wildcard certificate requires a
+   wildcard entry.
+
 **GET** ``/api/allowed-identifiers``
 
 List all allowed identifier entries. *admin*

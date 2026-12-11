@@ -983,11 +983,18 @@ class OrderService:
                 if ident.value not in allowed_ips:
                     rejected.append(ident)
             else:
-                # DNS: strip wildcard prefix for matching
+                # DNS: a wildcard identifier is only covered by a wildcard
+                # entry; a plain entry such as "example.com" must not
+                # authorise "*.example.com".
+                is_wildcard = ident.value.startswith(_WILDCARD_PREFIX)
                 base_domain = ident.value.removeprefix(
                     _WILDCARD_PREFIX,
                 )
-                if not any(self._domain_matches(base_domain, pattern) for pattern in allowed_dns):
+                if not any(
+                    (not is_wildcard or pattern.startswith(_WILDCARD_PREFIX))
+                    and self._domain_matches(base_domain, pattern)
+                    for pattern in allowed_dns
+                ):
                     rejected.append(ident)
 
         if rejected:

@@ -271,6 +271,43 @@ class TestEnforcementEnabled:
         )
         assert order.status == OrderStatus.PENDING
 
+    def test_plain_allowlist_entry_does_not_authorise_wildcard(self):
+        repo = StubAllowlistRepo()
+        account_id = uuid4()
+        repo.set_allowed(account_id, [("dns", "example.com")])
+
+        svc = _make_service(enforce=True, allowlist_repo=repo)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_order(
+                account_id,
+                [{"type": "dns", "value": "*.example.com"}],
+            )
+        assert "not authorized" in exc_info.value.detail
+
+    def test_plain_allowlist_entry_still_authorises_exact_name(self):
+        repo = StubAllowlistRepo()
+        account_id = uuid4()
+        repo.set_allowed(account_id, [("dns", "example.com")])
+
+        svc = _make_service(enforce=True, allowlist_repo=repo)
+        order, _ = svc.create_order(
+            account_id,
+            [{"type": "dns", "value": "example.com"}],
+        )
+        assert order.status == OrderStatus.PENDING
+
+    def test_wildcard_entry_covers_deeper_wildcard(self):
+        repo = StubAllowlistRepo()
+        account_id = uuid4()
+        repo.set_allowed(account_id, [("dns", "*.example.com")])
+
+        svc = _make_service(enforce=True, allowlist_repo=repo)
+        order, _ = svc.create_order(
+            account_id,
+            [{"type": "dns", "value": "*.sub.example.com"}],
+        )
+        assert order.status == OrderStatus.PENDING
+
     def test_ip_exact_match_succeeds(self):
         repo = StubAllowlistRepo()
         account_id = uuid4()
