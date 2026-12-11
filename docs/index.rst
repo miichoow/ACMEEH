@@ -16,7 +16,7 @@ Key Features
 - **3 Challenge Types** — HTTP-01, DNS-01, and TLS-ALPN-01 validation with configurable timeouts, retries, and background workers.
 - **Admin API** — REST API for user management, audit logs, EAB credentials, allowed identifiers, CSR profiles, certificate search, and maintenance mode.
 - **CRL & ARI** — Built-in Certificate Revocation Lists and ACME Renewal Information (draft-ietf-acme-ari) support.
-- **Hook System** — 10 lifecycle events with pluggable handlers for custom automation on account creation, certificate issuance, revocation, and more.
+- **Hook System** — 11 lifecycle events with pluggable handlers for custom automation on account creation, certificate issuance, revocation, and more.
 - **Security Controls** — Rate limiting, key size policies, identifier allowlists, EAB, CAA enforcement, CSR validation, and per-account quotas.
 - **Prometheus Metrics** — Built-in ``/metrics`` endpoint exposing certificate counts, issuance rates, challenge success/failure, and CA backend health.
 - **Email Notifications** — SMTP-based alerts for certificate expiration, with configurable warning days, retry logic, and Jinja2 templates.

@@ -10,8 +10,8 @@ class TestKnownEvents:
     def test_known_events_is_frozenset(self):
         assert isinstance(KNOWN_EVENTS, frozenset)
 
-    def test_known_events_has_10_entries(self):
-        assert len(KNOWN_EVENTS) == 10
+    def test_known_events_has_11_entries(self):
+        assert len(KNOWN_EVENTS) == 11
 
     def test_all_specific_events_present(self):
         expected = {
@@ -25,6 +25,7 @@ class TestKnownEvents:
             "certificate.revocation",
             "certificate.delivery",
             "ct.submission",
+            "audit.entry",
         }
         assert expected == KNOWN_EVENTS
 

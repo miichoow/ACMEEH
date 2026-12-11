@@ -123,3 +123,12 @@ class Hook(abc.ABC):
         Context keys: ``certificate_id``, ``serial_number``,
         ``ct_log_url``, ``sct``.
         """
+
+    # -- Admin audit events -----------------------------------------------
+
+    def on_audit_entry(self, ctx: dict) -> None:
+        """Called after an admin API action is written to the audit log.
+
+        Context keys: ``audit_id``, ``action``, ``user_id``,
+        ``target_user_id``, ``details``, ``ip_address``.
+        """

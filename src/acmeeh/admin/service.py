@@ -95,8 +95,10 @@ class AdminUserService:
         account_contact_repo: AccountContactRepository | None = None,
         account_service: AccountService | None = None,
         security_settings: Any = None,  # noqa: ANN401
+        hook_registry: Any = None,  # noqa: ANN401
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
+        self._hooks = hook_registry
         self._security = security_settings
         self._users = user_repo
         self._audit = audit_repo
@@ -1934,6 +1936,18 @@ class AdminUserService:
             ip_address=ip_address,
         )
         self._audit.create(entry)
+        if self._hooks is not None:
+            self._hooks.dispatch(
+                "audit.entry",
+                {
+                    "audit_id": str(entry.id),
+                    "action": action,
+                    "user_id": str(user_id) if user_id else None,
+                    "target_user_id": str(target_user_id) if target_user_id else None,
+                    "details": details,
+                    "ip_address": ip_address,
+                },
+            )
 
     def _send_password_email(
         self,

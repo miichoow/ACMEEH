@@ -20,6 +20,7 @@ EVENT_METHOD_MAP: dict[str, str] = {
     "certificate.revocation": "on_certificate_revocation",
     "certificate.delivery": "on_certificate_delivery",
     "ct.submission": "on_ct_submission",
+    "audit.entry": "on_audit_entry",
 }
 
 KNOWN_EVENTS: frozenset[str] = frozenset(EVENT_METHOD_MAP.keys())

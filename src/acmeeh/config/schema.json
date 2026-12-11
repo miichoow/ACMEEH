@@ -545,7 +545,8 @@
                     "certificate.issuance",
                     "certificate.revocation",
                     "certificate.delivery",
-                    "ct.submission"
+                    "ct.submission",
+                    "audit.entry"
                   ]
                 }
               },

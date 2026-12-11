@@ -495,6 +495,9 @@ Available Events
    * - ``ct.submission``
      - ``on_ct_submission``
      - ``certificate_id``, ``serial_number``, ``ct_log_url``, ``sct``
+   * - ``audit.entry``
+     - ``on_audit_entry``
+     - ``audit_id``, ``action``, ``user_id``, ``target_user_id``, ``details``, ``ip_address``
 
 Configuration
 ^^^^^^^^^^^^^
@@ -522,7 +525,7 @@ the constructor:
 
        - class: mycompany.hooks.SiemExporter
          enabled: true
-         # No events list = subscribed to ALL 10 events
+         # No events list = subscribed to ALL 11 events
          config:
            endpoint: https://siem.internal/api/events
 

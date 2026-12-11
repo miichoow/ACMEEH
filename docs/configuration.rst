@@ -1367,7 +1367,7 @@ hooks.registered[]
      - Events that trigger this hook. Supported values: ``account.registration``,
        ``order.creation``, ``challenge.before_validate``, ``challenge.after_validate``,
        ``challenge.on_failure``, ``challenge.on_retry``, ``certificate.issuance``,
-       ``certificate.revocation``, ``certificate.delivery``, ``ct.submission``
+       ``certificate.revocation``, ``certificate.delivery``, ``ct.submission``, ``audit.entry``
    * - ``timeout_seconds``
      - integer
      - (global default)

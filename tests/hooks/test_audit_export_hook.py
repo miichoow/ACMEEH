@@ -251,3 +251,45 @@ class TestAuditExportWiring:
         )
         assert len(registry._hooks) == 2
         registry.shutdown()
+
+
+class TestAuditEntryExport:
+    """Admin audit entries are streamed through the ``audit.entry`` event (BUG-064)."""
+
+    @patch.object(AuditWebhookHook, "_send")
+    def test_webhook_forwards_audit_entries(self, mock_send):
+        AuditWebhookHook(config={"webhook_url": "https://siem"}).on_audit_entry({"action": "x"})
+        mock_send.assert_called_once_with("audit.entry", {"action": "x"})
+
+    def test_syslog_forwards_audit_entries(self):
+        from acmeeh.hooks.audit_export_hook import AuditSyslogHook
+
+        with patch.object(AuditSyslogHook, "_send") as send:
+            AuditSyslogHook(config={"syslog_host": "h"}).on_audit_entry({"action": "x"})
+        send.assert_called_once_with("audit.entry", {"action": "x"})
+
+    def test_admin_service_dispatches_every_logged_action(self):
+        from unittest.mock import MagicMock
+        from uuid import uuid4
+
+        from acmeeh.admin.service import AdminUserService
+
+        hooks = MagicMock()
+        svc = AdminUserService(MagicMock(), MagicMock(), MagicMock(), hook_registry=hooks)
+        uid = uuid4()
+        svc._log_action(uid, "eab.create", details={"kid": "k"}, ip_address="10.0.0.1")
+        event, ctx = hooks.dispatch.call_args.args
+        assert event == "audit.entry"
+        assert ctx["action"] == "eab.create"
+        assert ctx["user_id"] == str(uid)
+        assert ctx["details"] == {"kid": "k"}
+        assert ctx["target_user_id"] is None
+
+    def test_admin_service_without_registry_still_logs(self):
+        from unittest.mock import MagicMock
+
+        from acmeeh.admin.service import AdminUserService
+
+        audit = MagicMock()
+        AdminUserService(MagicMock(), audit, MagicMock())._log_action(None, "x")
+        audit.create.assert_called_once()

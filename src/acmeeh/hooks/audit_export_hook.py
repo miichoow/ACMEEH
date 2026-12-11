@@ -45,6 +45,9 @@ class AuditWebhookHook(Hook):
     def on_account_registration(self, data: dict[str, Any]) -> None:
         self._send("account.registration", data)
 
+    def on_audit_entry(self, data: dict[str, Any]) -> None:
+        self._send("audit.entry", data)
+
 
 class AuditSyslogHook(Hook):
     """Streams audit events to a syslog collector over UDP (RFC 5424 framing)."""
@@ -80,3 +83,6 @@ class AuditSyslogHook(Hook):
 
     def on_account_registration(self, data: dict[str, Any]) -> None:
         self._send("account.registration", data)
+
+    def on_audit_entry(self, data: dict[str, Any]) -> None:
+        self._send("audit.entry", data)
