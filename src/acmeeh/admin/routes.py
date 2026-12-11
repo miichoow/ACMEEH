@@ -21,6 +21,7 @@ from acmeeh.admin.auth import (
 )
 from acmeeh.admin.pagination import (
     build_link_header,
+    build_offset_link_header,
     decode_cursor,
     encode_cursor,
 )
@@ -481,6 +482,7 @@ def get_audit_log() -> ResponseReturnValue:
             request.base_url,
             next_cursor,
             limit,
+            request.args,
         )
         if link:
             response.headers["Link"] = link
@@ -1148,15 +1150,10 @@ def list_notifications() -> ResponseReturnValue:
     data = [serialize_notification(n) for n in notifications]
     response = jsonify(data)
 
-    if has_next and notifications:
-        next_cursor = encode_cursor(notifications[-1].id)
-        link = build_link_header(
-            request.base_url,
-            next_cursor,
-            limit,
+    if has_next:
+        response.headers["Link"] = build_offset_link_header(
+            request.base_url, request.args, offset, limit
         )
-        if link:
-            response.headers["Link"] = link
     return response
 
 
@@ -1278,15 +1275,10 @@ def list_accounts() -> ResponseReturnValue:
     data = [serialize_account(a, eab_kid=eab_kids.get(a.id), redacted=redacted) for a in accounts]
     response = jsonify(data)
 
-    if has_next and accounts:
-        next_cursor = encode_cursor(accounts[-1].id)
-        link = build_link_header(
-            request.base_url,
-            next_cursor,
-            limit,
+    if has_next:
+        response.headers["Link"] = build_offset_link_header(
+            request.base_url, request.args, offset, limit
         )
-        if link:
-            response.headers["Link"] = link
     return response
 
 
@@ -1362,15 +1354,10 @@ def search_certificates() -> ResponseReturnValue:
     data = [serialize_certificate(c) for c in certs]
     response = jsonify(data)
 
-    if has_next and certs:
-        next_cursor = encode_cursor(certs[-1].id)
-        link = build_link_header(
-            request.base_url,
-            next_cursor,
-            limit,
+    if has_next:
+        response.headers["Link"] = build_offset_link_header(
+            request.base_url, request.args, offset, limit
         )
-        if link:
-            response.headers["Link"] = link
     return response
 
 

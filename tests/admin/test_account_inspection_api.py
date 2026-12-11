@@ -337,6 +337,25 @@ class TestListAccounts:
         assert "Link" in resp.headers
         assert 'rel="next"' in resp.headers["Link"]
 
+    def test_next_link_leads_to_the_next_page_and_keeps_filters(self, client, admin_service):
+        """The next link must page by offset (the handler ignores ``cursor``) (BUG-078)."""
+        from urllib.parse import parse_qs, urlsplit
+
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        for _ in range(5):
+            admin_service.add_account()
+
+        first = client.get("/api/accounts?limit=2&status=valid", headers=_auth_header(admin))
+        link = first.headers["Link"]
+        url = link[link.index("<") + 1 : link.index(">")]
+        query = parse_qs(urlsplit(url).query)
+        assert query == {"limit": ["2"], "offset": ["2"], "status": ["valid"]}
+
+        second = client.get(f"/api/accounts?{urlsplit(url).query}", headers=_auth_header(admin))
+        ids = [a["id"] for a in first.get_json()]
+        next_ids = [a["id"] for a in second.get_json()]
+        assert next_ids and not set(ids) & set(next_ids)
+
     def test_no_link_header_when_single_page(self, client, admin_service):
         admin = admin_service.add_user(role=AdminRole.ADMIN)
         admin_service.add_account()

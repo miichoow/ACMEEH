@@ -10,7 +10,12 @@ Cursor values are opaque base64-encoded ``id`` strings.
 from __future__ import annotations
 
 import base64
+from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 def encode_cursor(value: UUID) -> str:
@@ -28,15 +33,38 @@ def decode_cursor(cursor: str) -> UUID:
     return UUID(raw)
 
 
+def build_offset_link_header(
+    base_url: str,
+    query: Mapping[str, str],
+    offset: int,
+    limit: int,
+) -> str:
+    """Build the ``Link`` header of an offset/limit listing (RFC 8288).
+
+    Keeps every filter of the current request (*query*) and moves ``offset``
+    to the next page.  A ``cursor`` argument is dropped: these listings page
+    by offset, so a cursor would be ignored and the same page returned again.
+    """
+    params = {k: v for k, v in query.items() if k not in ("offset", "cursor", "limit")}
+    params["limit"] = str(limit)
+    params["offset"] = str(offset + limit)
+    return f'<{base_url}?{urlencode(params)}>;rel="next"'
+
+
 def build_link_header(
     base_url: str,
     next_cursor: str | None,
     limit: int,
+    query: Mapping[str, str] | None = None,
 ) -> str | None:
     """Build an RFC 8288 ``Link`` header for the next page.
 
-    Returns ``None`` when there is no next page.
+    The filters of the current request (*query*) are kept, so the next page
+    is a page of the same filtered listing.  Returns ``None`` when there is
+    no next page.
     """
     if next_cursor is None:
         return None
-    return f'<{base_url}?cursor={next_cursor}&limit={limit}>;rel="next"'
+    params = {k: v for k, v in (query or {}).items() if k not in ("cursor", "limit")}
+    params = {"cursor": next_cursor, "limit": str(limit), **params}
+    return f'<{base_url}?{urlencode(params)}>;rel="next"'
