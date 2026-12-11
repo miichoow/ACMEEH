@@ -439,6 +439,28 @@ class TestStringLengthLimits:
         assert resp.status_code == 400
         assert "128" in resp.get_json()["detail"]
 
+    def test_create_user_username_beyond_column(self, client, admin_service):
+        """BUG-086: admin.users.username is VARCHAR(100)."""
+        admin = _admin_user(admin_service)
+        resp = client.post(
+            "/api/users",
+            json={"username": "u" * 101, "email": "a@example.com"},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 400
+        assert "100" in resp.get_json()["detail"]
+
+    def test_create_eab_label_beyond_column(self, client, admin_service):
+        """BUG-086: admin.eab_credentials.label is VARCHAR(255)."""
+        admin = _admin_user(admin_service)
+        resp = client.post(
+            "/api/eab",
+            json={"kid": "k1", "label": "l" * 256},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 400
+        assert "255" in resp.get_json()["detail"]
+
     def test_create_user_email_too_long(self, client, admin_service):
         admin = _admin_user(admin_service)
         resp = client.post(
@@ -559,6 +581,37 @@ class TestBulkRevokeFilterType:
 # ---------------------------------------------------------------------------
 # Tests: query parameter validation
 # ---------------------------------------------------------------------------
+
+
+class TestNulCharacters:
+    """BUG-086: NUL cannot be stored by PostgreSQL; refuse it before any query."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/accounts?contact=a%00",
+            "/api/accounts?eab_kid=a%00",
+            "/api/certificates?domain=a%00",
+            "/api/audit-log?action=a%00",
+            "/api/audit-log?a%00=1",
+            "/api/certificates/ab%00",
+        ],
+    )
+    def test_query_and_path(self, client, admin_service, path):
+        admin = _admin_user(admin_service)
+        resp = client.get(path, headers=_auth_header(admin))
+        assert resp.status_code == 400
+        assert "NUL" in resp.get_json()["detail"]
+
+    def test_json_body(self, client, admin_service):
+        admin = _admin_user(admin_service)
+        resp = client.post(
+            "/api/certificates/bulk-revoke",
+            json={"filter": {"serial_numbers": ["ab\x00"]}, "dry_run": True},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 400
+        assert "NUL" in resp.get_json()["detail"]
 
 
 class TestQueryParamValidation:
@@ -750,7 +803,7 @@ class TestNullByteRejection:
             json={"username": "admin\x00evil", "password": "pw"},
         )
         assert resp.status_code == 400
-        assert "invalid characters" in resp.get_json()["detail"]
+        assert "NUL characters" in resp.get_json()["detail"]
 
     def test_create_user_username_null_byte(self, client, admin_service):
         admin = _admin_user(admin_service)

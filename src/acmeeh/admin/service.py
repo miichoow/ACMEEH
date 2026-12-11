@@ -1680,7 +1680,7 @@ class AdminUserService:
                         status=400,
                     )
 
-        # Validate list fields
+        # Validate list fields (depth_base_domains items are checked below)
         for field in (
             "authorized_signature_algorithms",
             "authorized_key_usages",
@@ -1689,11 +1689,14 @@ class AdminUserService:
             "depth_base_domains",
         ):
             val = profile_data.get(field)
-            if val is not None and not isinstance(val, list):
+            if val is not None and (
+                not isinstance(val, list)
+                or (field != "depth_base_domains" and not all(isinstance(i, str) for i in val))
+            ):
                 msg = "about:blank"
                 raise AcmeProblem(
                     msg,
-                    f"'{field}' must be a JSON array",
+                    f"'{field}' must be a JSON array of strings",
                     status=400,
                 )
 

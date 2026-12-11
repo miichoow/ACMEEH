@@ -38,6 +38,7 @@ from acmeeh.admin.serializers import (
 )
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import AcmeProblem
+from acmeeh.core.jws import contains_nul
 from acmeeh.core.types import AdminRole, RevocationReason
 from acmeeh.logging import security_events
 
@@ -180,6 +181,21 @@ def _require_json_object() -> None:
                 )
 
 
+@admin_bp.before_request
+def _reject_nul_characters() -> None:
+    """Refuse NUL characters in the query, the path and the JSON body.
+
+    PostgreSQL text cannot hold NUL: such a value would fail in the query (HTTP 500)
+    instead of being refused as invalid input.
+    """
+    values: list[Any] = [*request.args.keys(), *request.args.values()]
+    values += [v for v in (request.view_args or {}).values() if isinstance(v, str)]
+    if request.method in ("POST", "PATCH", "PUT") and "json" in (request.content_type or ""):
+        values.append(request.get_json(silent=True))
+    if contains_nul(values):
+        raise AcmeProblem("about:blank", "Request must not contain NUL characters", status=400)
+
+
 def _get_admin_service() -> AdminUserService:
     """Return the admin service, raising 503 if admin is not enabled."""
     svc = get_container().admin_service
@@ -271,7 +287,8 @@ def create_user() -> ResponseReturnValue:
             status=400,
         )
 
-    username = _require_str(data, "username", max_length=128)
+    # Sizes of admin.users.username / email
+    username = _require_str(data, "username", max_length=100)
     email = _require_str(data, "email", max_length=512)
     role_str = _require_str(data, "role") if "role" in data else "auditor"
 
@@ -530,7 +547,8 @@ def create_eab() -> ResponseReturnValue:
             status=400,
         )
 
-    label = _require_str(data, "label") if "label" in data else ""
+    # Size of admin.eab_credentials.label
+    label = _require_str(data, "label", max_length=255) if "label" in data else ""
 
     container = get_container()
     cred = _get_admin_service().create_eab(

@@ -1529,6 +1529,22 @@ class TestValidateProfileDataEdgeCases:
         assert exc_info.value.status == 400
         assert "number" in exc_info.value.detail.lower()
 
+    @pytest.mark.parametrize(
+        "profile",
+        [
+            {"san_types": [["DNS_NAME"]]},
+            {"authorized_signature_algorithms": [{"a": 1}]},
+            {"authorized_key_usages": [1]},
+            {"authorized_extended_key_usages": [[1]]},
+        ],
+    )
+    def test_list_items_must_be_strings(self, profile):
+        """BUG-086: an unhashable item used to raise TypeError (HTTP 500)."""
+        with pytest.raises(AcmeProblem) as exc_info:
+            AdminUserService._validate_profile_data(profile)
+        assert exc_info.value.status == 400
+        assert "array of strings" in exc_info.value.detail
+
     def test_authorized_keys_valid_passes(self):
         # Should not raise
         AdminUserService._validate_profile_data(
