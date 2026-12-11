@@ -1001,10 +1001,12 @@ class TestSchemaCompleteness:
         default = _make_config(tmp_path, {}).settings.challenges
         assert default.tlsalpn01.blocked_networks == default.http01.blocked_networks
         assert "127.0.0.0/8" in default.tlsalpn01.blocked_networks
-        custom = _make_config(
+
+    def test_tlsalpn01_blocked_networks_override(self, tmp_path):
+        config = _make_config(
             tmp_path, {"challenges": {"tlsalpn01": {"blocked_networks": ["10.0.0.0/8"]}}}
-        ).settings.challenges
-        assert custom.tlsalpn01.blocked_networks == ("10.0.0.0/8",)
+        )
+        assert config.settings.challenges.tlsalpn01.blocked_networks == ("10.0.0.0/8",)
 
     def test_challenge_retry_after_seconds(self, tmp_path):
         """challenges.retry_after_seconds custom value round-trip."""

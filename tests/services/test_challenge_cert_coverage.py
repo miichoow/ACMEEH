@@ -3040,6 +3040,7 @@ class TestCertificateQuota:
             max_orders_per_account_per_day=0,
         )
         settings.update(quota)
+        cert_order_repo.count_processing.return_value = 0
         return CertificateService(
             certificate_repo=cert_repo,
             order_repo=cert_order_repo,
@@ -3083,6 +3084,63 @@ class TestCertificateQuota:
             svc.finalize_order(order.id, b"csr", order.account_id)
         assert ORDER_NOT_READY in exc_info.value.error_type
         cert_repo.count_issued_since.assert_called_once()
+
+    def test_orders_being_signed_hold_a_slot(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
+    ):
+        """Their certificate is not stored yet: 2 issued + 1 processing = limit of 3."""
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
+        order = self._order(cert_order_repo)
+        cert_repo.count_issued_since.return_value = 2
+        cert_order_repo.count_processing.return_value = 1
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order.id, b"csr", order.account_id)
+        assert exc_info.value.status == 429
+        cert_order_repo.count_processing.assert_called_once_with(order.account_id)
+        cert_order_repo.transition_status.assert_not_called()
+
+    def test_check_and_claim_run_under_the_account_lock(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier
+    ):
+        from unittest.mock import patch
+
+        from acmeeh.db.init import LOCK_SCOPE_CERTIFICATE_QUOTA
+
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier)
+        order = self._order(cert_order_repo)
+        cert_repo.count_issued_since.return_value = 0
+        events = []
+        cert_repo.count_issued_since.side_effect = lambda *a, **k: events.append("count") or 0
+        cert_order_repo.transition_status.side_effect = lambda *a, **k: events.append("claim")
+
+        class Guard:
+            def __enter__(self_inner):
+                events.append("lock")
+
+            def __exit__(self_inner, *exc):
+                events.append("unlock")
+
+        with patch("acmeeh.services.certificate.account_quota_guard", return_value=Guard()) as g:
+            with pytest.raises(AcmeProblem):
+                svc.finalize_order(order.id, b"csr", order.account_id)
+        assert g.call_args.args[1:] == (LOCK_SCOPE_CERTIFICATE_QUOTA, order.account_id)
+        assert events == ["lock", "count", "claim", "unlock"]
+
+    @pytest.mark.parametrize(
+        "quota", [{"enabled": False}, {"max_certificates_per_account_per_day": 0}]
+    )
+    def test_no_lock_without_an_active_quota(
+        self, cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier, quota
+    ):
+        from unittest.mock import patch
+
+        svc = self._svc(cert_repo, cert_order_repo, ca_settings, ca_backend, cert_notifier, **quota)
+        order = self._order(cert_order_repo)
+        cert_order_repo.transition_status.return_value = None
+        with patch("acmeeh.services.certificate.account_quota_guard") as g:
+            with pytest.raises(AcmeProblem):
+                svc.finalize_order(order.id, b"csr", order.account_id)
+        g.assert_not_called()
 
     @pytest.mark.parametrize(
         "quota", [{"enabled": False}, {"max_certificates_per_account_per_day": 0}]

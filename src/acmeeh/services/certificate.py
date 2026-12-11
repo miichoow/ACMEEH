@@ -6,6 +6,7 @@ and revocation with dual-auth support.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac as _hmac
 import logging
@@ -36,8 +37,10 @@ from acmeeh.core.types import (
     OrderStatus,
     RevocationReason,
 )
+from acmeeh.db.init import LOCK_SCOPE_CERTIFICATE_QUOTA
 from acmeeh.db.unit_of_work import UnitOfWork
 from acmeeh.logging import security_events
+from acmeeh.services.quota_lock import account_quota_guard
 from acmeeh.services.renewal_info import find_cert_by_cert_id
 
 if TYPE_CHECKING:
@@ -219,37 +222,40 @@ class CertificateService:
                 f"Order is not ready for finalization (status: {order.status.value})",
                 status=403,
             )
-        self._check_certificate_quota(order)
-        if order.expires is not None and order.expires <= datetime.now(UTC):
-            self._orders.transition_status(
-                order_id,
-                OrderStatus.READY,
-                OrderStatus.INVALID,
-                error={
-                    "type": ORDER_NOT_READY,
-                    "detail": "The order has expired",
-                },
-            )
-            raise AcmeProblem(
-                ORDER_NOT_READY,
-                "Order has expired",
-                status=403,
-            )
+        # The quota check and the READY -> PROCESSING claim are one critical section:
+        # concurrent finalizations of one account would otherwise all pass the check.
+        with self._quota_lock(order.account_id):
+            self._check_certificate_quota(order)
+            if order.expires is not None and order.expires <= datetime.now(UTC):
+                self._orders.transition_status(
+                    order_id,
+                    OrderStatus.READY,
+                    OrderStatus.INVALID,
+                    error={
+                        "type": ORDER_NOT_READY,
+                        "detail": "The order has expired",
+                    },
+                )
+                raise AcmeProblem(
+                    ORDER_NOT_READY,
+                    "Order has expired",
+                    status=403,
+                )
 
-        # Transition to processing
-        order = self._orders.transition_status(
-            order_id,
-            OrderStatus.READY,
-            OrderStatus.PROCESSING,
-        )
-        if order is not None:
-            log_transition(
-                "order",
+            # Transition to processing
+            order = self._orders.transition_status(
                 order_id,
                 OrderStatus.READY,
                 OrderStatus.PROCESSING,
-                reason="finalization started",
             )
+            if order is not None:
+                log_transition(
+                    "order",
+                    order_id,
+                    OrderStatus.READY,
+                    OrderStatus.PROCESSING,
+                    reason="finalization started",
+                )
         if order is None:
             # CAS miss: another worker won the race. Re-fetch and return if the
             # order is now processing/valid (concurrent finalize), otherwise fail.
@@ -384,6 +390,13 @@ class CertificateService:
                 validation_method=methods.get(base),
             )
 
+    def _quota_lock(self, account_id: UUID) -> contextlib.AbstractContextManager[None]:
+        """Per-account lock for the certificate quota (a no-op when no quota applies)."""
+        quotas = self._quotas
+        if quotas is None or not quotas.enabled or quotas.max_certificates_per_account_per_day <= 0:
+            return contextlib.nullcontext()
+        return account_quota_guard(self._db, LOCK_SCOPE_CERTIFICATE_QUOTA, account_id)
+
     def _check_certificate_quota(self, order: Order) -> None:
         """Enforce ``quotas.max_certificates_per_account_per_day`` (rolling 24 h)."""
         quotas = self._quotas
@@ -392,10 +405,13 @@ class CertificateService:
         limit = quotas.max_certificates_per_account_per_day
         if limit <= 0:
             return
+        # Orders being signed right now already hold a slot: their certificate
+        # is not stored yet, so counting only stored certificates lets a burst
+        # of finalizations overshoot the limit.
         issued = self._certs.count_issued_since(
             order.account_id,
             datetime.now(UTC) - timedelta(days=1),
-        )
+        ) + self._orders.count_processing(order.account_id)
         if issued < limit:
             return
         log.warning(

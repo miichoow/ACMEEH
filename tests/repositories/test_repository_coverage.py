@@ -1025,6 +1025,23 @@ class TestOrderRepository:
         repo = self._make_repo(db)
         assert repo.count_orders_since(_uuid(), _utcnow()) == 0
 
+    @patch("acmeeh.repositories.order.Database")
+    def test_count_processing(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_value.return_value = 2
+        repo = self._make_repo(db)
+        account = _uuid()
+        assert repo.count_processing(account) == 2
+        sql, params = db.fetch_value.call_args.args
+        assert "status = %s" in sql
+        assert params == (account, OrderStatus.PROCESSING.value)
+
+    @patch("acmeeh.repositories.order.Database")
+    def test_count_processing_not_int(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_value.return_value = None
+        assert self._make_repo(db).count_processing(_uuid()) == 0
+
 
 # ======================================================================
 # AuthorizationRepository

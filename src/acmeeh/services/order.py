@@ -6,6 +6,7 @@ wiring, deduplication, and status queries.
 
 from __future__ import annotations
 
+import contextlib
 import encodings.idna  # noqa: F401 — ensure IDNA codec is available
 import hashlib
 import ipaddress
@@ -36,10 +37,12 @@ from acmeeh.core.types import (
     NotificationType,
     OrderStatus,
 )
+from acmeeh.db.init import LOCK_SCOPE_ORDER_QUOTA
 from acmeeh.logging import security_events
 from acmeeh.models.authorization import Authorization
 from acmeeh.models.challenge import Challenge
 from acmeeh.models.order import Identifier, Order
+from acmeeh.services.quota_lock import account_quota_guard
 from acmeeh.services.renewal_info import find_cert_by_cert_id
 
 if TYPE_CHECKING:
@@ -175,7 +178,14 @@ class OrderService:
         self._rate_limiter = rate_limiter
         self._notifier = notifier
 
-    def create_order(  # noqa: C901, PLR0912, PLR0915
+    def _quota_lock(self, account_id: UUID) -> contextlib.AbstractContextManager[None]:
+        """Serialise order creation per account when a daily order quota is active."""
+        quotas = self._quota_settings
+        if quotas is None or not quotas.enabled or quotas.max_orders_per_account_per_day <= 0:
+            return contextlib.nullcontext()
+        return account_quota_guard(self._db, LOCK_SCOPE_ORDER_QUOTA, account_id)
+
+    def create_order(
         self,
         account_id: UUID,
         identifiers: list[dict[str, str]],
@@ -184,6 +194,9 @@ class OrderService:
         profile: str | None = None,
     ) -> tuple[Order, list[UUID]]:
         """Create a new order with identifier validation and authz wiring.
+
+        With a daily order quota the quota check and the insertion run under a
+        per-account lock, so concurrent requests cannot all pass the check.
 
         Parameters
         ----------
@@ -202,6 +215,19 @@ class OrderService:
             ``(order, authz_ids)``
 
         """
+        with self._quota_lock(account_id):
+            return self._create_order_locked(
+                account_id, identifiers, not_before, not_after, profile
+            )
+
+    def _create_order_locked(  # noqa: C901, PLR0912, PLR0915
+        self,
+        account_id: UUID,
+        identifiers: list[dict[str, str]],
+        not_before: str | None,
+        not_after: str | None,
+        profile: str | None,
+    ) -> tuple[Order, list[UUID]]:
         if not identifiers:
             raise AcmeProblem(
                 MALFORMED,

@@ -296,6 +296,19 @@ class OrderRepository(BaseRepository[Order]):
         )
         return [self._row_to_entity(r) for r in rows]
 
+    def count_processing(self, account_id: UUID) -> int:
+        """Count orders of an account that are being finalized right now.
+
+        A certificate is only stored once signing ends, so these orders are
+        certificates already promised against the daily quota.
+        """
+        db = Database.get_instance()
+        result = db.fetch_value(
+            "SELECT COUNT(*) FROM orders WHERE account_id = %s AND status = %s",
+            (account_id, OrderStatus.PROCESSING.value),
+        )
+        return result if isinstance(result, int) else 0
+
     def count_orders_since(self, account_id: UUID, since: datetime) -> int:
         """Count orders created by an account since a given timestamp.
 

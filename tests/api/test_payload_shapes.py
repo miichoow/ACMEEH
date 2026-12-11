@@ -144,6 +144,7 @@ def test_order_service_rejects_non_list_identifiers_before_using_them():
 
     service = OrderService.__new__(OrderService)
     service._policy = MagicMock(max_identifiers_per_order=10)
+    service._quota_settings = None
     for bad in (5, "example.com", [1], {"type": "dns"}):
         with pytest.raises(AcmeProblem) as exc_info:
             service.create_order(MagicMock(), bad)

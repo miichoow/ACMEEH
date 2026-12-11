@@ -11,6 +11,7 @@ Usage::
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import os
 import threading
@@ -388,6 +389,54 @@ def advisory_lock(
                         "SELECT pg_advisory_unlock(%s)",
                         (lock_id,),
                     )
+
+
+LOCK_SCOPE_ORDER_QUOTA = 1
+LOCK_SCOPE_CERTIFICATE_QUOTA = 2
+_ACCOUNT_LOCK_TIMEOUT_SECONDS = 15.0
+_ACCOUNT_LOCK_POLL_SECONDS = 0.05
+
+
+class AccountLockTimeout(Exception):  # noqa: N818
+    """The per-account lock could not be taken in time."""
+
+
+@contextlib.contextmanager
+def account_lock(
+    db: Any,  # noqa: ANN401
+    scope: int,
+    account_id: Any,  # noqa: ANN401
+    timeout: float = _ACCOUNT_LOCK_TIMEOUT_SECONDS,
+) -> Generator[None, None, None]:
+    """Serialise a check-then-act sequence per account, across workers and instances.
+
+    Holds a PostgreSQL advisory lock keyed by ``(scope, hash(account_id))`` on a
+    dedicated connection for the duration of the ``with`` block.  Used by the
+    quota checks: counting and inserting are separate statements on separate
+    pool connections, so without it N concurrent requests all see the same count.
+
+    Raises :class:`AccountLockTimeout` after *timeout* seconds.  Does nothing when
+    there is no database (unit tests, tooling).
+    """
+    if db is None or not callable(getattr(db, "connection", None)):
+        yield
+        return
+    key = int.from_bytes(hashlib.sha256(str(account_id).encode()).digest()[:4], "big", signed=True)
+    deadline = time.monotonic() + timeout
+    with db.connection() as conn:
+        while True:
+            row = conn.execute("SELECT pg_try_advisory_lock(%s, %s)", (scope, key)).fetchone()
+            if row and row[0]:
+                break
+            if time.monotonic() >= deadline:
+                msg = f"account lock {scope} busy for {timeout:.0f}s"
+                raise AccountLockTimeout(msg)
+            time.sleep(_ACCOUNT_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(Exception):
+                conn.execute("SELECT pg_advisory_unlock(%s, %s)", (scope, key))
 
 
 def reinit_pool_after_fork() -> None:

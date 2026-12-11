@@ -78,6 +78,71 @@ def _make_service(
 
 
 # ---------------------------------------------------------------------------
+# Order quota: the check and the insertion share one per-account lock
+# ---------------------------------------------------------------------------
+
+
+class TestOrderQuotaLock:
+    @staticmethod
+    def _quota(**kw):
+        from acmeeh.config.settings import QuotaSettings
+
+        base = {
+            "enabled": True,
+            "max_orders_per_account_per_day": 5,
+            "max_certificates_per_account_per_day": 0,
+        }
+        return QuotaSettings(**{**base, **kw})
+
+    def test_check_and_insert_run_under_the_account_lock(self):
+        from unittest.mock import patch
+
+        from acmeeh.db.init import LOCK_SCOPE_ORDER_QUOTA
+
+        orders = MagicMock()
+        orders.count_orders_since.return_value = 0
+        orders.find_pending_for_dedup.return_value = None
+        events = []
+        orders.count_orders_since.side_effect = lambda *a, **k: events.append("count") or 0
+        orders.create.side_effect = lambda *a, **k: events.append("insert")
+
+        class Guard:
+            def __enter__(self):
+                events.append("lock")
+
+            def __exit__(self, *exc):
+                events.append("unlock")
+
+        svc = _make_service(order_repo=orders, quota_settings=self._quota())
+        account_id = uuid4()
+        with patch("acmeeh.services.order.account_quota_guard", return_value=Guard()) as g:
+            svc.create_order(account_id, [{"type": "dns", "value": "example.com"}])
+        assert g.call_args.args[1:] == (LOCK_SCOPE_ORDER_QUOTA, account_id)
+        assert events[0] == "lock" and events[-1] == "unlock"
+        assert events.index("count") < events.index("insert")
+
+    @pytest.mark.parametrize(
+        "quota", [None, {"enabled": False}, {"max_orders_per_account_per_day": 0}]
+    )
+    def test_no_lock_without_an_active_quota(self, quota):
+        from unittest.mock import patch
+
+        settings = None if quota is None else self._quota(**quota)
+        svc = _make_service(quota_settings=settings)
+        with patch("acmeeh.services.order.account_quota_guard") as g:
+            svc.create_order(uuid4(), [{"type": "dns", "value": "example.com"}])
+        g.assert_not_called()
+
+    def test_quota_still_refuses_when_reached(self):
+        orders = MagicMock()
+        orders.count_orders_since.return_value = 5
+        svc = _make_service(order_repo=orders, quota_settings=self._quota())
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_order(uuid4(), [{"type": "dns", "value": "example.com"}])
+        assert exc_info.value.status == 429
+
+
+# ---------------------------------------------------------------------------
 # TestNormalizeIdn
 # ---------------------------------------------------------------------------
 
