@@ -107,6 +107,27 @@ def test_inner_nonce_is_rejected():
     container.key_change_service.rollover.assert_not_called()
 
 
+def test_inner_nul_is_rejected():
+    """BUG-082: a NUL in the inner header or payload is malformed, not a 500."""
+    acct, container = _setup()
+    resp, _, _ = _post(container, acct, _inner(acct, header_extra={"x": "a\x00"}))
+    assert resp.status_code == 400
+    assert "NUL" in resp.get_json()["detail"]
+    container.key_change_service.rollover.assert_not_called()
+
+
+def test_inner_alg_of_another_type_is_rejected():
+    """BUG-082: the real algorithm check refuses a list instead of raising TypeError."""
+    from acmeeh.core.jws import _check_algorithm
+
+    acct, container = _setup()
+    inner = _inner(acct, header_extra={"alg": ["ES256"]})
+    resp, _, _ = _post(container, acct, inner, algorithm=_check_algorithm)
+    assert resp.status_code == 400
+    assert resp.get_json()["type"] == BAD_SIGNATURE_ALGORITHM
+    container.key_change_service.rollover.assert_not_called()
+
+
 def test_conflict_carries_location_of_the_owning_account():
     acct, container = _setup()
     owner = _mock_account()

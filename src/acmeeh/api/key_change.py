@@ -24,6 +24,7 @@ from acmeeh.core.jws import (
     _b64url_decode,
     _check_algorithm,
     compute_thumbprint,
+    contains_nul,
     jwk_to_public_key,
     validate_key_policy,
     verify_signature,
@@ -80,6 +81,9 @@ def _parse_inner_jws(payload: dict) -> JWSObject:
             MALFORMED,
             f"Cannot decode inner JWS signature: {exc}",
         )
+
+    if contains_nul(protected_header) or contains_nul(inner_payload):
+        raise AcmeProblem(MALFORMED, "Inner JWS must not contain NUL characters")
 
     return JWSObject(
         protected_header=protected_header,

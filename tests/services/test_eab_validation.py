@@ -330,6 +330,30 @@ class TestEabInvalidHmac:
         assert "HMAC" in exc_info.value.detail or "unauthorized" in exc_info.value.error_type
 
 
+class TestEabKidWithNul:
+    """BUG-082: a NUL in the inner ``kid`` is refused before the credential lookup."""
+
+    def test_refused_as_malformed(self):
+        _, jwk = _make_ec_jwk()
+        hmac_key = _make_hmac_key()
+        eab_repo = StubEabRepo()
+        lookups: list[str] = []
+        eab_repo.find_by_kid = lambda kid: lookups.append(kid)  # type: ignore[method-assign]
+        service = AccountService(
+            account_repo=StubAccountRepo(),
+            contact_repo=StubContactRepo(),
+            email_settings=FakeEmailSettings(),
+            tos_settings=FakeTosSettings(),
+            eab_repo=eab_repo,
+            eab_required=True,
+        )
+        eab_payload = _make_eab_jws("my\x00kid", hmac_key, jwk)
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.create_or_find(jwk, tos_agreed=True, eab_payload=eab_payload)
+        assert exc_info.value.error_type.endswith(":malformed")
+        assert lookups == []
+
+
 class TestEabRevokedCredential:
     """Revoked credential -> error."""
 

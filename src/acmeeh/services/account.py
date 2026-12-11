@@ -328,9 +328,8 @@ class AccountService:
                 msg = "'protected' must be a string"
                 raise ValueError(msg)  # noqa: TRY301
             inner_header = json.loads(base64.urlsafe_b64decode(protected + "=="))
-            if not isinstance(inner_header, dict) or not isinstance(
-                inner_header.get("kid", ""), str
-            ):
+            kid = inner_header.get("kid", "") if isinstance(inner_header, dict) else None
+            if not isinstance(kid, str) or "\x00" in kid:
                 msg = "the header must be an object with a string 'kid'"
                 raise ValueError(msg)  # noqa: TRY301
             eab_kid: str = inner_header.get("kid", "")

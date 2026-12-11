@@ -18,6 +18,7 @@ from acmeeh.core.jws import (
     _b64url_decode,
     _b64url_encode,
     compute_thumbprint,
+    contains_nul,
     jwk_to_public_key,
     key_authorization,
     parse_jws,
@@ -247,6 +248,59 @@ class TestJWSObject:
 # ---------------------------------------------------------------------------
 # TestValidateProtectedHeader
 # ---------------------------------------------------------------------------
+
+
+class TestParseJwsNul:
+    """A NUL anywhere in the decoded header or payload is malformed (BUG-082)."""
+
+    @pytest.mark.parametrize(
+        ("protected", "payload"),
+        [
+            ({"alg": "ES256", "nonce": "a\x00"}, {}),
+            ({"alg": "ES256", "k\x00": 1}, {}),
+            ({"alg": "ES256"}, {"contact": ["mailto:a\x00b@example.com"]}),
+            ({"alg": "ES256"}, {"a": [{"b": ["c\x00"]}]}),
+        ],
+    )
+    def test_refused(self, protected, payload):
+        with pytest.raises(AcmeProblem, match="NUL") as exc:
+            parse_jws(_make_jws_body(protected, payload))
+        assert exc.value.error_type.endswith(":malformed")
+
+    def test_contains_nul(self):
+        assert not contains_nul({"a": ["b", {"c": 1, "d": None}], "e": True})
+        assert contains_nul({"a": ["b", {"c": "x\x00"}]})
+        deep: list = []
+        node = deep
+        for _ in range(5000):
+            node.append([])
+            node = node[0]
+        node.append("\x00")
+        assert contains_nul(deep)
+
+
+class TestHeaderMemberTypes:
+    """``alg``, ``kid`` and ``nonce`` of another JSON type: 4xx, not 500 (BUG-082)."""
+
+    BASE = {"alg": "ES256", "nonce": "n1", "url": "https://example.com", "kid": "https://x/acct/1"}
+
+    @pytest.mark.parametrize("alg", [["ES256"], {"a": 1}, 5, True])
+    def test_alg(self, alg):
+        with pytest.raises(AcmeProblem, match="Unsupported algorithm") as exc:
+            validate_protected_header({**self.BASE, "alg": alg}, require_kid=True)
+        assert exc.value.error_type.endswith(":badSignatureAlgorithm")
+
+    @pytest.mark.parametrize("kid", [5, ["https://x/acct/1"], {"a": 1}, None])
+    def test_kid(self, kid):
+        with pytest.raises(AcmeProblem, match="'kid' must be a string") as exc:
+            validate_protected_header({**self.BASE, "kid": kid}, require_kid=True)
+        assert exc.value.error_type.endswith(":malformed")
+
+    @pytest.mark.parametrize("nonce", [5, ["x"], {"a": 1}, None])
+    def test_nonce(self, nonce):
+        with pytest.raises(AcmeProblem, match="'nonce' must be a string") as exc:
+            validate_protected_header({**self.BASE, "nonce": nonce}, require_kid=True)
+        assert exc.value.error_type.endswith(":badNonce")
 
 
 class TestValidateProtectedHeader:

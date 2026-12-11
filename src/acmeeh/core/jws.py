@@ -176,6 +176,27 @@ class JWSObject:
 # --- JWS parsing ---------------------------------------------------------
 
 
+def contains_nul(value: Any) -> bool:  # noqa: ANN401
+    """Whether a decoded JSON value holds a NUL character in any string (key or value).
+
+    No ACME member may contain one, and PostgreSQL text cannot store it: a NUL that reached
+    a query would fail there instead of being refused as malformed.  Iterative, so a deeply
+    nested document cannot exhaust the stack.
+    """
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
 def parse_jws(body: bytes) -> JWSObject:
     """Parse a JWS Flattened JSON Serialization from a request body.
 
@@ -238,6 +259,8 @@ def parse_jws(body: bytes) -> JWSObject:
             MALFORMED,
             "JWS protected header must be a JSON object",
         )
+    if contains_nul(protected_header):
+        raise AcmeProblem(MALFORMED, "JWS protected header must not contain NUL characters")
 
     # Decode payload (may be empty for POST-as-GET)
     payload: Any = None  # noqa: ANN401
@@ -250,6 +273,8 @@ def parse_jws(body: bytes) -> JWSObject:
         except Exception as exc:  # noqa: BLE001
             msg = f"Cannot decode JWS payload: {exc}"
             raise AcmeProblem(MALFORMED, msg) from exc
+        if contains_nul(payload):
+            raise AcmeProblem(MALFORMED, "JWS payload must not contain NUL characters")
 
     # Decode signature
     try:
@@ -355,7 +380,7 @@ def _check_algorithm(
     accepted = (
         sorted(set(allowed_algorithms) & all_known) if allowed_algorithms else sorted(all_known)
     )
-    if alg not in all_known:
+    if not isinstance(alg, str) or alg not in all_known:
         msg = f"Unsupported algorithm '{alg}'; supported: {accepted}"
         raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg, extra={"algorithms": accepted})
 
@@ -389,6 +414,8 @@ def _check_nonce(
             BAD_NONCE,
             "JWS protected header missing 'nonce'",
         )
+    if "nonce" in header and not isinstance(header["nonce"], str):
+        raise AcmeProblem(BAD_NONCE, "JWS 'nonce' must be a string")
 
 
 def _check_url(
@@ -452,6 +479,9 @@ def _check_kid_jwk(
             MALFORMED,
             "JWS protected header must not contain both 'kid' and 'jwk'",
         )
+
+    if has_kid and not isinstance(header["kid"], str):
+        raise AcmeProblem(MALFORMED, "JWS 'kid' must be a string (the account URL)")
 
     if require_kid and not has_kid:
         raise AcmeProblem(
