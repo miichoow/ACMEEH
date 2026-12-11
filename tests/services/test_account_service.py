@@ -196,6 +196,34 @@ class TestCreateOrFind:
 
 
 # ---------------------------------------------------------------------------
+# Deactivated accounts keep their key but cannot get their account back (BUG-081)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", [AccountStatus.DEACTIVATED, AccountStatus.REVOKED])
+class TestDeactivatedAccountKey:
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_test")
+    def test_new_account_with_that_key_is_unauthorized(self, mock_tp, status):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = _make_account(status=status)
+        svc = _make_service(account_repo=repo)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_or_find({"kty": "EC", "crv": "P-256", "x": "x", "y": "y"})
+        assert exc_info.value.error_type == UNAUTHORIZED
+        assert exc_info.value.status == 403
+        repo.create.assert_not_called()
+
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_test")
+    def test_only_return_existing_is_unauthorized(self, mock_tp, status):
+        repo = MagicMock()
+        repo.find_by_thumbprint.return_value = _make_account(status=status)
+        svc = _make_service(account_repo=repo)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.find_by_jwk({"kty": "EC"})
+        assert exc_info.value.error_type == UNAUTHORIZED
+
+
+# ---------------------------------------------------------------------------
 # TestFindByJwk
 # ---------------------------------------------------------------------------
 

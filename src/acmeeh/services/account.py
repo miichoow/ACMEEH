@@ -113,6 +113,7 @@ class AccountService:
         # Check for existing account with same key
         existing = self._accounts.find_by_thumbprint(thumbprint)
         if existing is not None:
+            self._require_usable(existing)
             # Sync EAB-linked permissions on every returning registration
             # (handles linkage added/changed after initial account creation)
             if eab_payload is not None and self._eab_repo is not None:
@@ -380,6 +381,20 @@ class AccountService:
                 explicit_recipients=recipients,
             )
 
+    @staticmethod
+    def _require_usable(account: Account) -> None:
+        """Refuse an account that was deactivated or revoked (RFC 8555 s7.3.6).
+
+        Its key must not be handed an account URL again, neither by
+        ``newAccount`` nor by ``onlyReturnExisting``.
+        """
+        if account.status != AccountStatus.VALID:
+            raise AcmeProblem(
+                UNAUTHORIZED,
+                "Account is deactivated or revoked",
+                status=403,
+            )
+
     def find_by_jwk(self, jwk: dict[str, Any]) -> Account:
         """Find an account by its JWK (for ``onlyReturnExisting``).
 
@@ -397,6 +412,7 @@ class AccountService:
                 "No account exists for the provided key",
                 status=400,
             )
+        self._require_usable(account)
         return account
 
     def find_by_id(self, account_id: UUID) -> Account:
