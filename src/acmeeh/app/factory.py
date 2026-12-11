@@ -488,6 +488,9 @@ def start_workers(app: Flask) -> None:
     container.expiration_worker.start()
     atexit.register(container.expiration_worker.stop)
 
+    container.notification_retry_worker.start()
+    atexit.register(container.notification_retry_worker.stop)
+
 
 def stop_workers(app: Flask) -> None:
     """Stop the background worker threads started by :func:`start_workers`.
@@ -507,6 +510,7 @@ def stop_workers(app: Flask) -> None:
         container.challenge_worker,
         container.cleanup_worker,
         container.expiration_worker,
+        container.notification_retry_worker,
     )
     for worker in workers:
         if worker is None:

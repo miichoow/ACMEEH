@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     )
     from acmeeh.services.cleanup_worker import CleanupWorker
     from acmeeh.services.expiration_worker import ExpirationWorker
+    from acmeeh.services.notification_retry_worker import NotificationRetryWorker
     from acmeeh.services.renewal_info import RenewalInfoService
     from acmeeh.services.workers import ChallengeWorker
 
@@ -461,6 +462,18 @@ class Container:
 
         self.expiration_worker: ExpirationWorker = _EW(
             cert_repo=self.certificates,
+            notification_service=self.notification_service,
+            settings=settings.notifications,
+            db=db,
+            metrics=self.metrics_collector,
+        )
+
+        # Notification retry worker
+        from acmeeh.services.notification_retry_worker import (  # noqa: PLC0415
+            NotificationRetryWorker as _NRW,  # noqa: N814
+        )
+
+        self.notification_retry_worker: NotificationRetryWorker = _NRW(
             notification_service=self.notification_service,
             settings=settings.notifications,
             db=db,
