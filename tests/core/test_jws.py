@@ -422,13 +422,17 @@ class TestValidateKeyPolicy:
 
     def test_bad_rsa_exponent_too_small(self):
         # Craft a JWK with e=3 (too small)
-        jwk = {"kty": "RSA", "n": _b64(b"\x00" * 256), "e": _b64(b"\x03")}
+        jwk = {"kty": "RSA", "n": _b64(b"\x80" + b"\x00" * 255), "e": _b64(b"\x03")}
         with pytest.raises(AcmeProblem, match="not acceptable"):
             validate_key_policy(jwk, self._FakeSecuritySettings())
 
     def test_bad_rsa_exponent_even(self):
         # Even exponent
-        jwk = {"kty": "RSA", "n": _b64(b"\x00" * 256), "e": _b64((65538).to_bytes(3, "big"))}
+        jwk = {
+            "kty": "RSA",
+            "n": _b64(b"\x80" + b"\x00" * 255),
+            "e": _b64((65538).to_bytes(3, "big")),
+        }
         with pytest.raises(AcmeProblem, match="not acceptable"):
             validate_key_policy(jwk, self._FakeSecuritySettings())
 
@@ -447,6 +451,53 @@ class TestValidateKeyPolicy:
         key = _generate_ec_key(ec.SECP256R1)
         jwk = _ec_jwk(key)
         validate_key_policy(jwk, self._FakeSecuritySettings())  # no exception
+
+    def test_rsa_modulus_padded_with_zeros_cannot_hide_a_small_key(self):
+        """A 2048-bit key padded to 3072 bits must still count as 2048 bits."""
+        jwk = _rsa_jwk(_generate_rsa_key(2048))
+        jwk["n"] = _b64(b"\x00" * 128 + base64.urlsafe_b64decode(jwk["n"] + "=="))
+        with pytest.raises(AcmeProblem, match="leading zero"):
+            validate_key_policy(jwk, self._FakeSecuritySettings(min_rsa=3072))
+
+    def test_rsa_bit_length_is_measured_not_byte_length(self):
+        """A 2041-bit modulus stored in 256 bytes is below a 2048-bit minimum."""
+        jwk = {"kty": "RSA", "n": _b64(b"\x01" + b"\xff" * 255), "e": _b64(b"\x01\x00\x01")}
+        with pytest.raises(AcmeProblem, match="below minimum"):
+            validate_key_policy(jwk, self._FakeSecuritySettings(min_rsa=2048))
+
+    def test_rsa_exponent_with_leading_zero_rejected(self):
+        jwk = _rsa_jwk(_generate_rsa_key(2048))
+        jwk["e"] = _b64(b"\x00\x01\x00\x01")
+        with pytest.raises(AcmeProblem, match="leading zero"):
+            validate_key_policy(jwk, self._FakeSecuritySettings())
+
+    @pytest.mark.parametrize("member", ["x", "y"])
+    def test_ec_coordinate_with_wrong_length_rejected(self, member):
+        """The same point with a leading zero is another thumbprint (second account)."""
+        jwk = _ec_jwk(_generate_ec_key(ec.SECP256R1))
+        jwk[member] = _b64(b"\x00" + base64.urlsafe_b64decode(jwk[member] + "=="))
+        with pytest.raises(AcmeProblem, match="exactly 32 bytes"):
+            validate_key_policy(jwk, self._FakeSecuritySettings())
+
+    @pytest.mark.parametrize("private", ["d", "p", "q", "dp", "dq", "qi", "k"])
+    def test_private_key_members_rejected(self, private):
+        jwk = _ec_jwk(_generate_ec_key(ec.SECP256R1))
+        jwk[private] = "AAAA"
+        with pytest.raises(AcmeProblem, match="private key material"):
+            validate_key_policy(jwk, self._FakeSecuritySettings())
+
+    @pytest.mark.parametrize("bad", ["abc", ["x"], 5, None])
+    def test_jwk_must_be_an_object(self, bad):
+        with pytest.raises(AcmeProblem, match="JSON object"):
+            validate_key_policy(bad, self._FakeSecuritySettings())
+        with pytest.raises(AcmeProblem, match="JSON object"):
+            jwk_to_public_key(bad)
+
+    @pytest.mark.parametrize("value", [5, ["a"], "", None, "!!!"])
+    def test_rsa_member_must_be_base64url_string(self, value):
+        jwk = {"kty": "RSA", "n": value, "e": _b64(b"\x01\x00\x01")}
+        with pytest.raises(AcmeProblem):
+            validate_key_policy(jwk, self._FakeSecuritySettings())
 
 
 # ---------------------------------------------------------------------------

@@ -498,6 +498,7 @@ def jwk_to_public_key(
         The deserialized public key object.
 
     """
+    _require_jwk_object(jwk_dict)
     kty = jwk_dict.get("kty")
 
     if kty == "RSA":
@@ -584,6 +585,67 @@ def _jwk_to_ec(
 # --- Key policy validation ------------------------------------------------
 
 
+# Members that carry private (or symmetric) key material (RFC 7518 s6.2.2, s6.3.2, s6.4).
+_JWK_PRIVATE_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth", "k"})
+_EC_COORDINATE_BYTES = {"P-256": 32, "P-384": 48, "P-521": 66}
+
+
+def _require_jwk_object(jwk_dict: Any) -> None:  # noqa: ANN401
+    if not isinstance(jwk_dict, dict):
+        raise AcmeProblem(BAD_PUBLIC_KEY, "The JWK must be a JSON object")
+
+
+def _jwk_member_bytes(jwk_dict: dict[str, Any], name: str) -> bytes:
+    """Decode a mandatory base64url JWK member, rejecting anything but a string."""
+    value = jwk_dict.get(name)
+    if not isinstance(value, str) or not value:
+        raise AcmeProblem(BAD_PUBLIC_KEY, f"JWK member '{name}' must be a non-empty string")
+    try:
+        data = _b64url_decode(value)
+    except ValueError as exc:
+        raise AcmeProblem(BAD_PUBLIC_KEY, f"JWK member '{name}' is not valid base64url") from exc
+    if not data:
+        raise AcmeProblem(BAD_PUBLIC_KEY, f"JWK member '{name}' is empty")
+    return data
+
+
+def _check_jwk_shape(jwk_dict: Any) -> None:  # noqa: ANN401
+    """Reject JWKs that are not a canonical public key.
+
+    * No private or symmetric members: they would be stored and re-served
+      (admin API) as is.
+    * Integers use the minimal big-endian encoding (RFC 7518 s6.3.1) and EC
+      coordinates have the curve's fixed length (s6.2.1.2): otherwise the same
+      key has several spellings, each with its own RFC 7638 thumbprint, which
+      defeats the one-account-per-key rule and the key-size policy.
+    """
+    _require_jwk_object(jwk_dict)
+    private = sorted(_JWK_PRIVATE_MEMBERS & jwk_dict.keys())
+    if private:
+        raise AcmeProblem(
+            BAD_PUBLIC_KEY,
+            f"The JWK must not contain private key material ({', '.join(private)})",
+        )
+    kty = jwk_dict.get("kty")
+    if kty == "RSA":
+        for name in ("n", "e"):
+            if _jwk_member_bytes(jwk_dict, name)[0] == 0:
+                raise AcmeProblem(
+                    BAD_PUBLIC_KEY,
+                    f"JWK member '{name}' must not have leading zero bytes",
+                )
+    elif kty == "EC":
+        expected = _EC_COORDINATE_BYTES.get(str(jwk_dict.get("crv")))
+        if expected is None:
+            return  # unknown curve: refused by the curve policy / key conversion
+        for name in ("x", "y"):
+            if len(_jwk_member_bytes(jwk_dict, name)) != expected:
+                raise AcmeProblem(
+                    BAD_PUBLIC_KEY,
+                    f"JWK member '{name}' must be exactly {expected} bytes for {jwk_dict['crv']}",
+                )
+
+
 def validate_key_policy(
     jwk_dict: dict[str, Any],
     security_settings: Any,  # noqa: ANN401
@@ -603,6 +665,7 @@ def validate_key_policy(
         ``BAD_PUBLIC_KEY`` on policy violation.
 
     """
+    _check_jwk_shape(jwk_dict)
     kty = jwk_dict.get("kty")
 
     if kty == "RSA":
@@ -631,7 +694,7 @@ def _validate_rsa_policy(
 
     """
     n_bytes = _b64url_decode(jwk_dict.get("n", ""))
-    key_bits = len(n_bytes) * 8
+    key_bits = int.from_bytes(n_bytes, "big").bit_length()
     min_bits: int = security_settings.min_rsa_key_size
     if key_bits < min_bits:
         msg = f"RSA key size {key_bits} bits is below minimum {min_bits}"
