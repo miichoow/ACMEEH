@@ -1657,7 +1657,8 @@ class TestRevokeCertificate:
         # The decorator will set g.account = None and g.jwk_dict = jwk_dict
         # because jws.kid is None and jws.jwk is present.
         p1, p2, p3, p4, p5 = _jws_patches(jws_obj)
-        with p1, p2, p3, p4, p5:
+        # The fake JWK above is not a real key: only the shape check is stubbed out
+        with p1, p2, p3, p4, p5, patch("acmeeh.api.decorators.check_jwk_shape"):
             with app.test_client() as c:
                 resp = c.post(
                     "/revoke-cert",

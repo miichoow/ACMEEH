@@ -25,6 +25,7 @@ from acmeeh.app.errors import (
     AcmeProblem,
 )
 from acmeeh.core.jws import (
+    check_jwk_shape,
     jwk_to_public_key,
     parse_jws,
     validate_key_policy,
@@ -154,6 +155,13 @@ def require_jws(
             base_path = settings.api.base_path.rstrip("/")
             request_url = settings.server.external_url + base_path + request.path
 
+            # A revocation signed with the certificate's own key (RFC 8555 s7.6) is not
+            # an account: the key policy for account keys (allowed JWS algorithms and
+            # curves, minimum RSA size) does not apply, or a certificate the CA issued
+            # for a P-384 / P-521 key could never be revoked by its holder.  The CSR
+            # policy already vetted that key at issuance.
+            cert_key_auth = allow_kid_or_jwk and "jwk" in jws.protected_header
+
             # 5. Validate protected header
             validate_protected_header(
                 jws.protected_header,
@@ -161,7 +169,7 @@ def require_jws(
                 require_kid=require_kid,
                 require_jwk=require_jwk,
                 request_url=request_url,
-                allowed_algorithms=settings.security.allowed_algorithms,
+                allowed_algorithms=None if cert_key_auth else settings.security.allowed_algorithms,
             )
 
             # 5b. Reject in maintenance mode *before* consuming the
@@ -232,7 +240,10 @@ def require_jws(
                 )
 
             # 8. Validate key policy
-            validate_key_policy(jwk_dict, settings.security)
+            if cert_key_auth:
+                check_jwk_shape(jwk_dict)
+            else:
+                validate_key_policy(jwk_dict, settings.security)
 
             # 9. Verify signature
             verify_signature(jws, public_key)

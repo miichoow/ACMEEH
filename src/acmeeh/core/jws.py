@@ -609,7 +609,7 @@ def _jwk_member_bytes(jwk_dict: dict[str, Any], name: str) -> bytes:
     return data
 
 
-def _check_jwk_shape(jwk_dict: Any) -> None:  # noqa: ANN401
+def check_jwk_shape(jwk_dict: Any) -> None:  # noqa: ANN401
     """Reject JWKs that are not a canonical public key.
 
     * No private or symmetric members: they would be stored and re-served
@@ -665,7 +665,7 @@ def validate_key_policy(
         ``BAD_PUBLIC_KEY`` on policy violation.
 
     """
-    _check_jwk_shape(jwk_dict)
+    check_jwk_shape(jwk_dict)
     kty = jwk_dict.get("kty")
 
     if kty == "RSA":
