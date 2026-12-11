@@ -156,6 +156,27 @@ Running Tests
    # Run with coverage
    PYTHONPATH=src python -m pytest tests/ --cov=acmeeh --cov-report=html
 
+Tests against a real PostgreSQL server
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Most tests mock the database. What only PostgreSQL does (column sizes, NUL characters, bigint
+ranges, advisory locks, transactions, the SQL of the repositories) is covered by the tests in
+``tests/pg``. They are **skipped** unless a server is configured, and CI runs them against a
+PostgreSQL service container:
+
+.. code-block:: bash
+
+   docker run -d --name acmeeh-pgtest -p 55432:5432 \
+       -e POSTGRES_PASSWORD=pgtest -e POSTGRES_DB=acmeeh_test postgres:16-alpine
+
+   ACMEEH_TEST_PG_HOST=localhost ACMEEH_TEST_PG_PORT=55432 \
+   ACMEEH_TEST_PG_PASSWORD=pgtest ACMEEH_TEST_PG_SSLMODE=disable \
+       pytest tests/pg
+
+``ACMEEH_TEST_PG_USER`` (default ``postgres``) and ``ACMEEH_TEST_PG_DB`` (default
+``acmeeh_test``) are optional. The ACMEEH schema is applied to that database and its tables are
+**emptied before every test**: never point these variables at a database holding real data.
+
 .. note::
 
    **Config Reset**

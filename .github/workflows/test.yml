@@ -55,6 +55,29 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13"]
 
+    # tests/pg run against a real PostgreSQL server (skipped when ACMEEH_TEST_PG_HOST is unset)
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: acmeeh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      ACMEEH_TEST_PG_HOST: localhost
+      ACMEEH_TEST_PG_PORT: "5432"
+      ACMEEH_TEST_PG_USER: postgres
+      ACMEEH_TEST_PG_PASSWORD: postgres
+      ACMEEH_TEST_PG_DB: acmeeh_test
+      ACMEEH_TEST_PG_SSLMODE: disable
+
     steps:
       - uses: actions/checkout@v4
 

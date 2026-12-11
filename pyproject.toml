@@ -68,6 +68,9 @@ acmeeh = ["config/schema.json", "db/schema.sql", "notifications/templates/*", "p
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+markers = [
+    "postgres: runs against a real PostgreSQL server (set ACMEEH_TEST_PG_HOST, see tests/pg)",
+]
 
 [tool.coverage.run]
 source = ["acmeeh"]
