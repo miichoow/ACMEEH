@@ -21,6 +21,7 @@ def run_db(config, args) -> None:
 def _db_status(config) -> None:
     """Check database connectivity and schema status."""
     from acmeeh.db import init_database
+    from acmeeh.db.init import find_missing_tables
 
     try:
         db = init_database(config.settings.database)
@@ -38,7 +39,12 @@ def _db_status(config) -> None:
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'admin'",
         )
 
+        missing = find_missing_tables(db)
     except Exception:
+        sys.exit(1)
+
+    if missing:
+        log.error("Database schema is out of date, missing tables: %s", ", ".join(missing))
         sys.exit(1)
 
 

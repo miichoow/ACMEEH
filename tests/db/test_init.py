@@ -228,3 +228,79 @@ class TestSslFiles:
         kwargs = config.get_connection_kwargs()
         assert kwargs["sslmode"] == "verify-full"
         assert kwargs["sslrootcert"] == "/pg-ca.pem"
+
+
+class TestSchemaTables:
+    """Detection of tables a schema upgrade added."""
+
+    def test_expected_tables_include_the_login_limiter_tables(self):
+        from acmeeh.db.init import expected_tables
+
+        tables = expected_tables()
+        assert "admin.login_failures" in tables
+        assert "admin.login_lockouts" in tables
+        assert "public.accounts" in tables
+
+    def test_find_missing_tables_reports_only_absent_ones(self):
+        from unittest.mock import MagicMock
+
+        from acmeeh.db.init import expected_tables, find_missing_tables
+
+        db = MagicMock()
+        db.fetch_value.return_value = [
+            t
+            for t in expected_tables()
+            if t not in ("admin.login_failures", "admin.login_lockouts")
+        ]
+        assert find_missing_tables(db) == ["admin.login_failures", "admin.login_lockouts"]
+
+    def test_find_missing_tables_empty_database(self):
+        from unittest.mock import MagicMock
+
+        from acmeeh.db.init import expected_tables, find_missing_tables
+
+        db = MagicMock()
+        db.fetch_value.return_value = None
+        assert find_missing_tables(db) == expected_tables()
+
+    def test_schema_statements_are_idempotent(self):
+        """Every table is created with IF NOT EXISTS so an upgrade can be re-run."""
+        import re
+
+        from acmeeh.db import init as init_mod
+
+        sql = init_mod._SCHEMA_PATH.read_text(encoding="utf-8")
+        assert not re.search(r"CREATE TABLE (?!IF NOT EXISTS)", sql)
+
+    @patch("acmeeh.db.init._settings_to_config")
+    @patch("acmeeh.db.init.Database")
+    def test_warns_about_missing_tables_without_auto_setup(
+        self, mock_db_class, mock_settings_to_config, caplog
+    ):
+        import logging
+
+        from acmeeh.db.init import init_database
+
+        mock_db_class.is_initialized.return_value = False
+        instance = MagicMock()
+        instance.fetch_value.return_value = ["public.accounts"]
+        mock_db_class.init.return_value = instance
+
+        with caplog.at_level(logging.WARNING, logger="acmeeh.db.init"):
+            init_database(_make_db_settings(auto_setup=False))
+
+        assert "schema is out of date" in caplog.text
+        assert "admin.login_failures" in caplog.text
+
+    @patch("acmeeh.db.init._settings_to_config")
+    @patch("acmeeh.db.init.Database")
+    def test_no_schema_check_with_auto_setup(self, mock_db_class, mock_settings_to_config, caplog):
+        from acmeeh.db.init import init_database
+
+        mock_db_class.is_initialized.return_value = False
+        instance = MagicMock()
+        mock_db_class.init.return_value = instance
+
+        init_database(_make_db_settings(auto_setup=True))
+
+        assert "schema is out of date" not in caplog.text

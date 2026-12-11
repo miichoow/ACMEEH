@@ -450,13 +450,35 @@ class TestRunDb:
         config = _mock_config()
         args = _mock_args(db_command="status")
 
+        from acmeeh.db.init import expected_tables
+
         mock_db = MagicMock()
-        mock_db.fetch_value.return_value = 1
+        mock_db.fetch_value.return_value = expected_tables()
 
         with patch("acmeeh.db.init_database", return_value=mock_db):
             run_db(config, args)
 
         assert mock_db.fetch_value.call_count >= 1
+
+    def test_status_missing_tables_exits(self):
+        """status exits 1 when the schema lacks tables added by an upgrade."""
+        from acmeeh.cli.commands.db import run_db
+        from acmeeh.db.init import expected_tables
+
+        config = _mock_config()
+        args = _mock_args(db_command="status")
+
+        mock_db = MagicMock()
+        mock_db.fetch_value.return_value = [
+            t for t in expected_tables() if t != "admin.login_failures"
+        ]
+
+        with (
+            patch("acmeeh.db.init_database", return_value=mock_db),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            run_db(config, args)
+        assert exc_info.value.code == 1
 
     def test_status_db_fails_exits(self):
         """status exits 1 when DB connection fails."""

@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -122,6 +123,28 @@ def get_pool_health(
 
 # Short enough to answer before a load balancer's health-check timeout (typically 3 s).
 PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def expected_tables() -> list[str]:
+    """Return the schema-qualified tables that ``schema.sql`` creates."""
+    sql = _SCHEMA_PATH.read_text(encoding="utf-8")
+    names = re.findall(r"CREATE TABLE IF NOT EXISTS\s+([\w.]+)", sql)
+    return sorted({n if "." in n else f"public.{n}" for n in names})
+
+
+def find_missing_tables(db: Any) -> list[str]:
+    """Return the tables of ``schema.sql`` that the database does not have yet.
+
+    Used when ``database.auto_setup`` is off, so that an upgrade which adds tables is
+    noticed (``acmeeh db status``, startup warning) instead of failing at first use.
+    """
+    present = db.fetch_value(
+        "SELECT array_agg(table_schema || '.' || table_name) "
+        "FROM information_schema.tables "
+        "WHERE table_schema IN ('public', 'admin')",
+    )
+    have = set(present or [])
+    return [t for t in expected_tables() if t not in have]
 
 
 def probe_database(db: Any, timeout: float = PROBE_TIMEOUT_SECONDS) -> None:
@@ -711,6 +734,19 @@ def init_database(settings: DatabaseSettings) -> Database:
     )
 
     install_writable_check(db)
+
+    if not settings.auto_setup:
+        try:
+            missing = find_missing_tables(db)
+        except Exception:  # noqa: BLE001
+            log.debug("Could not check the database schema", exc_info=True)
+        else:
+            if missing:
+                log.warning(
+                    "Database schema is out of date, missing tables: %s. "
+                    "Run 'acmeeh db migrate' with database.auto_setup enabled.",
+                    ", ".join(missing),
+                )
 
     log.info(
         "Database initialised successfully (pool: min=%d max=%d timeout=%.1fs)",

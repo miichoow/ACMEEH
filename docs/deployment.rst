@@ -62,7 +62,8 @@ Subcommands
    * - ``serve [--dev]``
      - Start the server (default action when no subcommand is given)
    * - ``db status``
-     - Check database connectivity and schema
+     - Check database connectivity and schema; exits 1 and lists the tables that are missing
+       after an upgrade
    * - ``db migrate``
      - Run database schema migration
    * - ``ca test-sign``
@@ -77,6 +78,14 @@ Subcommands
      - Inspect certificate details
    * - ``inspect account <uuid>``
      - Inspect account with contacts and order count
+
+.. note::
+
+   **Upgrading the schema.** A release may add tables (for example
+   ``admin.login_failures`` and ``admin.login_lockouts``, which share the admin login lockout
+   between workers). All statements use ``IF NOT EXISTS``, so with ``database.auto_setup: true``
+   they are created at startup. With ``auto_setup: false`` run ``acmeeh db migrate`` once with a
+   configuration that enables it; ``acmeeh db status`` and a startup warning list any missing table.
 
 .. tip::
 
