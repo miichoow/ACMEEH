@@ -237,7 +237,12 @@ def login() -> ResponseReturnValue:
 def logout() -> ResponseReturnValue:
     """Revoke the current bearer token."""
     token = request.headers.get("Authorization", "")[7:]
-    get_token_blacklist().revoke_token(token)
+    # The entry has to outlive the token: with a shorter TTL a logged-out token
+    # would be accepted again while it is still valid.
+    get_token_blacklist().revoke_token(
+        token,
+        max_age_seconds=get_container().settings.admin_api.token_expiry_seconds,
+    )
     return jsonify({"status": "logged_out"}), 200
 
 

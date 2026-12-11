@@ -418,6 +418,20 @@ class TestLogoutEndpoint:
         resp = client.get("/api/users", headers=headers)
         assert resp.status_code == 401
 
+    def test_logout_blacklists_for_the_whole_token_lifetime(self, app, client, admin_service):
+        """The blacklist entry must last as long as the token (BUG-075)."""
+        from unittest.mock import patch
+
+        app.extensions["container"].settings.admin_api = AdminApiSettings(
+            **{**vars(_make_admin_settings()), "token_expiry_seconds": 28800}
+        )
+        user = admin_service.add_user(username="admin", role=AdminRole.ADMIN)
+        headers = {"Authorization": f"Bearer {_bearer_token(user)}"}
+        with patch("acmeeh.admin.routes.get_token_blacklist") as get_bl:
+            resp = client.post("/api/auth/logout", headers=headers)
+        assert resp.status_code == 200
+        assert get_bl.return_value.revoke_token.call_args.kwargs["max_age_seconds"] == 28800
+
     def test_logout_without_auth_returns_401(self, client):
         resp = client.post("/api/auth/logout")
         assert resp.status_code == 401
