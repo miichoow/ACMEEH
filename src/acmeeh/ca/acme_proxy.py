@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,6 +56,8 @@ class AcmeProxyBackend(CABackend):
         self._identifier_cls: Any = None
         self._acmeow_revocation_reason: Any = None
         self._lock = threading.Lock()
+        self._client_pid: int | None = None
+        self._client_args: tuple[type, Path] | None = None
 
     @property
     def deferred(self) -> bool:
@@ -124,6 +127,8 @@ class AcmeProxyBackend(CABackend):
         self._challenge_type = ChallengeType(self._proxy.challenge_type)
 
         self._init_client_bounded(AcmeClient, storage)
+        self._client_pid = os.getpid()
+        self._client_args = (AcmeClient, storage)
 
         try:
             self._check_upstream_profile()
@@ -322,6 +327,7 @@ class AcmeProxyBackend(CABackend):
 
         with self._lock:
             try:
+                self._ensure_process_local_client()
                 cert_pem = self._with_account_recovery(
                     lambda: self._execute_upstream_flow(
                         identifiers,
@@ -356,6 +362,19 @@ class AcmeProxyBackend(CABackend):
 
         # Parse the leaf certificate to extract metadata
         return self._parse_issued_cert(cert_pem)
+
+    def _ensure_process_local_client(self) -> None:
+        """Rebuild the upstream client when this process is a fork of the one that created it.
+
+        The client is created at startup, before gunicorn forks its workers, so
+        every worker would otherwise share one pooled TLS connection to the
+        upstream CA and corrupt each other's records.
+        """
+        if self._client_args is None or self._client_pid == os.getpid():
+            return
+        log.info("ACME proxy: forked worker, opening its own upstream connection")
+        self._init_acme_client(*self._client_args)
+        self._client_pid = os.getpid()
 
     def _with_account_recovery(self, operation: Callable[[], Any]) -> Any:  # noqa: ANN401
         """Run *operation*; if the upstream forgot our account, register again and retry once.

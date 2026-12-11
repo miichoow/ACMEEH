@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -724,6 +726,31 @@ class TestAccountRecovery:
         backend.sign(_make_test_csr(), profile=profile, validity_days=90)
 
         assert seen == [False]
+
+    def test_forked_worker_opens_its_own_upstream_connection(self, ca_settings, profile):
+        client = MagicMock()
+        client.get_certificate.return_value = (_make_self_signed_cert_pem(), None)
+        backend = self._backend(ca_settings, client)
+        backend._client_pid = -1  # created by another process (the gunicorn master)
+        backend._client_args = (MagicMock(), Path("/tmp/acme-proxy"))
+
+        with patch.object(backend, "_init_acme_client") as init:
+            backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+            backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+
+        init.assert_called_once_with(*backend._client_args)
+
+    def test_same_process_keeps_its_client(self, ca_settings, profile):
+        client = MagicMock()
+        client.get_certificate.return_value = (_make_self_signed_cert_pem(), None)
+        backend = self._backend(ca_settings, client)
+        backend._client_pid = os.getpid()
+        backend._client_args = (MagicMock(), Path("/tmp/acme-proxy"))
+
+        with patch.object(backend, "_init_acme_client") as init:
+            backend.sign(_make_test_csr(), profile=profile, validity_days=90)
+
+        init.assert_not_called()
 
     def test_only_one_retry(self, ca_settings, profile):
         client = MagicMock()
