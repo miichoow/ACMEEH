@@ -61,7 +61,7 @@ class StubAuthzRepo:
         self._authzs[authz.id] = authz
         return authz
 
-    def find_reusable(self, account_id, id_type, id_value):
+    def find_reusable(self, account_id, id_type, id_value, *, wildcard=False):
         return None
 
 

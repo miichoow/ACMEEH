@@ -479,7 +479,7 @@ class MockOrderRepo(InMemoryRepo):
 
 
 class MockAuthzRepo(InMemoryRepo):
-    def find_reusable(self, account_id, id_type, id_value):
+    def find_reusable(self, account_id, id_type, id_value, *, wildcard=False):
         return None
 
     def find_by_order(self, order_id):

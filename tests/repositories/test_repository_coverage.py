@@ -1081,6 +1081,18 @@ class TestAuthorizationRepository:
         assert result is None
 
     @patch("acmeeh.repositories.authorization.Database")
+    def test_find_reusable_wildcard_flag_is_a_query_parameter(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_one.return_value = None
+        repo = self._make_repo(db)
+        repo.find_reusable(_uuid(), IdentifierType.DNS, "example.com", wildcard=True)
+        repo.find_reusable(_uuid(), IdentifierType.DNS, "example.com")
+        (sql, first), (_, second) = (c.args for c in db.fetch_one.call_args_list)
+        assert "NOT %s OR wildcard" in sql
+        assert first[-1] is True
+        assert second[-1] is False
+
+    @patch("acmeeh.repositories.authorization.Database")
     def test_find_by_order(self, MockDB):
         db = MockDB.get_instance.return_value
         row = _authz_row()

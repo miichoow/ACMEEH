@@ -387,6 +387,7 @@ class OrderService:
                 account_id,
                 ident.type,
                 authz_value,
+                wildcard=is_wildcard,
             )
             if reusable is not None:
                 self._orders.link_authorization(

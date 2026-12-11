@@ -457,6 +457,7 @@ class TestOrderReadyWhenAuthorizationsAlreadyValid:
         orders.find_pending_for_dedup.return_value = None
         authz_repo = MagicMock()
         authz_repo.find_reusable.return_value = reusable
+        self._last_authz_repo = authz_repo
 
         service = _make_service(order_repo=orders, authz_repo=authz_repo)
         now = datetime.now(UTC)
@@ -477,6 +478,18 @@ class TestOrderReadyWhenAuthorizationsAlreadyValid:
         order, orders, OrderStatus = self._create(self._authz("valid"))
         assert order.status == OrderStatus.READY
         orders.transition_status.assert_called_once()
+
+    def test_wildcard_identifier_asks_for_a_wildcard_authorization(self):
+        """A plain-name authorization must not satisfy *.name (RFC 8555 s7.1.3)."""
+        from acmeeh.core.types import IdentifierType
+        from acmeeh.models.order import Identifier
+
+        wild = Identifier(type=IdentifierType.DNS, value="*.example.com")
+        plain = Identifier(type=IdentifierType.DNS, value="example.com")
+        _, orders, _ = self._create(None, identifiers=[wild, plain])
+        calls = self._last_authz_repo.find_reusable.call_args_list
+        assert [c.kwargs["wildcard"] for c in calls] == [True, False]
+        assert [c.args[2] for c in calls] == ["example.com", "example.com"]
 
     def test_new_authorization_leaves_order_pending(self):
         order, orders, OrderStatus = self._create(None)

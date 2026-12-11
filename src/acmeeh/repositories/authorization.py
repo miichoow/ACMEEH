@@ -49,8 +49,16 @@ class AuthorizationRepository(BaseRepository[Authorization]):
         account_id: UUID,
         identifier_type: IdentifierType,
         identifier_value: str,
+        *,
+        wildcard: bool = False,
     ) -> Authorization | None:
-        """Find a valid, non-expired authorization for reuse."""
+        """Find a valid, non-expired authorization for reuse.
+
+        A wildcard identifier can only reuse an authorization that was itself
+        obtained for a wildcard (dns-01 / dns-persist-01 with policy=wildcard):
+        a plain example.com validation proves nothing about *.example.com.
+        The reverse is allowed, a wildcard authorization also proves the base name.
+        """
         db = Database.get_instance()
         row = db.fetch_one(
             "SELECT * FROM authorizations "
@@ -58,6 +66,7 @@ class AuthorizationRepository(BaseRepository[Authorization]):
             "  AND identifier_type = %s "
             "  AND identifier_value = %s "
             "  AND status = %s "
+            "  AND (NOT %s OR wildcard) "
             "  AND (expires IS NULL OR expires > now()) "
             "LIMIT 1",
             (
@@ -65,6 +74,7 @@ class AuthorizationRepository(BaseRepository[Authorization]):
                 identifier_type.value,
                 identifier_value,
                 AuthorizationStatus.VALID.value,
+                wildcard,
             ),
             as_dict=True,
         )
