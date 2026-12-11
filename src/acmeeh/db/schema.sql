@@ -279,6 +279,10 @@ CREATE TABLE IF NOT EXISTS notifications (
         CHECK (status IN ('pending', 'sent', 'failed'))
 );
 
+-- Time of the last failure; the retry backoff is measured from it.
+ALTER TABLE notifications
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE INDEX IF NOT EXISTS idx_notifications_account_id
     ON notifications (account_id);
 

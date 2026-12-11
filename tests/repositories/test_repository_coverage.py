@@ -1215,6 +1215,14 @@ class TestNotificationRepository:
         repo = self._make_repo(db)
         result = repo.find_pending_retry(max_retries=5)
         assert len(result) == 1
+        assert "updated_at" in db.fetch_all.call_args.args[0]
+
+    @patch("acmeeh.repositories.notification.Database")
+    def test_mark_failed_stamps_updated_at(self, MockDB):
+        db = MockDB.get_instance.return_value
+        db.fetch_one.return_value = _notification_row(status=NotificationStatus.FAILED.value)
+        self._make_repo(db).mark_failed(_uuid(), "smtp down")
+        assert "updated_at = now()" in db.fetch_one.call_args.args[0]
 
     @patch("acmeeh.repositories.notification.Database")
     def test_mark_sent(self, MockDB):

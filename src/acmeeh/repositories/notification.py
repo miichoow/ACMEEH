@@ -102,7 +102,7 @@ class NotificationRepository(BaseRepository[Notification]):
         row = db.fetch_one(
             "UPDATE notifications "
             "SET status = %s, error_detail = %s, "
-            "    retry_count = retry_count + 1 "
+            "    retry_count = retry_count + 1, updated_at = now() "
             "WHERE id = %s "
             "RETURNING *",
             (NotificationStatus.FAILED.value, error_detail, notification_id),
