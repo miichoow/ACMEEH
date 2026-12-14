@@ -18,6 +18,7 @@ from acmeeh.core.jws import (
     _b64url_decode,
     _b64url_encode,
     compute_thumbprint,
+    contains_invalid_text,
     contains_nul,
     jwk_to_public_key,
     key_authorization,
@@ -279,6 +280,36 @@ class TestParseJwsNul:
         assert contains_nul(deep)
 
 
+class TestParseJwsUnpairedSurrogate:
+    """A lone surrogate (JSON ``"\\ud800"``) cannot be stored as text: malformed (BUG-092)."""
+
+    @pytest.mark.parametrize(
+        ("protected", "payload"),
+        [
+            ({"alg": "ES256", "nonce": "\ud800"}, {}),
+            ({"alg": "ES256", "\udfff": 1}, {}),
+            ({"alg": "ES256"}, {"contact": ["mailto:a\ud800@example.com"]}),
+            ({"alg": "ES256"}, {"replaces": "\ud800.\ud800"}),
+        ],
+    )
+    def test_refused(self, protected, payload):
+        with pytest.raises(AcmeProblem, match="unpaired surrogates") as exc:
+            parse_jws(_make_jws_body(protected, payload))
+        assert exc.value.error_type.endswith(":malformed")
+
+    def test_paired_surrogates_are_fine(self):
+        """``json.dumps`` escapes a non-BMP character as a valid surrogate pair."""
+        jws = parse_jws(_make_jws_body({"alg": "ES256"}, {"a": "\U0001f600"}))
+        assert jws.payload == {"a": "\U0001f600"}
+
+    def test_contains_invalid_text(self):
+        assert not contains_invalid_text({"a": ["b", {"c": 1, "\u00e9": "\U0001f600"}]})
+        assert contains_invalid_text({"a": ["x\x00"]})
+        assert contains_invalid_text({"a": [{"b": "\ud800"}]})
+        assert contains_invalid_text(["\udc00"])
+        assert not contains_nul(["\udc00"])
+
+
 class TestHeaderMemberTypes:
     """``alg``, ``kid`` and ``nonce`` of another JSON type: 4xx, not 500 (BUG-082)."""
 
@@ -431,6 +462,13 @@ class TestJwkToPublicKey:
     def test_unsupported_curve(self):
         with pytest.raises(AcmeProblem, match="Unsupported EC curve"):
             jwk_to_public_key({"kty": "EC", "crv": "P-192", "x": "AA", "y": "AA"})
+
+    @pytest.mark.parametrize("crv", [["P-256"], {"a": 1}, None, 256])
+    def test_curve_of_another_json_type(self, crv):
+        """A list or an object is unhashable: 400 badPublicKey, not 500 (BUG-093)."""
+        with pytest.raises(AcmeProblem, match="Unsupported EC curve") as exc:
+            jwk_to_public_key({"kty": "EC", "crv": crv, "x": "AA", "y": "AA"})
+        assert exc.value.error_type.endswith(":badPublicKey")
 
     def test_unsupported_kty(self):
         with pytest.raises(AcmeProblem, match="Unsupported key type"):

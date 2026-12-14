@@ -1275,6 +1275,8 @@ class AdminUserService:
 
         try:
             csr = _x509.load_der_x509_csr(csr_der)
+            # Loaded lazily: an unsupported or invalid public key only fails here
+            csr.public_key()
         except Exception as exc:  # noqa: BLE001
             msg = "about:blank"
             raise AcmeProblem(  # noqa: B904

@@ -1043,6 +1043,10 @@ class CertificateService:
         """
         try:
             csr = x509.load_der_x509_csr(csr_der)
+            # The public key is loaded lazily: an unknown key type, an unsupported curve or a
+            # point off the curve only fails here, and must make the order invalid like any
+            # other unparsable CSR instead of leaving it in PROCESSING.
+            signature_valid = csr.is_signature_valid
         except Exception as exc:  # noqa: BLE001
             self._orders.transition_status(
                 order_id,
@@ -1063,7 +1067,7 @@ class CertificateService:
             ) from exc
 
         # Validate CSR signature
-        if not csr.is_signature_valid:
+        if not signature_valid:
             self._orders.transition_status(
                 order_id,
                 OrderStatus.PROCESSING,

@@ -38,7 +38,7 @@ from acmeeh.admin.serializers import (
 )
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import AcmeProblem
-from acmeeh.core.jws import contains_nul
+from acmeeh.core.jws import contains_invalid_text
 from acmeeh.core.types import AdminRole, RevocationReason
 from acmeeh.logging import security_events
 
@@ -195,17 +195,21 @@ def _require_json_object() -> None:
 
 @admin_bp.before_request
 def _reject_nul_characters() -> None:
-    """Refuse NUL characters in the query, the path and the JSON body.
+    """Refuse NUL characters and unpaired surrogates in the query, the path and the JSON body.
 
-    PostgreSQL text cannot hold NUL: such a value would fail in the query (HTTP 500)
+    PostgreSQL text cannot hold either: such a value would fail in the query (HTTP 500)
     instead of being refused as invalid input.
     """
     values: list[Any] = [*request.args.keys(), *request.args.values()]
     values += [v for v in (request.view_args or {}).values() if isinstance(v, str)]
     if request.method in ("POST", "PATCH", "PUT") and "json" in (request.content_type or ""):
         values.append(request.get_json(silent=True))
-    if contains_nul(values):
-        raise AcmeProblem("about:blank", "Request must not contain NUL characters", status=400)
+    if contains_invalid_text(values):
+        raise AcmeProblem(
+            "about:blank",
+            "Request must not contain NUL characters or unpaired surrogates",
+            status=400,
+        )
 
 
 def _get_admin_service() -> AdminUserService:
@@ -423,6 +427,34 @@ def reset_own_password() -> ResponseReturnValue:
     return jsonify(resp)
 
 
+def _audit_log_filters(source: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Validate the audit-log filters of a query string or a JSON body.
+
+    ``action`` must be a string, ``user_id`` a UUID, ``since``/``until`` ISO 8601 datetimes;
+    empty values are ignored.  The datetimes are handed to PostgreSQL parsed (UTC when naive):
+    Python accepts ISO forms (week dates...) that PostgreSQL does not.
+    """
+    filters: dict[str, Any] = {}
+    for key in ("action", "user_id", "since", "until"):
+        val = source.get(key)
+        if val is None or val == "":
+            continue
+        if not isinstance(val, str):
+            raise AcmeProblem("about:blank", f"'{key}' must be a string", status=400)
+        if key == "user_id":
+            try:
+                val = str(_UUID(val))
+            except ValueError:
+                raise AcmeProblem(  # noqa: B904
+                    "about:blank", "'user_id' must be a valid UUID", status=400
+                )
+        elif key in ("since", "until"):
+            parsed = _parse_iso_datetime(val, key)
+            val = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
+        filters[key] = val
+    return filters
+
+
 @admin_bp.route("/audit-log", methods=["GET"])
 @require_admin_auth
 @require_role("admin", "auditor")
@@ -450,29 +482,7 @@ def get_audit_log() -> ResponseReturnValue:
     else:
         limit = page_settings.default_page_size
 
-    filters = {}
-    for key in ("action",):
-        val = request.args.get(key)
-        if val:
-            filters[key] = val
-
-    # Validate user_id as UUID
-    user_id_raw = request.args.get("user_id")
-    if user_id_raw:
-        try:
-            _UUID(user_id_raw)
-        except ValueError:
-            raise AcmeProblem(  # noqa: B904
-                "about:blank", "'user_id' must be a valid UUID", status=400
-            )
-        filters["user_id"] = user_id_raw
-
-    # Validate since/until as ISO 8601
-    for dt_key in ("since", "until"):
-        dt_val = request.args.get(dt_key)
-        if dt_val:
-            _parse_iso_datetime(dt_val, dt_key)
-            filters[dt_key] = dt_val
+    filters = _audit_log_filters(request.args)
 
     cursor_param = request.args.get("cursor")
     cursor_id = None
@@ -1443,11 +1453,7 @@ def get_certificate_by_fingerprint(
 @require_role("admin")
 def export_audit_log() -> ResponseReturnValue:
     """Export audit log as NDJSON."""
-    data = _json_body() or {}
-    filters = {}
-    for key in ("action", "user_id", "since", "until"):
-        if key in data:
-            filters[key] = data[key]
+    filters = _audit_log_filters(_json_body() or {})
 
     container = get_container()
     export_limit = container.settings.admin_api.max_page_size * 10
@@ -1464,7 +1470,9 @@ def export_audit_log() -> ResponseReturnValue:
         g.admin_user.id,
         "export_audit_log",
         details={
-            "filters": filters,
+            "filters": {
+                k: v.isoformat() if isinstance(v, _datetime) else v for k, v in filters.items()
+            },
             "count": len(entries),
         },
         ip_address=request.remote_addr,

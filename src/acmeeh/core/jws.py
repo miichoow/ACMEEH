@@ -34,7 +34,7 @@ from acmeeh.app.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -176,18 +176,16 @@ class JWSObject:
 # --- JWS parsing ---------------------------------------------------------
 
 
-def contains_nul(value: Any) -> bool:  # noqa: ANN401
-    """Whether a decoded JSON value holds a NUL character in any string (key or value).
+def _any_string(value: Any, predicate: Callable[[str], bool]) -> bool:  # noqa: ANN401
+    """Whether ``predicate`` holds for any string (key or value) of a decoded JSON value.
 
-    No ACME member may contain one, and PostgreSQL text cannot store it: a NUL that reached
-    a query would fail there instead of being refused as malformed.  Iterative, so a deeply
-    nested document cannot exhaust the stack.
+    Iterative, so a deeply nested document cannot exhaust the stack.
     """
     stack = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if "\x00" in item:
+            if predicate(item):
                 return True
         elif isinstance(item, dict):
             stack.extend(item.keys())
@@ -195,6 +193,35 @@ def contains_nul(value: Any) -> bool:  # noqa: ANN401
         elif isinstance(item, list):
             stack.extend(item)
     return False
+
+
+def contains_nul(value: Any) -> bool:  # noqa: ANN401
+    """Whether a decoded JSON value holds a NUL character in any string (key or value).
+
+    No ACME member may contain one, and PostgreSQL text cannot store it: a NUL that reached
+    a query would fail there instead of being refused as malformed.
+    """
+    return _any_string(value, lambda s: "\x00" in s)
+
+
+def _not_storable(text: str) -> bool:
+    """NUL, or a lone UTF-16 surrogate (JSON ``"\\ud800"``) that has no UTF-8 encoding."""
+    if "\x00" in text:
+        return True
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def contains_invalid_text(value: Any) -> bool:  # noqa: ANN401
+    """Whether a decoded JSON value holds a string PostgreSQL text cannot store.
+
+    That is a NUL character or an unpaired surrogate, which ``json.loads`` accepts from a
+    ``\\uXXXX`` escape: either would fail in the query (HTTP 500) instead of being refused.
+    """
+    return _any_string(value, _not_storable)
 
 
 def parse_jws(body: bytes) -> JWSObject:
@@ -259,8 +286,11 @@ def parse_jws(body: bytes) -> JWSObject:
             MALFORMED,
             "JWS protected header must be a JSON object",
         )
-    if contains_nul(protected_header):
-        raise AcmeProblem(MALFORMED, "JWS protected header must not contain NUL characters")
+    if contains_invalid_text(protected_header):
+        raise AcmeProblem(
+            MALFORMED,
+            "JWS protected header must not contain NUL characters or unpaired surrogates",
+        )
 
     # Decode payload (may be empty for POST-as-GET)
     payload: Any = None  # noqa: ANN401
@@ -273,8 +303,11 @@ def parse_jws(body: bytes) -> JWSObject:
         except Exception as exc:  # noqa: BLE001
             msg = f"Cannot decode JWS payload: {exc}"
             raise AcmeProblem(MALFORMED, msg) from exc
-        if contains_nul(payload):
-            raise AcmeProblem(MALFORMED, "JWS payload must not contain NUL characters")
+        if contains_invalid_text(payload):
+            raise AcmeProblem(
+                MALFORMED,
+                "JWS payload must not contain NUL characters or unpaired surrogates",
+            )
 
     # Decode signature
     try:
@@ -593,7 +626,8 @@ def _jwk_to_ec(
 
     """
     crv = jwk_dict.get("crv")
-    curve_cls = _EC_CURVES.get(crv)  # type: ignore[arg-type]
+    # A list or an object is not hashable: check the type before the lookup
+    curve_cls = _EC_CURVES.get(crv) if isinstance(crv, str) else None
     if curve_cls is None:
         msg = f"Unsupported EC curve '{crv}'; supported: {sorted(_EC_CURVES)}"
         raise AcmeProblem(BAD_PUBLIC_KEY, msg)

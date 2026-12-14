@@ -881,6 +881,36 @@ class TestNullByteRejection:
         assert resp.status_code == 400
 
 
+class TestUnpairedSurrogateRejection:
+    """A lone surrogate (JSON ``"\\ud800"``) has no UTF-8 form: 400, not 500 (BUG-092)."""
+
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [
+            ("/api/users", {"username": "ok", "email": "bad\ud800@example.com"}),
+            ("/api/eab", {"kid": "my\ud800kid"}),
+            ("/api/eab", {"kid": "valid-kid", "label": "\udfff"}),
+            ("/api/csr-profiles", {"name": "p\ud800", "profile_data": {}}),
+            ("/api/audit-log/export", {"action": "\ud800"}),
+        ],
+    )
+    def test_json_body(self, client, admin_service, path, body):
+        admin = _admin_user(admin_service)
+        resp = client.post(path, json=body, headers=_auth_header(admin))
+        assert resp.status_code == 400
+        assert "unpaired surrogates" in resp.get_json()["detail"]
+
+    def test_paired_surrogates_are_fine(self, client, admin_service):
+        """A real non-BMP character, escaped as a surrogate pair, is accepted."""
+        admin = _admin_user(admin_service)
+        resp = client.post(
+            "/api/eab",
+            json={"kid": "emoji-kid", "label": "\U0001f600"},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code != 400
+
+
 # ---------------------------------------------------------------------------
 # Tests: email format validation
 # ---------------------------------------------------------------------------

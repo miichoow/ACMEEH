@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -213,6 +214,21 @@ class TestGetAuditLog:
         resp = client.get("/api/audit-log", headers=_auth_header(auditor))
         assert resp.status_code == 200
 
+    def test_week_date_is_passed_parsed(self, client, admin_service):
+        """An ISO week date is valid for Python, not for PostgreSQL: pass the datetime (BUG-090)."""
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        seen = {}
+        original = admin_service.search_audit_log
+
+        def spy(filters, limit=1000, before_id=None):
+            seen.update(filters)
+            return original(filters, limit, before_id)
+
+        admin_service.search_audit_log = spy
+        resp = client.get("/api/audit-log?since=2026-W01-1", headers=_auth_header(admin))
+        assert resp.status_code == 200
+        assert seen["since"] == datetime(2025, 12, 29, tzinfo=UTC)
+
 
 class TestExportAuditLog:
     """POST /audit-log/export returns NDJSON format."""
@@ -277,6 +293,56 @@ class TestExportAuditLog:
         # Empty NDJSON
         content = resp.data.decode("utf-8").strip()
         assert content == ""
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"since": "not-a-date"},
+            {"until": "2026-13-45T99:99:99Z"},
+            {"since": 12},
+            {"until": [1]},
+            {"user_id": "zz"},
+            {"user_id": 5},
+            {"action": {"a": 1}},
+            {"action": ["login"]},
+        ],
+    )
+    def test_export_invalid_filters_are_400(self, client, admin_service, body):
+        """The export validates its filters like GET /audit-log (BUG-090)."""
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        resp = client.post("/api/audit-log/export", json=body, headers=_auth_header(admin))
+        assert resp.status_code == 400
+
+    def test_export_empty_filters_are_ignored(self, client, admin_service):
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        admin_service.add_audit_entry(action="login")
+        resp = client.post(
+            "/api/audit-log/export",
+            json={"since": "", "until": None, "action": "", "user_id": ""},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 200
+        assert len(resp.data.decode("utf-8").strip().split("\n")) == 1
+
+    def test_export_passes_parsed_aware_datetimes(self, client, admin_service):
+        """PostgreSQL gets datetimes, not the raw strings (it rejects ISO week dates)."""
+        admin = admin_service.add_user(role=AdminRole.ADMIN)
+        seen = {}
+        original = admin_service.search_audit_log
+
+        def spy(filters, limit=1000, before_id=None):
+            seen.update(filters)
+            return original(filters, limit, before_id)
+
+        admin_service.search_audit_log = spy
+        resp = client.post(
+            "/api/audit-log/export",
+            json={"since": "2026-W01-1", "until": "2026-12-31T00:00:00"},
+            headers=_auth_header(admin),
+        )
+        assert resp.status_code == 200
+        assert seen["since"] == datetime(2025, 12, 29, tzinfo=UTC)
+        assert seen["until"] == datetime(2026, 12, 31, tzinfo=UTC)
 
     def test_auditor_cannot_export(self, client, admin_service):
         auditor = admin_service.add_user(username="auditor", role=AdminRole.AUDITOR)
