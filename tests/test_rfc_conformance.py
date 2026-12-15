@@ -1266,3 +1266,13 @@ def test_contact_error_types(uri, suffix):
     with pytest.raises(AcmeProblem) as ei:
         _account_service()._validate_and_build_contacts([uri], None)
     assert ei.value.error_type.endswith(suffix)
+
+
+# --- RFC 8555 §6.2: "jwk" and "kid" are exclusive, inner keyChange JWS too ---
+
+
+def test_key_change_inner_with_kid_refused():
+    resp, c = _key_change({"kid": ACCT_URL})
+    assert resp.status_code == 400
+    assert resp.get_json()["type"] == MALFORMED
+    c.key_change_service.rollover.assert_not_called()

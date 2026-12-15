@@ -136,6 +136,13 @@ def key_change():
             "Inner JWS protected header must contain 'jwk' (the new key)",
         )
 
+    # 2b. RFC 8555 §6.2: "jwk" and "kid" are mutually exclusive in any JWS
+    if "kid" in inner_jws.protected_header:
+        raise AcmeProblem(
+            MALFORMED,
+            "Inner JWS protected header must not contain 'kid' alongside 'jwk'",
+        )
+
     # 3. Inner "alg" must be present
     if not inner_jws.protected_header.get("alg"):
         raise AcmeProblem(
