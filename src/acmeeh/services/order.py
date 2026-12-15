@@ -433,10 +433,12 @@ class OrderService:
                 recent_count,
                 max_per_day,
             )
+            # RFC 8555 §6.6: tell the client when to retry (the quota is a rolling 24 h window)
             raise AcmeProblem(
                 RATE_LIMITED,
                 f"Account quota exceeded: max {max_per_day} orders per day",
                 status=429,
+                headers={"Retry-After": "3600"},
             )
 
     def _create_order_atomic(  # noqa: PLR0913

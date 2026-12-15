@@ -1235,3 +1235,16 @@ def test_invalidate_open_orders_only_touches_pending_and_ready():
         assert "status IN (%s, %s)" in sql
         assert params[0] == OrderStatus.INVALID.value
         assert set(params[-2:]) == {OrderStatus.PENDING.value, OrderStatus.READY.value}
+
+
+# --- RFC 8555 §6.6: rateLimited carries Retry-After --------------------------
+
+
+def test_order_quota_exceeded_has_retry_after():
+    svc = _order_service()
+    svc._quota_settings = MagicMock(enabled=True, max_orders_per_account_per_day=1)
+    svc._orders.count_orders_since.return_value = 1
+    with pytest.raises(AcmeProblem) as ei:
+        svc._check_account_quota(ACCT_ID)
+    assert ei.value.status == 429
+    assert int(ei.value.extra_headers["Retry-After"]) > 0
