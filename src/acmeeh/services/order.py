@@ -853,7 +853,9 @@ class OrderService:
                             UNSUPPORTED_IDENTIFIER,
                             "IP identifiers are not allowed by server policy",
                         )
-                    self._validate_ip_identifier(id_value)
+                    # RFC 8738 §3: textual form of RFC 1123 (IPv4) / RFC 5952 (IPv6);
+                    # stored canonical so that it matches the CSR and the certificate.
+                    id_value = self._validate_ip_identifier(id_value)
                     result.append(
                         Identifier(
                             type=IdentifierType.IP,
@@ -931,8 +933,8 @@ class OrderService:
                 f"Domain '{value}' is not in the allowed domains list",
             )
 
-    def _validate_ip_identifier(self, value: str) -> None:
-        """Validate an IP identifier."""
+    def _validate_ip_identifier(self, value: str) -> str:
+        """Validate an IP identifier and return its canonical text (RFC 5952 for IPv6)."""
         try:
             addr = ipaddress.ip_address(value)
         except ValueError as err:
@@ -943,6 +945,7 @@ class OrderService:
         if getattr(addr, "scope_id", None):
             # A zone (fe80::1%eth0) is local to one host and cannot go in a certificate
             raise AcmeProblem(MALFORMED, f"IP address '{value}' must not carry a zone")
+        return str(addr)
 
     @staticmethod
     def _domain_matches(domain: str, pattern: str) -> bool:

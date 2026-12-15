@@ -1015,3 +1015,25 @@ def test_retryable_failure_keeps_challenge_processing_with_error():
     assert kwargs["error"] == {"type": DNS, "detail": "NXDOMAIN"}
     challenges.complete_validation.assert_not_called()
     authzs.transition_status.assert_not_called()  # authorization stays pending
+
+
+# --- RFC 8738 §3 / RFC 5952: IP identifiers in canonical form ---------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "canonical"),
+    [
+        ("2001:0DB8:0000::1", "2001:db8::1"),
+        ("2001:db8:0:0:0:0:0:1", "2001:db8::1"),
+        ("10.0.0.1", "10.0.0.1"),
+    ],
+)
+def test_ip_identifier_is_stored_canonical(raw, canonical):
+    import dataclasses
+
+    svc = _order_service()
+    svc._policy = dataclasses.replace(svc._policy, allow_ip=True)
+    [ident] = svc._parse_identifiers([{"type": "ip", "value": raw}])
+    assert ident.value == canonical
+    # ...which is what the CSR's iPAddress SAN reads as
+    assert str(ipaddress.ip_address(canonical)) == canonical
