@@ -465,6 +465,19 @@ class AcmeehConfig(ConfigKit):
             )
 
         # -- Warnings (logged, not fatal) --
+        # RFC 8555 §6.2: ES256 is the one algorithm every client can count on.
+        # A deliberately stricter policy is allowed, but clients that only
+        # do ES256 (with a P-256 key) will be refused.
+        algs = security.get("allowed_algorithms")
+        curves = security.get("allowed_ec_curves")
+        if (algs is not None and "ES256" not in algs) or (
+            curves is not None and "P-256" not in curves
+        ):
+            warnings.append(
+                "security.allowed_algorithms / allowed_ec_curves exclude ES256 / P-256, "
+                "the algorithm RFC 8555 §6.2 makes mandatory to implement: ACME clients "
+                "that only sign with ES256 will be refused (badSignatureAlgorithm)",
+            )
         workers = server.get("workers", 4)
         worker_class = server.get("worker_class", "sync")
         if worker_class == "gthread":

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa, utils
 
 from acmeeh.app.errors import (
     BAD_NONCE,
@@ -50,21 +50,55 @@ _EC_SIG_COMPONENT_MULTIPLIER = 2
 # --- Base64url helpers (RFC 7515 S2) -------------------------------------
 
 
+_B64URL_ALPHABET = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+)
+
+
 def _b64url_decode(s: str) -> bytes:
-    """Decode a base64url string (no padding required).
+    """Decode a strict base64url string (RFC 7515 §2, RFC 8555 §6.1).
+
+    Only the URL-safe alphabet is accepted and trailing ``=`` padding is
+    refused: RFC 8555 §6.1 requires the server to reject padded or
+    non-URL-safe encodings of binary fields.
 
     Parameters
     ----------
     s:
-        Base64url-encoded string.
+        Base64url-encoded string without padding.
 
     Returns
     -------
     bytes
         Decoded bytes.
 
+    Raises
+    ------
+    ValueError
+        If ``s`` is not a string, contains padding or characters outside
+        the base64url alphabet, or has an impossible length.
+
     """
-    s = s.replace("-", "+").replace("_", "/")
+    if not isinstance(s, str):
+        msg = "base64url value must be a string"
+        raise ValueError(msg)  # noqa: TRY004
+    if not _B64URL_ALPHABET.issuperset(s):
+        msg = "value is not unpadded base64url (RFC 8555 §6.1)"
+        raise ValueError(msg)
+    if len(s) % 4 == 1:  # noqa: PLR2004
+        msg = "invalid base64url length"
+        raise ValueError(msg)
+    return _b64url_decode_lenient(s)
+
+
+def _b64url_decode_lenient(s: str) -> bytes:
+    """Decode base64url, tolerating padding and the standard alphabet.
+
+    Used for JWK members, which are also re-read from accounts stored before
+    strict decoding (refusing them would lock those accounts out), and for
+    operator-supplied secrets such as EAB HMAC keys.
+    """
+    s = s.replace("-", "+").replace("_", "/").rstrip("=")
     remainder = len(s) % 4  # noqa: PLR2004
     if remainder:
         s += "=" * (4 - remainder)  # noqa: PLR2004
@@ -102,6 +136,11 @@ _EC_ALGORITHMS: dict[str, tuple[hashes.HashAlgorithm, str, int]] = {
     "ES384": (hashes.SHA384(), "P-384", 48),
     "ES512": (hashes.SHA512(), "P-521", 66),
 }
+
+# RFC 8037: EdDSA over an OKP key (only Ed25519 is supported)
+_EDDSA_ALGORITHM = "EdDSA"
+_OKP_CURVES = frozenset({"Ed25519"})
+_OKP_KEY_BYTES = {"Ed25519": 32}
 
 # Canonical JWK curve names to cryptography curve classes
 _EC_CURVES: dict[str, type[ec.EllipticCurve]] = {
@@ -408,7 +447,7 @@ def _check_algorithm(
             "JWS protected header missing 'alg'",
         )
 
-    all_known = set(_RSA_ALGORITHMS) | set(_EC_ALGORITHMS)
+    all_known = set(_RSA_ALGORITHMS) | set(_EC_ALGORITHMS) | {_EDDSA_ALGORITHM}
     # RFC 8555 §6.2: the problem lists the algorithms the server *accepts*
     accepted = (
         sorted(set(allowed_algorithms) & all_known) if allowed_algorithms else sorted(all_known)
@@ -540,7 +579,7 @@ def _check_kid_jwk(
 
 def jwk_to_public_key(
     jwk_dict: dict[str, Any],
-) -> rsa.RSAPublicKey | ec.EllipticCurvePublicKey:
+) -> rsa.RSAPublicKey | ec.EllipticCurvePublicKey | ed25519.Ed25519PublicKey:
     """Convert a JWK dictionary to a ``cryptography`` public key.
 
     Support RSA and EC key types.
@@ -557,7 +596,7 @@ def jwk_to_public_key(
 
     Returns
     -------
-    rsa.RSAPublicKey | ec.EllipticCurvePublicKey
+    rsa.RSAPublicKey | ec.EllipticCurvePublicKey | ed25519.Ed25519PublicKey
         The deserialized public key object.
 
     """
@@ -569,6 +608,9 @@ def jwk_to_public_key(
 
     if kty == "EC":
         return _jwk_to_ec(jwk_dict)
+
+    if kty == "OKP":
+        return _jwk_to_okp(jwk_dict)
 
     msg = f"Unsupported key type '{kty}'"
     raise AcmeProblem(BAD_PUBLIC_KEY, msg)
@@ -594,13 +636,28 @@ def _jwk_to_rsa(jwk_dict: dict[str, Any]) -> rsa.RSAPublicKey:
 
     """
     try:
-        n = int.from_bytes(_b64url_decode(jwk_dict["n"]), "big")  # noqa: N806
-        e = int.from_bytes(_b64url_decode(jwk_dict["e"]), "big")
+        n = int.from_bytes(_b64url_decode_lenient(jwk_dict["n"]), "big")  # noqa: N806
+        e = int.from_bytes(_b64url_decode_lenient(jwk_dict["e"]), "big")
         return rsa.RSAPublicNumbers(e, n).public_key()
     except AcmeProblem:
         raise
     except Exception as exc:  # noqa: BLE001
         msg = f"Invalid RSA JWK: {exc}"
+        raise AcmeProblem(BAD_PUBLIC_KEY, msg) from exc
+
+
+def _jwk_to_okp(jwk_dict: dict[str, Any]) -> ed25519.Ed25519PublicKey:
+    """Decode an OKP (RFC 8037) JWK to an Ed25519 public key."""
+    crv = jwk_dict.get("crv")
+    if not isinstance(crv, str) or crv not in _OKP_CURVES:
+        msg = f"Unsupported OKP curve '{crv}'; supported: {sorted(_OKP_CURVES)}"
+        raise AcmeProblem(BAD_PUBLIC_KEY, msg)
+    try:
+        return ed25519.Ed25519PublicKey.from_public_bytes(
+            _b64url_decode_lenient(jwk_dict["x"]),
+        )
+    except Exception as exc:  # noqa: BLE001
+        msg = f"Invalid OKP JWK: {exc}"
         raise AcmeProblem(BAD_PUBLIC_KEY, msg) from exc
 
 
@@ -632,8 +689,8 @@ def _jwk_to_ec(
         msg = f"Unsupported EC curve '{crv}'; supported: {sorted(_EC_CURVES)}"
         raise AcmeProblem(BAD_PUBLIC_KEY, msg)
     try:
-        x = int.from_bytes(_b64url_decode(jwk_dict["x"]), "big")
-        y = int.from_bytes(_b64url_decode(jwk_dict["y"]), "big")
+        x = int.from_bytes(_b64url_decode_lenient(jwk_dict["x"]), "big")
+        y = int.from_bytes(_b64url_decode_lenient(jwk_dict["y"]), "big")
         return ec.EllipticCurvePublicNumbers(
             x,
             y,
@@ -665,7 +722,7 @@ def _jwk_member_bytes(jwk_dict: dict[str, Any], name: str) -> bytes:
     if not isinstance(value, str) or not value:
         raise AcmeProblem(BAD_PUBLIC_KEY, f"JWK member '{name}' must be a non-empty string")
     try:
-        data = _b64url_decode(value)
+        data = _b64url_decode_lenient(value)
     except ValueError as exc:
         raise AcmeProblem(BAD_PUBLIC_KEY, f"JWK member '{name}' is not valid base64url") from exc
     if not data:
@@ -698,6 +755,13 @@ def check_jwk_shape(jwk_dict: Any) -> None:  # noqa: ANN401
                     BAD_PUBLIC_KEY,
                     f"JWK member '{name}' must not have leading zero bytes",
                 )
+    elif kty == "OKP":
+        expected = _OKP_KEY_BYTES.get(str(jwk_dict.get("crv")))
+        if expected is not None and len(_jwk_member_bytes(jwk_dict, "x")) != expected:
+            raise AcmeProblem(
+                BAD_PUBLIC_KEY,
+                f"JWK member 'x' must be exactly {expected} bytes for {jwk_dict['crv']}",
+            )
     elif kty == "EC":
         expected = _EC_COORDINATE_BYTES.get(str(jwk_dict.get("crv")))
         if expected is None:
@@ -736,6 +800,9 @@ def validate_key_policy(
         _validate_rsa_policy(jwk_dict, security_settings)
     elif kty == "EC":
         _validate_ec_policy(jwk_dict, security_settings)
+    elif kty == "OKP" and jwk_dict.get("crv") not in _OKP_CURVES:
+        msg = f"OKP curve '{jwk_dict.get('crv')}' not allowed; allowed: {sorted(_OKP_CURVES)}"
+        raise AcmeProblem(BAD_PUBLIC_KEY, msg)
 
 
 def _validate_rsa_policy(
@@ -757,7 +824,7 @@ def _validate_rsa_policy(
         On policy violation.
 
     """
-    n_bytes = _b64url_decode(jwk_dict.get("n", ""))
+    n_bytes = _b64url_decode_lenient(jwk_dict.get("n", ""))
     key_bits = int.from_bytes(n_bytes, "big").bit_length()
     min_bits: int = security_settings.min_rsa_key_size
     if key_bits < min_bits:
@@ -768,7 +835,7 @@ def _validate_rsa_policy(
         msg = f"RSA key size {key_bits} bits exceeds maximum {max_bits}"
         raise AcmeProblem(BAD_PUBLIC_KEY, msg)
     # Validate RSA public exponent (must be odd and >= 65537)
-    e_bytes = _b64url_decode(jwk_dict.get("e", ""))
+    e_bytes = _b64url_decode_lenient(jwk_dict.get("e", ""))
     e_val = int.from_bytes(e_bytes, "big") if e_bytes else 0
     if e_val < _MIN_RSA_EXPONENT or e_val % 2 == 0:  # noqa: PLR2004
         msg = (
@@ -807,7 +874,7 @@ def _validate_ec_policy(
 
 def verify_signature(
     jws: JWSObject,
-    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey,
+    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey | ed25519.Ed25519PublicKey,
 ) -> None:
     """Verify the JWS signature against the given public key.
 
@@ -836,6 +903,11 @@ def verify_signature(
             _verify_rsa(alg, public_key, jws.signature, signing_input)
         elif alg in _EC_ALGORITHMS:
             _verify_ec(alg, public_key, jws.signature, signing_input)
+        elif alg == _EDDSA_ALGORITHM:
+            if not isinstance(public_key, ed25519.Ed25519PublicKey):
+                msg = "Algorithm 'EdDSA' requires an Ed25519 (OKP) key"
+                raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg)  # noqa: TRY301
+            public_key.verify(jws.signature, signing_input)
         else:
             msg = f"Unsupported algorithm '{alg}'"
             raise AcmeProblem(BAD_SIGNATURE_ALGORITHM, msg)
@@ -853,7 +925,7 @@ def verify_signature(
 
 def _verify_rsa(
     alg: str,
-    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey,
+    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey | ed25519.Ed25519PublicKey,
     signature: bytes,
     signing_input: bytes,
 ) -> None:
@@ -890,7 +962,7 @@ def _verify_rsa(
 
 def _verify_ec(  # noqa: PLR0913
     alg: str,
-    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey,
+    public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey | ed25519.Ed25519PublicKey,
     signature: bytes,
     signing_input: bytes,
 ) -> None:
@@ -979,6 +1051,13 @@ def compute_thumbprint(jwk_dict: dict[str, Any]) -> str:
                 "kty": "EC",
                 "x": jwk_dict["x"],
                 "y": jwk_dict["y"],
+            }
+        elif kty == "OKP":
+            # RFC 8037 §2: required members crv, kty, x
+            canonical = {
+                "crv": jwk_dict["crv"],
+                "kty": "OKP",
+                "x": jwk_dict["x"],
             }
         else:
             canonical = {}
@@ -1122,7 +1201,7 @@ def validate_eab_jws(
             )
 
     # Verify HMAC-SHA256 signature (constant-time comparison)
-    hmac_key = _b64url_decode(hmac_key_b64)
+    hmac_key = _b64url_decode_lenient(hmac_key_b64)
     signing_input = f"{inner_protected_b64}.{inner_payload_b64}".encode("ascii")
     expected_sig = _hmac.new(
         hmac_key,

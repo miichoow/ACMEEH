@@ -20,7 +20,8 @@ SCHEMA_PATH = (
     Path(__file__).resolve().parent.parent.parent / "src" / "acmeeh" / "config" / "schema.json"
 )
 
-EXPECTED_DEFAULT = ("ES256", "ES384", "RS256")
+# RFC 8555 §6.2: ES256 is mandatory to implement and EdDSA is recommended
+EXPECTED_DEFAULT = ("ES256", "ES384", "RS256", "EdDSA")
 
 
 def _security_defaults():
@@ -60,4 +61,4 @@ def test_every_default_ec_algorithm_has_its_curve_allowed():
             _hash, curve, _size = _EC_ALGORITHMS[alg]
             assert curve in security.allowed_ec_curves, f"{alg} needs curve {curve}"
         else:
-            assert alg in _RSA_ALGORITHMS
+            assert alg in _RSA_ALGORITHMS or alg == "EdDSA"

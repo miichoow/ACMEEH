@@ -15,7 +15,7 @@ from flask import Blueprint, g, jsonify, request
 from acmeeh.api.decorators import require_jws
 from acmeeh.api.serializers import serialize_account
 from acmeeh.app.context import get_container
-from acmeeh.app.errors import MALFORMED, AcmeProblem
+from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, AcmeProblem
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ def update_account(account_id):
     # Verify the kid matches the URL account ID
     if g.account and g.account.id != account_id:
         raise AcmeProblem(
-            MALFORMED,
+            UNAUTHORIZED,
             "Account ID in URL does not match authenticated account",
             status=403,
         )
@@ -130,7 +130,7 @@ def list_orders(account_id):
 
     if g.account and g.account.id != account_id:
         raise AcmeProblem(
-            MALFORMED,
+            UNAUTHORIZED,
             "Account ID in URL does not match authenticated account",
             status=403,
         )

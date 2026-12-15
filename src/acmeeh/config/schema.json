@@ -77,9 +77,10 @@
       "properties": {
         "allowed_algorithms": {
           "type": "array",
-          "items": { "type": "string", "enum": ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"] },
+          "items": { "type": "string", "enum": ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"] },
           "minItems": 1,
-          "default": ["ES256", "ES384", "RS256"]
+          "description": "RFC 8555 §6.2: clients may rely on ES256 (mandatory to implement) and EdDSA (recommended); leaving ES256 out logs a warning at startup.",
+          "default": ["ES256", "ES384", "RS256", "EdDSA"]
         },
         "min_rsa_key_size": {
           "type": "integer",
@@ -96,6 +97,7 @@
           "type": "array",
           "items": { "type": "string", "enum": ["P-256", "P-384", "P-521"] },
           "minItems": 1,
+          "description": "ES256 (RFC 8555 §6.2) needs P-256.",
           "default": ["P-256", "P-384"]
         },
         "max_request_body_bytes": {
@@ -302,7 +304,8 @@
               "key_usages":          { "type": "array", "items": { "type": "string" } },
               "extended_key_usages": { "type": "array", "items": { "type": "string" } },
               "validity_days":       { "$ref": "#/$defs/positive_integer" },
-              "max_validity_days":   { "$ref": "#/$defs/positive_integer" }
+              "max_validity_days":   { "$ref": "#/$defs/positive_integer" },
+              "description":         { "type": "string", "minLength": 1 }
             },
             "additionalProperties": false
           }

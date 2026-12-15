@@ -39,6 +39,7 @@ DNS = _P + "dns"
 EXTERNAL_ACCOUNT_REQUIRED = _P + "externalAccountRequired"
 INCORRECT_RESPONSE = _P + "incorrectResponse"
 INVALID_CONTACT = _P + "invalidContact"
+INVALID_PROFILE = _P + "invalidProfile"  # draft-ietf-acme-profiles
 MALFORMED = _P + "malformed"
 ORDER_NOT_READY = _P + "orderNotReady"
 RATE_LIMITED = _P + "rateLimited"

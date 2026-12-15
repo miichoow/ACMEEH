@@ -1042,7 +1042,8 @@ class TestGetCrlIntegration:
             result = ha_manager.get_crl()
             assert result == b"\x30\x82\x01\x00"
 
-            # DB was queried for cache
-            mock_db.fetch_one.assert_called_once()
+            # DB was queried for the cache, then for the shared CRL number
+            # (floor of the next number, RFC 5280 §5.2.3)
+            assert mock_db.fetch_one.call_count == 2
             # DB write went through connection() context manager
             mock_db.connection.assert_called_once()

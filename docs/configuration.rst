@@ -143,9 +143,13 @@ Cryptographic policies, rate limiting, and identifier restrictions.
      - Description
    * - ``allowed_algorithms``
      - string[]
-     - ``[ES256, ES384, RS256]``
+     - ``[ES256, ES384, RS256, EdDSA]``
      - Allowed JWS signing algorithms. Supported values: ``RS256``, ``RS384``, ``RS512``,
-       ``ES256``, ``ES384``, ``ES512``. ``ES384`` is in the default because lego 5.9 and
+       ``ES256``, ``ES384``, ``ES512``, ``EdDSA`` (Ed25519, RFC 8037). RFC 8555 §6.2 makes
+       ``ES256`` mandatory to implement and recommends ``EdDSA``: a list without ``ES256``
+       (or ``allowed_ec_curves`` without ``P-256``) is accepted but logs a warning at
+       startup, since clients that only sign with ``ES256`` are refused. ``ES384`` is in the
+       default because lego 5.9 and
        later generate P-384 account keys by default and so sign with ``ES384``; without it
        they fail at registration with ``badSignatureAlgorithm``. An EC account key is only
        accepted if its curve is also listed in ``allowed_ec_curves`` (default
@@ -792,6 +796,19 @@ Named certificate profiles. A ``default`` profile is always present. Each profil
      - integer
      - ``null``
      - Override ``ca.max_validity_days`` for this profile
+   * - ``description``
+     - string
+     - ``null``
+     - Text (or URL) shown for the profile in the directory ``meta.profiles``
+       (draft-ietf-acme-profiles). Defaults to ``Certificate profile '<name>'``.
+
+Profiles other than ``default`` are advertised in the directory. A client selects one
+with the ``profile`` field of a new-order request; an unknown name is refused with
+``urn:ietf:params:acme:error:invalidProfile``. The order object echoes the chosen
+``profile`` and the certificate is issued with it (orders without a profile use
+``default``). If the profile is removed from the configuration before the order is
+finalized, finalization fails with ``invalidProfile`` and the order becomes ``invalid``:
+a certificate is never issued with another profile than the one requested.
 
 Example:
 
@@ -1976,7 +1993,7 @@ A comprehensive configuration file showing all commonly used sections:
        propagation_wait_seconds: 30
 
    security:
-     allowed_algorithms: [ES256, ES384, RS256]
+     allowed_algorithms: [ES256, ES384, RS256, EdDSA]
      rate_limits:
        enabled: true
      identifier_policy:

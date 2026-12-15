@@ -33,7 +33,8 @@ The protected header must include:
 
    **Supported Algorithms**
 
-   Configurable via ``security.allowed_algorithms``. Default: ``ES256``, ``ES384``, ``RS256``.
+   Configurable via ``security.allowed_algorithms``. Default: ``ES256``, ``ES384``, ``RS256``,
+   ``EdDSA`` (Ed25519 keys, ``kty: OKP``, RFC 8037).
    ``ES384`` is allowed by default because recent ACME clients (lego 5.9+) use P-384 account
    keys; a request signed with an algorithm outside the list is rejected with
    ``urn:ietf:params:acme:error:badSignatureAlgorithm``.

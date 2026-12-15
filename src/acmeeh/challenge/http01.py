@@ -12,11 +12,13 @@ import ipaddress
 import logging
 import secrets
 import socket
+import ssl
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from acmeeh.app.errors import CONNECTION, DNS, TLS, UNAUTHORIZED
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
 from acmeeh.core.jws import key_authorization
 from acmeeh.core.types import ChallengeType
@@ -101,7 +103,7 @@ class Http01Validator(ChallengeValidator):
     """
 
     challenge_type = ChallengeType.HTTP_01
-    supported_identifier_types = frozenset({"dns"})
+    supported_identifier_types = frozenset({"dns", "ip"})
 
     def __init__(self, settings: Http01Settings | None = None) -> None:
         super().__init__(settings=settings)
@@ -123,8 +125,8 @@ class Http01Validator(ChallengeValidator):
         4. Verify HTTP 200 response
         5. Compare response body (stripped) to key authorization string
         """
-        if identifier_type != "dns":
-            msg = f"HTTP-01 only supports 'dns' identifiers, got '{identifier_type}'"
+        if identifier_type not in ("dns", "ip"):
+            msg = f"HTTP-01 only supports 'dns' and 'ip' identifiers, got '{identifier_type}'"
             log.warning(msg)
             raise ChallengeError(
                 msg,
@@ -137,11 +139,15 @@ class Http01Validator(ChallengeValidator):
         # Step 1: compute expected key authorization
         expected = key_authorization(token, jwk)
 
-        # Step 2: build well-known URL
+        # Step 2: build well-known URL.  RFC 8738 §7: for an IP identifier the
+        # host is the address literal (IPv6 in brackets, RFC 3986 §3.2.2).
+        url_host = identifier_value
+        if identifier_type == "ip" and ":" in identifier_value:
+            url_host = f"[{identifier_value}]"
         if port == 80:
-            url = f"http://{identifier_value}/.well-known/acme-challenge/{token}"
+            url = f"http://{url_host}/.well-known/acme-challenge/{token}"
         else:
-            url = f"http://{identifier_value}:{port}/.well-known/acme-challenge/{token}"
+            url = f"http://{url_host}:{port}/.well-known/acme-challenge/{token}"
 
         log.debug("HTTP-01 validation: fetching %s", url)
 
@@ -178,6 +184,7 @@ class Http01Validator(ChallengeValidator):
                 raise ChallengeError(
                     msg,
                     retryable=True,
+                    error_type=DNS,
                 ) from exc
 
             resolved_ips = {info[4][0] for info in addrinfos}
@@ -245,6 +252,12 @@ class Http01Validator(ChallengeValidator):
         # The HTTP(S) handlers use pinned connection classes so the socket
         # connects to the exact IP that was just validated, rather than
         # letting http.client re-resolve the hostname itself.
+        # RFC 8555 §8.3: when redirected to an https URL the server does not
+        # validate the certificate (the point is to prove control of the
+        # name, not to have a publicly trusted certificate on it yet).
+        insecure_tls = ssl.create_default_context()
+        insecure_tls.check_hostname = False
+        insecure_tls.verify_mode = ssl.CERT_NONE
         handlers: list[urllib.request.BaseHandler] = [
             _RebindingCheckedRedirectHandler(check_redirect_url)
         ]
@@ -264,7 +277,9 @@ class Http01Validator(ChallengeValidator):
                     )
 
             handlers.append(_PinnedHTTPHandler())
-            handlers.append(_PinnedHTTPSHandler())
+            handlers.append(_PinnedHTTPSHandler(context=insecure_tls))
+        else:
+            handlers.append(urllib.request.HTTPSHandler(context=insecure_tls))
         opener = urllib.request.build_opener(*handlers)
         try:
             req = urllib.request.Request(url, method="GET")
@@ -275,15 +290,18 @@ class Http01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=UNAUTHORIZED,
             ) from exc
         except (urllib.error.URLError, OSError) as exc:
             msg = (
                 f"HTTP-01 validation failed: could not connect to {identifier_value}:{port}: {exc}"
             )
             log.warning(msg)
+            reason = getattr(exc, "reason", exc)
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=TLS if isinstance(reason, ssl.SSLError) else CONNECTION,
             ) from exc
 
         # Step 4: verify HTTP 200
@@ -293,6 +311,7 @@ class Http01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=UNAUTHORIZED,
             )
 
         # Step 5: read body (size-limited) and compare
@@ -308,7 +327,8 @@ class Http01Validator(ChallengeValidator):
             ) from exc
 
         try:
-            body_text = body.decode("utf-8").strip()
+            # RFC 8555 §8.3: ignore whitespace at the *end* of the body only
+            body_text = body.decode("utf-8").rstrip()
         except UnicodeDecodeError as exc:
             msg = f"HTTP-01 validation failed: response body is not valid UTF-8: {exc}"
             log.warning(msg)

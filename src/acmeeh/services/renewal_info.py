@@ -12,6 +12,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from cryptography import x509
+
 if TYPE_CHECKING:
     from acmeeh.config.settings import AriSettings
     from acmeeh.models.certificate import Certificate
@@ -34,8 +36,8 @@ def _serial_from_rfc9773_cert_id(cert_id: str) -> str | None:
     is set).  The two parts are encoded separately, so the string as a whole is not valid
     base64url.  Serials are stored as ``format(serial, "x")``, hence the normalisation.
 
-    Returns ``None`` when *cert_id* is not of that form.  The AKI part is not checked
-    against the issuing CA: the serial is unique within this server's CA.
+    Returns ``None`` when *cert_id* is not of that form.  The AKI part is checked
+    separately, against the certificate found (:func:`_aki_matches`).
     """
     if cert_id.count(".") != 1:
         return None
@@ -47,6 +49,30 @@ def _serial_from_rfc9773_cert_id(cert_id: str) -> str | None:
     except ValueError:
         return None
     return format(int.from_bytes(octets, "big"), "x") if octets else None
+
+
+def _aki_matches(cert: Certificate, cert_id: str) -> bool:
+    """Whether the AKI part of an RFC 9773 certID names *cert*'s issuer key.
+
+    RFC 9773 §4.1: a certID is the pair (AKI keyIdentifier, serial); a serial
+    alone does not identify a certificate.  Other certID forms carry no AKI to
+    check, and a stored certificate without an AKI extension cannot be checked.
+    """
+    if cert_id.count(".") != 1:
+        return True
+    aki_part = cert_id.partition(".")[0]
+    if not _BASE64URL.fullmatch(aki_part):
+        return False
+    try:
+        requested = base64.urlsafe_b64decode(aki_part + "=" * (-len(aki_part) % 4))
+        leaf = x509.load_pem_x509_certificate(cert.pem_chain.encode())
+    except (ValueError, TypeError, AttributeError):
+        return False
+    try:
+        aki = leaf.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+    except x509.ExtensionNotFound:
+        return True
+    return aki.key_identifier is None or aki.key_identifier == requested
 
 
 def serial_from_cert_id(cert_id: str) -> str | None:
@@ -83,6 +109,8 @@ def find_cert_by_cert_id(
     """
     serial_hex = serial_from_cert_id(cert_id)
     cert = cert_repo.find_by_serial(serial_hex) if serial_hex else None
+    if cert is not None and not _aki_matches(cert, cert_id):
+        return None
     if cert is None and serial_hex != cert_id:
         cert = cert_repo.find_by_serial(cert_id)
     return cert
@@ -119,7 +147,7 @@ class RenewalInfoService:
             return None
 
         cert = self._certs.find_by_serial(serial_hex)
-        if cert is None:
+        if cert is None or not _aki_matches(cert, cert_id):
             return None
 
         now = datetime.now(UTC)

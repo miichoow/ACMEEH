@@ -211,8 +211,8 @@ class AuthorizationService:
         enabled_types = [ChallengeType(t) for t in self._enabled_types if not t.startswith("ext:")]
         applicable = []
         for ctype in enabled_types:
-            # HTTP-01 not valid for wildcards or IP identifiers
-            if ctype == ChallengeType.HTTP_01 and (is_wildcard or identifier_type == "ip"):
+            # HTTP-01 not valid for wildcards (it does validate IPs, RFC 8738 §7)
+            if ctype == ChallengeType.HTTP_01 and is_wildcard:
                 continue
             # DNS-01 and DNS-PERSIST-01 not valid for IP identifiers
             if (

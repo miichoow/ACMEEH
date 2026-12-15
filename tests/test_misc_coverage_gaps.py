@@ -748,8 +748,28 @@ class TestExtractAccountId:
 
         kid_url = "https://acme.example.com/acme/acct/550e8400-e29b-41d4-a716-446655440000"
         mock_urls = MagicMock()
+        mock_urls.account_url.side_effect = lambda aid: f"https://acme.example.com/acme/acct/{aid}"
         result = _extract_account_id(kid_url, mock_urls)
         assert result == UUID("550e8400-e29b-41d4-a716-446655440000")
+
+    @pytest.mark.parametrize(
+        "kid_url",
+        [
+            "https://evil.example/acme/acct/550e8400-e29b-41d4-a716-446655440000",
+            "http://acme.example.com/acme/acct/550e8400-e29b-41d4-a716-446655440000",
+            "https://acme.example.com/other/acct/550e8400-e29b-41d4-a716-446655440000",
+        ],
+    )
+    def test_kid_must_be_this_servers_account_url(self, kid_url):
+        """RFC 8555 §6.2: kid is the account URL the server issued, nothing else."""
+        from acmeeh.api.decorators import _extract_account_id
+        from acmeeh.app.errors import ACCOUNT_DOES_NOT_EXIST, AcmeProblem
+
+        mock_urls = MagicMock()
+        mock_urls.account_url.side_effect = lambda aid: f"https://acme.example.com/acme/acct/{aid}"
+        with pytest.raises(AcmeProblem) as exc_info:
+            _extract_account_id(kid_url, mock_urls)
+        assert exc_info.value.error_type == ACCOUNT_DOES_NOT_EXIST
 
     def test_no_acct_in_url(self):
         from acmeeh.api.decorators import _extract_account_id
@@ -770,13 +790,16 @@ class TestExtractAccountId:
             _extract_account_id(kid_url, mock_urls)
 
     def test_with_trailing_path_segments(self):
+        """A sub-resource of the account (…/acct/{id}/orders) is not the account URL."""
         from acmeeh.api.decorators import _extract_account_id
+        from acmeeh.app.errors import AcmeProblem
 
         uid = "550e8400-e29b-41d4-a716-446655440000"
         kid_url = f"https://acme.example.com/acme/acct/{uid}/orders"
         mock_urls = MagicMock()
-        result = _extract_account_id(kid_url, mock_urls)
-        assert result == UUID(uid)
+        mock_urls.account_url.side_effect = lambda aid: f"https://acme.example.com/acme/acct/{aid}"
+        with pytest.raises(AcmeProblem, match="not an account URL"):
+            _extract_account_id(kid_url, mock_urls)
 
 
 # ===========================================================================
@@ -980,11 +1003,9 @@ class TestJwsAcmeProblemReRaisePaths:
             # 2nd call: payload decode
             if call_count == 2:
                 return original_decode(s)
-            # 3rd call: hmac_key decode (hmac_key_b64)
+            # (the operator-supplied HMAC key goes through the lenient decoder)
+            # 3rd call: signature decode raises AcmeProblem
             if call_count == 3:
-                return original_decode(s)
-            # 4th call: signature decode raises AcmeProblem
-            if call_count == 4:
                 raise AcmeProblem(MALFORMED, "injected EAB sig error")
             return original_decode(s)
 

@@ -116,13 +116,29 @@ class TestSerializeDirectory:
         assert d["meta"]["caaIdentities"] == ["ca.example.com"]
 
     def test_profiles(self):
+        from acmeeh.config.settings import CAProfileSettings
+
+        def profile(description=None):
+            return CAProfileSettings(
+                key_usages=(),
+                extended_key_usages=(),
+                validity_days=None,
+                max_validity_days=None,
+                description=description,
+            )
+
         d = serialize_directory(
             _stub_urls(),
-            _stub_settings(profiles={"default": {}, "tlsServer": {}}),
+            _stub_settings(
+                profiles={"default": profile(), "tlsServer": profile("TLS server, 90 days")}
+            ),
         )
         assert "profiles" in d["meta"]
         assert isinstance(d["meta"]["profiles"], dict)
         assert sorted(d["meta"]["profiles"].keys()) == ["default", "tlsServer"]
+        # draft-ietf-acme-profiles §3: every profile maps to a non-empty description
+        assert d["meta"]["profiles"]["tlsServer"] == "TLS server, 90 days"
+        assert d["meta"]["profiles"]["default"]
 
     def test_profiles_only_default_omitted(self):
         d = serialize_directory(
@@ -252,8 +268,14 @@ class TestSerializeOrder:
     def test_optional_fields_omitted(self):
         order = self._make_order()
         d = serialize_order(order, [], _stub_urls())
-        for key in ("expires", "notBefore", "notAfter", "certificate", "error"):
+        for key in ("expires", "notBefore", "notAfter", "certificate", "error", "profile"):
             assert key not in d
+
+    def test_profile_included(self):
+        # draft-ietf-acme-profiles §4: the order object echoes the chosen profile
+        order = self._make_order(profile="tlsServer")
+        d = serialize_order(order, [], _stub_urls())
+        assert d["profile"] == "tlsServer"
 
 
 # ---------------------------------------------------------------------------

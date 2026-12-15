@@ -318,17 +318,20 @@ class TestCreatePreAuthorization:
         assert challenges[0].type == ChallengeType.DNS_01
         challenge_repo.create.assert_called_once()
 
-    def test_ip_identifier_skips_http01_and_dns01(self):
+    def test_ip_identifier_skips_dns01(self):
         authz_repo = MagicMock()
         challenge_repo = MagicMock()
         account_id = uuid4()
 
         authz_repo.find_reusable.return_value = None
 
-        svc = _make_service(authz_repo=authz_repo, challenge_repo=challenge_repo)
-        # Neither HTTP-01 nor DNS-01 is applicable for IP identifiers;
-        # TLS-ALPN-01 must be enabled for IP-based challenges.  An
-        # authorization nobody can complete is not created at all.
+        svc = _make_service(
+            authz_repo=authz_repo,
+            challenge_repo=challenge_repo,
+            enabled_challenge_types=("dns-01",),
+        )
+        # DNS-01 cannot validate an IP identifier.  An authorization
+        # nobody can complete is not created at all.
         with pytest.raises(AcmeProblem) as exc_info:
             svc.create_pre_authorization(account_id, "ip", "192.168.1.1")
         assert exc_info.value.error_type == UNSUPPORTED_IDENTIFIER
@@ -350,10 +353,9 @@ class TestCreatePreAuthorization:
         authz, challenges = svc.create_pre_authorization(account_id, "ip", "192.168.1.1")
 
         assert authz.identifier_type == IdentifierType.IP
-        # Only TLS-ALPN-01 for IP
-        assert len(challenges) == 1
-        assert challenges[0].type == ChallengeType.TLS_ALPN_01
-        challenge_repo.create.assert_called_once()
+        # HTTP-01 (RFC 8738 §7) and TLS-ALPN-01 (§6) for an IP, never DNS-01
+        assert {c.type for c in challenges} == {ChallengeType.HTTP_01, ChallengeType.TLS_ALPN_01}
+        assert challenge_repo.create.call_count == 2
 
     def test_pre_authorization_lifetime(self):
         authz_repo = MagicMock()

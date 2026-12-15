@@ -15,6 +15,7 @@ Security hardening:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import ipaddress
 import logging
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING
 from cryptography import x509
 from cryptography.x509.oid import ObjectIdentifier
 
+from acmeeh.app.errors import CONNECTION, DNS, TLS
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
 from acmeeh.config.settings import DEFAULT_BLOCKED_NETWORKS
 from acmeeh.core.jws import key_authorization
@@ -60,7 +62,7 @@ def _pick_allowed_address(host: str, port: int, blocked: tuple[str, ...]) -> str
     except socket.gaierror as exc:
         log.warning("TLS-ALPN-01: cannot resolve %s: %s", host, exc)
         msg = f"TLS-ALPN-01 validation failed: could not resolve {host}"
-        raise ChallengeError(msg, retryable=True) from exc
+        raise ChallengeError(msg, retryable=True, error_type=DNS) from exc
     allowed = []
     for info in infos:
         address = str(info[4][0])
@@ -129,13 +131,12 @@ class TlsAlpn01Validator(ChallengeValidator):
         ctx.verify_mode = ssl.CERT_NONE  # Self-signed cert expected
         ctx.set_alpn_protocols([_ACME_TLS_ALPN])
 
-        # Determine SNI server_hostname — None for IP addresses
-        server_hostname: str | None = identifier_value
-        try:
-            ipaddress.ip_address(identifier_value)
-            server_hostname = None
-        except ValueError:
-            pass
+        # Determine the SNI server_hostname.  RFC 8738 §6: for an IP address
+        # identifier the SNI carries the reverse-DNS name of the address
+        # (e.g. "1.0.0.127.in-addr.arpa"), since SNI cannot hold an IP literal.
+        server_hostname: str = identifier_value
+        with contextlib.suppress(ValueError):
+            server_hostname = ipaddress.ip_address(identifier_value).reverse_pointer
 
         target = _pick_allowed_address(
             identifier_value,
@@ -163,6 +164,7 @@ class TlsAlpn01Validator(ChallengeValidator):
                     raise ChallengeError(
                         msg,
                         retryable=False,
+                        error_type=TLS,
                     )
 
                 # Step 4: extract peer certificate (DER)
@@ -185,6 +187,7 @@ class TlsAlpn01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=TLS if isinstance(exc, ssl.SSLError) else CONNECTION,
             ) from exc
 
         # Parse the certificate with cryptography
@@ -204,6 +207,19 @@ class TlsAlpn01Validator(ChallengeValidator):
             )
         except x509.ExtensionNotFound:
             msg = "Certificate does not contain a SubjectAlternativeName extension"
+            raise ChallengeError(
+                msg,
+                retryable=False,
+            )
+
+        # RFC 8737 §3: the subjectAltName extension MUST contain exactly one
+        # entry, the identifier being validated.
+        if len(san_ext.value) != 1:
+            msg = (
+                f"Certificate SAN must contain exactly one entry, the identifier "
+                f"({identifier_type}: {identifier_value}); found {len(san_ext.value)}"
+            )
+            log.warning(msg)
             raise ChallengeError(
                 msg,
                 retryable=False,

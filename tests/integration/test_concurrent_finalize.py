@@ -12,7 +12,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from acmeeh.app.errors import AcmeProblem
+import pytest
+
+from acmeeh.app.errors import ORDER_NOT_READY, AcmeProblem
 from acmeeh.ca.base import IssuedCertificate
 from acmeeh.core.types import (
     IdentifierType,
@@ -158,8 +160,8 @@ class TestConcurrentFinalize:
         for err in failures:
             assert isinstance(err, AcmeProblem)
 
-    def test_concurrent_finalize_cas_miss_returns_processing_order(self):
-        """CAS loser re-fetches and returns the order when it is already processing."""
+    def test_concurrent_finalize_cas_miss_is_order_not_ready(self):
+        """CAS loser: the order is no longer ready -> 403 orderNotReady (RFC 8555 §7.4)."""
         order_id = uuid4()
         account_id = uuid4()
         ready_order = _make_test_order(order_id=order_id, account_id=account_id)
@@ -183,13 +185,15 @@ class TestConcurrentFinalize:
             ca_backend=ca_backend,
         )
 
-        result = svc.finalize_order(order_id, b"dummy-csr", account_id)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order_id, b"dummy-csr", account_id)
 
-        assert result is processing_order
+        assert exc_info.value.error_type == ORDER_NOT_READY
+        assert exc_info.value.status == 403
         ca_backend.sign.assert_not_called()
 
-    def test_finalize_already_processing_idempotent(self):
-        """Finalize on a PROCESSING order returns the order without re-issuing."""
+    def test_finalize_already_processing_is_order_not_ready(self):
+        """Finalize on a PROCESSING order -> 403 orderNotReady, no re-issuance (RFC 8555 §7.4)."""
         order_id = uuid4()
         account_id = uuid4()
         order = _make_test_order(
@@ -212,13 +216,15 @@ class TestConcurrentFinalize:
             ca_backend=ca_backend,
         )
 
-        result = svc.finalize_order(order_id, b"dummy-csr", account_id)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order_id, b"dummy-csr", account_id)
 
-        assert result is order
+        assert exc_info.value.error_type == ORDER_NOT_READY
+        assert exc_info.value.status == 403
         ca_backend.sign_certificate.assert_not_called()
 
-    def test_finalize_already_valid_idempotent(self):
-        """Finalize on a VALID order returns the order without re-issuing."""
+    def test_finalize_already_valid_is_order_not_ready(self):
+        """Finalize on a VALID order -> 403 orderNotReady, no re-issuance (RFC 8555 §7.4)."""
         order_id = uuid4()
         account_id = uuid4()
         order = _make_test_order(
@@ -241,7 +247,9 @@ class TestConcurrentFinalize:
             ca_backend=ca_backend,
         )
 
-        result = svc.finalize_order(order_id, b"dummy-csr", account_id)
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.finalize_order(order_id, b"dummy-csr", account_id)
 
-        assert result is order
+        assert exc_info.value.error_type == ORDER_NOT_READY
+        assert exc_info.value.status == 403
         ca_backend.sign_certificate.assert_not_called()

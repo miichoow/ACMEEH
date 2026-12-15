@@ -318,6 +318,7 @@ class Container:
             quota_settings=settings.quotas,
             rate_limiter=rate_limiter,
             notifier=self.notification_service,
+            profile_names=tuple(settings.ca.profiles),
         )
         self.authorization_service: AuthorizationService = _AuS(
             self.authorizations,
@@ -393,6 +394,7 @@ class Container:
             url_builder=self.urls,
             account_repo=self.accounts,
             validation_method_lookup=self._validation_methods,
+            authorization_repo=self.authorizations,
         )
         self.key_change_service: KeyChangeService = _KCS(
             self.accounts,

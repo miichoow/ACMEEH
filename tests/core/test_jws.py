@@ -472,7 +472,7 @@ class TestJwkToPublicKey:
 
     def test_unsupported_kty(self):
         with pytest.raises(AcmeProblem, match="Unsupported key type"):
-            jwk_to_public_key({"kty": "OKP"})
+            jwk_to_public_key({"kty": "oct", "k": "c2VjcmV0"})
 
     def test_malformed_rsa(self):
         with pytest.raises(AcmeProblem, match="Invalid RSA JWK"):
@@ -743,7 +743,7 @@ class TestComputeThumbprint:
 
     def test_unsupported_kty(self):
         with pytest.raises(AcmeProblem, match="Cannot compute thumbprint"):
-            compute_thumbprint({"kty": "OKP"})
+            compute_thumbprint({"kty": "oct", "k": "c2VjcmV0"})
 
     def test_deterministic(self):
         key = _generate_ec_key()

@@ -132,6 +132,7 @@ def _make_mock_cert(
             if t is x509.IPAddress
             else []
         )
+        san_value.__len__.return_value = len(dns_names) + len(san_ips or [])
         san_ext.value = san_value
 
         def get_ext_for_class(cls):
@@ -295,7 +296,7 @@ class TestTlsAlpn01Validator:
         mock_ssl_ctx_cls,
         mock_load_cert,
     ):
-        """Successful TLS-ALPN-01 validation for an IP identifier (SNI=None)."""
+        """Successful TLS-ALPN-01 validation for an IP identifier (reverse-DNS SNI)."""
         mock_sock, mock_tls_sock = self._make_tls_context()
         mock_create_conn.return_value = mock_sock
 
@@ -318,10 +319,10 @@ class TestTlsAlpn01Validator:
             identifier_value="192.0.2.1",
         )
 
-        # For IP identifiers, server_hostname should be None
+        # RFC 8738 §6: for an IP identifier the SNI is its reverse-DNS name
         ctx_instance.wrap_socket.assert_called_once_with(
             mock_sock,
-            server_hostname=None,
+            server_hostname="1.2.0.192.in-addr.arpa",
         )
 
     @patch("acmeeh.challenge.tls_alpn01.ssl.SSLContext")
@@ -421,6 +422,39 @@ class TestTlsAlpn01Validator:
 
         validator = TlsAlpn01Validator(settings=None)
         with pytest.raises(ChallengeError, match="SubjectAlternativeName") as exc_info:
+            validator.validate(
+                token=self.TOKEN,
+                jwk=self.JWK,
+                identifier_type="dns",
+                identifier_value="example.com",
+            )
+        assert exc_info.value.retryable is False
+
+    @patch("acmeeh.challenge.tls_alpn01.x509.load_der_x509_certificate")
+    @patch("acmeeh.challenge.tls_alpn01.ssl.SSLContext")
+    @patch("acmeeh.challenge.tls_alpn01.socket.create_connection")
+    def test_extra_san_entries_are_rejected(
+        self,
+        mock_create_conn,
+        mock_ssl_ctx_cls,
+        mock_load_cert,
+    ):
+        """RFC 8737 §3: the SAN must hold exactly one entry, the identifier."""
+        mock_sock, mock_tls_sock = self._make_tls_context()
+        mock_create_conn.return_value = mock_sock
+
+        ctx_instance = MagicMock()
+        mock_ssl_ctx_cls.return_value = ctx_instance
+        ctx_instance.wrap_socket.return_value = mock_tls_sock
+
+        cert = _make_mock_cert(
+            san_dns=["example.com", "other.example"],
+            acme_ext_der=self._valid_acme_ext_der(),
+        )
+        mock_load_cert.return_value = cert
+
+        validator = TlsAlpn01Validator(settings=None)
+        with pytest.raises(ChallengeError, match="exactly one entry") as exc_info:
             validator.validate(
                 token=self.TOKEN,
                 jwk=self.JWK,

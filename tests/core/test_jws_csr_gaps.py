@@ -105,18 +105,18 @@ class TestJwkToPublicKeyReraise:
     """Cover except AcmeProblem: raise in _jwk_to_rsa / _jwk_to_ec."""
 
     def test_rsa_jwk_decode_reraises_acme_problem(self):
-        """Line ~523: _b64url_decode raises AcmeProblem in RSA JWK decode."""
+        """_b64url_decode_lenient raises AcmeProblem in RSA JWK decode."""
         with patch(
-            "acmeeh.core.jws._b64url_decode",
+            "acmeeh.core.jws._b64url_decode_lenient",
             side_effect=AcmeProblem(MALFORMED, "rsa b64 decode"),
         ):
             with pytest.raises(AcmeProblem, match="rsa b64 decode"):
                 jwk_to_public_key({"kty": "RSA", "n": "xx", "e": "yy"})
 
     def test_ec_jwk_decode_reraises_acme_problem(self):
-        """Line ~565: _b64url_decode raises AcmeProblem in EC JWK decode."""
+        """_b64url_decode_lenient raises AcmeProblem in EC JWK decode."""
         with patch(
-            "acmeeh.core.jws._b64url_decode",
+            "acmeeh.core.jws._b64url_decode_lenient",
             side_effect=AcmeProblem(MALFORMED, "ec b64 decode"),
         ):
             with pytest.raises(AcmeProblem, match="ec b64 decode"):
@@ -131,14 +131,22 @@ class TestJwkToPublicKeyReraise:
 class TestVerifySignatureUnsupportedAlgorithm:
     """Cover lines 712-713: unsupported algorithm branch."""
 
-    def test_unsupported_algorithm_eddsa_raises(self):
-        """verify_signature raises AcmeProblem for unsupported algorithm EdDSA."""
-        body = _make_jws_body(alg="EdDSA")
+    def test_unsupported_algorithm_es256k_raises(self):
+        """verify_signature raises AcmeProblem for an unsupported algorithm."""
+        body = _make_jws_body(alg="ES256K")
         jws = parse_jws(body)
         mock_key = MagicMock()
 
         with pytest.raises(AcmeProblem, match="[Uu]nsupported algorithm"):
             verify_signature(jws, mock_key)
+
+    def test_eddsa_with_non_okp_key_raises(self):
+        """EdDSA (RFC 8037) is supported, but only with an Ed25519 key."""
+        body = _make_jws_body(alg="EdDSA")
+        jws = parse_jws(body)
+
+        with pytest.raises(AcmeProblem, match="requires an Ed25519"):
+            verify_signature(jws, MagicMock())
 
     def test_unsupported_algorithm_none_raises(self):
         """verify_signature raises for 'none' algorithm."""
@@ -217,10 +225,8 @@ class TestValidateEabJwsReraise:
             if len(calls) == 2:
                 # payload -- must match outer_jwk
                 return json.dumps(outer_jwk).encode()
-            if len(calls) == 3:
-                # hmac key (line 969, outside try block)
-                return b"secret_key_bytes_32_long_enough!"
-            # signature decode (line 978, inside try block)
+            # (the HMAC key goes through _b64url_decode_lenient)
+            # signature decode (inside the try block)
             raise AcmeProblem(MALFORMED, "eab sig fail")
 
         with patch("acmeeh.core.jws._b64url_decode", side_effect=selective):

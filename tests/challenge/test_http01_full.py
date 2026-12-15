@@ -59,16 +59,31 @@ class TestHttp01Validator:
             yield
 
     def test_wrong_identifier_type(self):
-        """HTTP-01 only supports 'dns' identifiers."""
+        """HTTP-01 supports 'dns' and 'ip' identifiers only."""
         validator = Http01Validator(settings=None)
-        with pytest.raises(ChallengeError, match="only supports 'dns'") as exc_info:
+        with pytest.raises(ChallengeError, match="only supports 'dns' and 'ip'") as exc_info:
             validator.validate(
                 token=TOKEN,
                 jwk=JWK,
-                identifier_type="ip",
-                identifier_value="192.0.2.1",
+                identifier_type="email",
+                identifier_value="user@example.com",
             )
         assert exc_info.value.retryable is False
+
+    @patch("acmeeh.challenge.http01.urllib.request.build_opener")
+    def test_ip_identifier_uses_address_literal(self, mock_build_opener):
+        """RFC 8738 §7: HTTP-01 for an IP fetches http://<address>/... (IPv6 in brackets)."""
+        _opener_open(mock_build_opener).return_value = _make_response(
+            KEY_AUTHZ.encode("utf-8"),
+        )
+        settings = SimpleNamespace(
+            port=80, timeout_seconds=10, blocked_networks=(), max_response_bytes=1048576
+        )
+        validator = Http01Validator(settings=settings)
+        for ip, host in (("192.0.2.1", "192.0.2.1"), ("2001:db8::1", "[2001:db8::1]")):
+            validator.validate(token=TOKEN, jwk=JWK, identifier_type="ip", identifier_value=ip)
+            req = _opener_open(mock_build_opener).call_args[0][0]
+            assert req.full_url == f"http://{host}/.well-known/acme-challenge/{TOKEN}"
 
     @patch("acmeeh.challenge.http01.urllib.request.build_opener")
     def test_successful_validation(self, mock_build_opener):
@@ -280,13 +295,13 @@ class TestHttp01Validator:
 
     @patch("acmeeh.challenge.http01.urllib.request.build_opener")
     def test_body_with_whitespace_stripped(self, mock_build_opener):
-        """Response body with surrounding whitespace should be stripped."""
+        """Trailing whitespace is ignored (RFC 8555 §8.3)."""
         _opener_open(mock_build_opener).return_value = _make_response(
-            f"  {KEY_AUTHZ}  \n".encode(),
+            f"{KEY_AUTHZ}  \r\n".encode(),
         )
 
         validator = Http01Validator(settings=None)
-        # Should not raise -- body is stripped before comparison
+        # Should not raise -- trailing whitespace is dropped before comparison
         validator.validate(
             token=TOKEN,
             jwk=JWK,
@@ -294,16 +309,32 @@ class TestHttp01Validator:
             identifier_value=DOMAIN,
         )
 
+    @patch("acmeeh.challenge.http01.urllib.request.build_opener")
+    def test_leading_whitespace_is_not_ignored(self, mock_build_opener):
+        """Only whitespace at the *end* of the body is ignored (RFC 8555 §8.3)."""
+        _opener_open(mock_build_opener).return_value = _make_response(
+            f"  {KEY_AUTHZ}".encode(),
+        )
+
+        validator = Http01Validator(settings=None)
+        with pytest.raises(ChallengeError, match="does not match"):
+            validator.validate(
+                token=TOKEN,
+                jwk=JWK,
+                identifier_type="dns",
+                identifier_value=DOMAIN,
+            )
+
     def test_challenge_type(self):
         """Verify the validator reports the correct challenge type."""
         v = Http01Validator(settings=None)
         assert v.challenge_type == ChallengeType.HTTP_01
 
     def test_supported_identifier_types(self):
-        """HTTP-01 only supports dns identifiers."""
+        """HTTP-01 supports dns and ip identifiers (RFC 8738 §7)."""
         v = Http01Validator(settings=None)
         assert v.supports_identifier("dns")
-        assert not v.supports_identifier("ip")
+        assert v.supports_identifier("ip")
 
     @patch("acmeeh.challenge.http01.urllib.request.build_opener")
     def test_no_blocked_networks_skips_rebinding_check(self, mock_build_opener):

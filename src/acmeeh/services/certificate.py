@@ -23,6 +23,7 @@ from acmeeh.app.errors import (
     ALREADY_REVOKED,
     BAD_CSR,
     BAD_REVOCATION_REASON,
+    INVALID_PROFILE,
     MALFORMED,
     ORDER_NOT_READY,
     RATE_LIMITED,
@@ -33,6 +34,7 @@ from acmeeh.app.errors import (
 from acmeeh.ca.base import CAError, call_sign
 from acmeeh.core.state import log_transition
 from acmeeh.core.types import (
+    IdentifierType,
     NotificationType,
     OrderStatus,
     RevocationReason,
@@ -117,6 +119,7 @@ class CertificateService:
         url_builder: Any = None,  # noqa: ANN401
         account_repo: Any = None,  # noqa: ANN401
         validation_method_lookup: Callable[[Order], dict[str, str]] | None = None,
+        authorization_repo: Any = None,  # noqa: ANN401
     ) -> None:
         """Initialize the certificate service.
 
@@ -172,6 +175,7 @@ class CertificateService:
         self._url_builder = url_builder
         self._accounts = account_repo
         self._validation_method_lookup = validation_method_lookup
+        self._authorizations = authorization_repo
         self._quotas = quota_settings
         self._certs = certificate_repo
         self._orders = order_repo
@@ -228,13 +232,8 @@ class CertificateService:
                 "Order does not belong to this account",
                 status=403,
             )
-        if order.status in (OrderStatus.VALID, OrderStatus.PROCESSING):
-            log.debug(
-                "Finalize called on order %s already in %s state — returning current order",
-                order_id,
-                order.status.value,
-            )
-            return order
+        # RFC 8555 §7.4: finalizing an order that is not "ready" (including
+        # one already processing or valid) is an orderNotReady error (403).
         if order.status != OrderStatus.READY:
             raise AcmeProblem(
                 ORDER_NOT_READY,
@@ -276,14 +275,12 @@ class CertificateService:
                     reason="finalization started",
                 )
         if order is None:
-            # CAS miss: another worker won the race. Re-fetch and return if the
-            # order is now processing/valid (concurrent finalize), otherwise fail.
-            order = self._orders.find_by_id(order_id)
-            if order is not None and order.status in (OrderStatus.PROCESSING, OrderStatus.VALID):
-                return order
+            # CAS miss: a concurrent finalize won the race, so this order is no
+            # longer "ready" (RFC 8555 §7.4).
             raise AcmeProblem(
                 ORDER_NOT_READY,
-                "Order could not be transitioned to processing",
+                "Order is no longer ready for finalization",
+                status=403,
             )
 
         # Parse and validate CSR
@@ -319,11 +316,27 @@ class CertificateService:
                 )
                 raise
 
-        # Determine certificate profile
-        profile = self._ca.profiles.get(
-            "default",
-            next(iter(self._ca.profiles.values())),
-        )
+        # Determine certificate profile: the one the client requested at
+        # new-order (draft-ietf-acme-profiles §4), else the default one.
+        requested_profile = getattr(order, "profile", None)
+        if isinstance(requested_profile, str):
+            profile = self._ca.profiles.get(requested_profile)
+            if profile is None:
+                # The profile was removed from the configuration after the order
+                # was created: never issue something other than what was asked.
+                detail = f"Certificate profile '{requested_profile}' is no longer offered"
+                self._orders.transition_status(
+                    order_id,
+                    OrderStatus.PROCESSING,
+                    OrderStatus.INVALID,
+                    error={"type": INVALID_PROFILE, "detail": detail},
+                )
+                raise AcmeProblem(INVALID_PROFILE, detail)
+        else:
+            profile = self._ca.profiles.get(
+                "default",
+                next(iter(self._ca.profiles.values())),
+            )
 
         # Determine validity days -- respect profile and global limits
         validity_days = self._ca.default_validity_days
@@ -824,11 +837,17 @@ class CertificateService:
 
         # Authorization check
         if account_id is not None:
-            # Account key auth: must own the certificate
-            if cert_record.account_id != account_id:
+            # Account key auth (RFC 8555 §7.6): the account either issued
+            # the certificate or holds valid authorizations for every
+            # identifier in it.
+            if cert_record.account_id != account_id and not self._account_authorized_for_cert(
+                account_id,
+                cert_obj,
+            ):
                 raise AcmeProblem(
                     UNAUTHORIZED,
-                    "Account does not own this certificate",
+                    "Account neither issued this certificate nor holds valid "
+                    "authorizations for all of its identifiers",
                     status=403,
                 )
         elif jwk is not None:
@@ -873,6 +892,50 @@ class CertificateService:
             )
 
         self._execute_revocation(cert_record, rev_reason)
+
+    def _account_authorized_for_cert(
+        self,
+        account_id: UUID,
+        cert_obj: x509.Certificate,
+    ) -> bool:
+        """Whether *account_id* holds a valid authorization for every SAN of the certificate.
+
+        RFC 8555 §7.6: a revocation request signed by an account key is
+        accepted when that account holds authorizations for all of the
+        identifiers in the certificate, even if another account issued it.
+        """
+        if self._authorizations is None:
+            return False
+        try:
+            san = cert_obj.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        except x509.ExtensionNotFound:
+            return False
+        if any(
+            not isinstance(name, (x509.DNSName, x509.IPAddress)) for name in san
+        ):  # an identifier type ACME cannot authorize
+            return False
+        identifiers: list[tuple[IdentifierType, str, bool]] = []
+        for dns_name in san.get_values_for_type(x509.DNSName):
+            value = dns_name.lower()
+            if value.startswith("*."):
+                identifiers.append((IdentifierType.DNS, value[2:], True))
+            else:
+                identifiers.append((IdentifierType.DNS, value, False))
+        identifiers.extend(
+            (IdentifierType.IP, str(ip), False) for ip in san.get_values_for_type(x509.IPAddress)
+        )
+        if not identifiers:
+            return False
+        return all(
+            self._authorizations.find_reusable(
+                account_id,
+                id_type,
+                value,
+                wildcard=wildcard,
+            )
+            is not None
+            for id_type, value, wildcard in identifiers
+        )
 
     def revoke_by_admin(
         self,

@@ -199,7 +199,9 @@ class SecuritySettings:
 def _build_security(data: dict | None) -> SecuritySettings:
     d = data or {}
     return SecuritySettings(
-        allowed_algorithms=tuple(d.get("allowed_algorithms", ["ES256", "ES384", "RS256"])),
+        allowed_algorithms=tuple(
+            d.get("allowed_algorithms", ["ES256", "ES384", "RS256", "EdDSA"]),
+        ),
         min_rsa_key_size=d.get("min_rsa_key_size", 2048),
         max_rsa_key_size=d.get("max_rsa_key_size", 8192),
         allowed_ec_curves=tuple(d.get("allowed_ec_curves", ["P-256", "P-384"])),
@@ -502,6 +504,7 @@ class CAProfileSettings:
     extended_key_usages: tuple[str, ...]
     validity_days: int | None
     max_validity_days: int | None
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -612,6 +615,7 @@ def _build_ca(data: dict | None) -> CASettings:
             extended_key_usages=tuple(pdata.get("extended_key_usages", [])),
             validity_days=pdata.get("validity_days"),
             max_validity_days=pdata.get("max_validity_days"),
+            description=pdata.get("description"),
         )
     if "default" not in profiles:
         profiles["default"] = _DEFAULT_PROFILE

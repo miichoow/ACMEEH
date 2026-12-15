@@ -95,8 +95,13 @@ def add_acme_headers(response):
 
         log_pool_stats(container.db, "replay_nonce")
 
-    # Directory link
-    response.headers["Link"] = f'<{container.urls.directory}>;rel="index"'
+    # Directory link.  RFC 8555 §7.1 / §7.5.1 / §7.1.2.1: routes set their own
+    # Link relations (rel="up", rel="next", rel="alternate"); append the index
+    # relation instead of overwriting them.
+    index_link = f'<{container.urls.directory}>;rel="index"'
+    existing_links = response.headers.getlist("Link")
+    if not any('rel="index"' in value for value in existing_links):
+        response.headers.add("Link", index_link)
 
     # Cache control
     response.headers["Cache-Control"] = "no-store"
@@ -283,9 +288,18 @@ def _extract_account_id(kid_url: str, urls) -> UUID:
         raw_id = raw_id.split("/")[0]
 
     try:
-        return UUID(raw_id)
+        account_id = UUID(raw_id)
     except ValueError:
         raise AcmeProblem(
             ACCOUNT_DOES_NOT_EXIST,
             f"Invalid account ID in kid URL: {raw_id}",
         )
+
+    # RFC 8555 §6.2 / §7.3: "kid" is the account URL this server returned in
+    # the Location header -- refuse any other host, scheme or path prefix.
+    if kid_url != urls.account_url(account_id):
+        raise AcmeProblem(
+            ACCOUNT_DOES_NOT_EXIST,
+            f"kid is not an account URL of this server: {kid_url}",
+        )
+    return account_id

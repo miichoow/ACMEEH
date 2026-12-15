@@ -220,10 +220,35 @@ def _make_service(allow_ip: bool = False) -> OrderService:
     )
 
 
+def _leaf_pem_with_aki(aki: bytes) -> str:
+    """A real certificate whose AuthorityKeyIdentifier is *aki*."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "b.example.com")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(0xABC123)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=60))
+        .add_extension(x509.AuthorityKeyIdentifier(aki, None, None), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
 def _make_cert(
     account_id: UUID,
     serial: str = "abc123",
     san_values: list | None = None,
+    pem_chain: str = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----",
 ) -> FakeCert:
     now = datetime.now(UTC)
     return FakeCert(
@@ -232,7 +257,7 @@ def _make_cert(
         order_id=uuid4(),
         serial_number=serial,
         fingerprint="sha256:fake",
-        pem_chain="-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----",
+        pem_chain=pem_chain,
         not_before_cert=now - timedelta(days=30),
         not_after_cert=now + timedelta(days=60),
         san_values=san_values,
@@ -410,7 +435,14 @@ class TestCreateRenewalOrder:
         """A standard RFC 9773 certID (AKI.serial) finds the stored certificate."""
         account_id = uuid4()
         cert_repo = StubCertRepo()
-        cert_repo.add(_make_cert(account_id, serial="abc123", san_values=["b.example.com"]))
+        cert_repo.add(
+            _make_cert(
+                account_id,
+                serial="abc123",
+                san_values=["b.example.com"],
+                pem_chain=_leaf_pem_with_aki(b"some-aki"),
+            )
+        )
 
         def b64url(data: bytes) -> str:
             return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
@@ -478,10 +510,52 @@ class TestCreateRenewalOrder:
                 account_id=account_id,
                 replacing_cert_id="serial022",
                 cert_repo=cert_repo,
-                identifiers=[{"type": "dns", "value": "other.example.com"}],
+                identifiers=[
+                    {"type": "dns", "value": "a.example.com"},
+                    {"type": "dns", "value": "other.example.com"},
+                ],
             )
         assert exc_info.value.error_type == ALREADY_REPLACED
         assert exc_info.value.status == 409
+
+    def test_rfc9773_cert_id_with_another_issuer_aki_is_not_found(self):
+        """RFC 9773 §4.1: the AKI half of the certID must name the certificate's issuer."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(
+            _make_cert(
+                account_id,
+                serial="abc123",
+                san_values=["b.example.com"],
+                pem_chain=_leaf_pem_with_aki(b"some-aki"),
+            )
+        )
+
+        def b64url(data: bytes) -> str:
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+        cert_id = f"{b64url(b'other-aki')}.{b64url(bytes.fromhex('00abc123'))}"
+        with pytest.raises(AcmeProblem) as exc_info:
+            _make_service().create_renewal_order(
+                account_id=account_id, replacing_cert_id=cert_id, cert_repo=cert_repo
+            )
+        assert exc_info.value.status == 404
+
+    def test_replacement_must_share_an_identifier(self):
+        """RFC 9773 §5: the new order shares at least one identifier with the old certificate."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial030", san_values=["a.example.com"]))
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            _make_service().create_renewal_order(
+                account_id=account_id,
+                replacing_cert_id="serial030",
+                cert_repo=cert_repo,
+                identifiers=[{"type": "dns", "value": "unrelated.org"}],
+            )
+        assert exc_info.value.error_type == MALFORMED
+        assert "shares no identifier" in exc_info.value.detail
 
     def test_identical_retry_is_idempotent(self):
         account_id = uuid4()

@@ -35,5 +35,6 @@ class Order:
     error: dict | None = None
     certificate_id: UUID | None = None
     replaces: str | None = None
+    profile: str | None = None
     created_at: datetime = _EPOCH
     updated_at: datetime = _EPOCH

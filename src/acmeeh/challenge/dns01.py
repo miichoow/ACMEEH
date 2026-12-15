@@ -17,6 +17,7 @@ import dns.name
 import dns.rdatatype
 import dns.resolver
 
+from acmeeh.app.errors import DNS, UNAUTHORIZED
 from acmeeh.challenge.base import ChallengeError, ChallengeValidator
 from acmeeh.challenge.dnsutil import authoritative_nameserver_ips, build_resolver
 from acmeeh.core.jws import key_authorization
@@ -110,14 +111,14 @@ class Dns01Validator(ChallengeValidator):
                     f"nameservers of {domain}: {exc}"
                 )
                 log.warning(msg)
-                raise ChallengeError(msg, retryable=True) from exc
+                raise ChallengeError(msg, retryable=True, error_type=DNS) from exc
             if not ns_ips:
                 msg = (
                     f"DNS-01 validation failed: no authoritative nameserver address "
                     f"found for {domain}"
                 )
                 log.warning(msg)
-                raise ChallengeError(msg, retryable=True)
+                raise ChallengeError(msg, retryable=True, error_type=DNS)
             resolver = build_resolver(ns_ips, timeout=timeout, dnssec=require_dnssec)
             log.debug("DNS-01 using authoritative NS for %s: %s", domain, ns_ips)
 
@@ -148,6 +149,7 @@ class Dns01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=DNS,
             ) from exc
         except dns.resolver.NoAnswer as exc:
             msg = (
@@ -158,6 +160,7 @@ class Dns01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=UNAUTHORIZED,
             ) from exc
         except dns.resolver.NoNameservers as exc:
             msg = (
@@ -168,6 +171,7 @@ class Dns01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=DNS,
             ) from exc
         except dns.exception.Timeout as exc:
             msg = f"DNS-01 validation failed: DNS query for {query_name} timed out after {timeout}s"
@@ -175,6 +179,7 @@ class Dns01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=DNS,
             ) from exc
         except dns.exception.DNSException as exc:
             msg = f"DNS-01 validation failed: DNS error querying {query_name}: {exc}"
@@ -182,6 +187,7 @@ class Dns01Validator(ChallengeValidator):
             raise ChallengeError(
                 msg,
                 retryable=True,
+                error_type=DNS,
             ) from exc
 
         # Extract and compare TXT record values

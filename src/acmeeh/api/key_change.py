@@ -23,6 +23,7 @@ from acmeeh.core.jws import (
     JWSObject,
     _b64url_decode,
     _check_algorithm,
+    _check_unsupported_extensions,
     compute_thumbprint,
     contains_invalid_text,
     jwk_to_public_key,
@@ -50,6 +51,14 @@ def _parse_inner_jws(payload: dict) -> JWSObject:
                 MALFORMED,
                 f"Key change outer payload (inner JWS) missing '{field}'",
             )
+    # RFC 8555 §6.2 / §7.3.5: the inner JWS is a flattened JWS like any other,
+    # with exactly these three members (no unprotected "header").
+    extra = set(payload) - {"protected", "payload", "signature"}
+    if extra:
+        raise AcmeProblem(
+            MALFORMED,
+            f"Inner JWS contains unexpected fields: {', '.join(sorted(extra))}",
+        )
 
     try:
         protected_bytes = _b64url_decode(payload["protected"])
@@ -81,6 +90,9 @@ def _parse_inner_jws(payload: dict) -> JWSObject:
             MALFORMED,
             f"Cannot decode inner JWS signature: {exc}",
         )
+
+    # RFC 7515 §4.1.11 / RFC 7797: extensions this server does not implement
+    _check_unsupported_extensions(protected_header)
 
     if contains_invalid_text(protected_header) or contains_invalid_text(inner_payload):
         raise AcmeProblem(

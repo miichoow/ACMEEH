@@ -53,12 +53,23 @@ class ChallengeError(Exception):
         Human-readable description of the failure.
     retryable:
         Whether the failure is transient and the challenge may be retried.
+    error_type:
+        ACME problem type recorded on the challenge when the failure is
+        terminal (RFC 8555 §6.7, §8): ``connection``, ``dns``, ``tls``,
+        ``unauthorized``...  ``None`` means ``incorrectResponse``.
 
     """
 
-    def __init__(self, detail: str, *, retryable: bool = False) -> None:  # noqa: FBT001, FBT002
+    def __init__(
+        self,
+        detail: str,
+        *,
+        retryable: bool = False,  # noqa: FBT001, FBT002
+        error_type: str | None = None,
+    ) -> None:
         self.detail = detail
         self.retryable = retryable
+        self.error_type = error_type
         super().__init__(detail)
 
 

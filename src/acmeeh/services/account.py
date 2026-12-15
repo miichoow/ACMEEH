@@ -22,6 +22,7 @@ from acmeeh.app.errors import (
     MALFORMED,
     UNAUTHORIZED,
     UNSUPPORTED_CONTACT,
+    USER_ACTION_REQUIRED,
     AcmeProblem,
 )
 from acmeeh.core.jws import compute_thumbprint, validate_eab_jws
@@ -157,9 +158,15 @@ class AccountService:
 
         # Enforce TOS agreement
         if self._tos.require_agreement and not tos_agreed:
+            # RFC 8555 §7.3 / §7.3.3: the user has to read and agree to the
+            # terms -- userActionRequired, pointing at the terms document.
+            tos_url = getattr(self._tos, "url", None)
             raise AcmeProblem(
-                MALFORMED,
+                USER_ACTION_REQUIRED,
                 "Terms of service agreement is required; set 'termsOfServiceAgreed' to true",
+                status=403,
+                headers=({"Link": f'<{tos_url}>;rel="terms-of-service"'} if tos_url else None),
+                extra=({"instance": tos_url} if tos_url else None),
             )
 
         # EAB validation

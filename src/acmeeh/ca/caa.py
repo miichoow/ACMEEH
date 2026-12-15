@@ -186,6 +186,17 @@ class CAAValidator:
             else:
                 check_values = issue_values
 
+            if not check_values:
+                # RFC 8659 §4.2/§4.3: the relevant RRset holds no issue (or,
+                # for a wildcard, no issuewild nor issue) property -- e.g. only
+                # iodef or unknown non-critical tags.  It restricts nothing.
+                log.debug(
+                    "CAA RRset at %s has no issue/issuewild property for %s — issuance permitted",
+                    name,
+                    domain,
+                )
+                return
+
             for val in check_values:
                 if _authorizes(val, identities, account_uri, validation_method):
                     log.debug(

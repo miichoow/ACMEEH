@@ -22,6 +22,7 @@ from cryptography.x509 import (
     ReasonFlags,
     RevokedCertificateBuilder,
     SubjectKeyIdentifier,
+    load_der_x509_crl,
 )
 
 from acmeeh.ca.cert_utils import signing_hash
@@ -56,6 +57,15 @@ _HASH_MAP: dict[str, hashes.HashAlgorithm] = {
     "sha384": hashes.SHA384(),
     "sha512": hashes.SHA512(),
 }
+
+
+def _crl_number_of(crl_der: bytes) -> int | None:
+    """Return the CRLNumber extension value of a DER CRL, or ``None``."""
+    try:
+        crl = load_der_x509_crl(crl_der)
+        return crl.extensions.get_extension_for_class(CRLNumber).value.crl_number
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class CRLManager:
@@ -146,6 +156,7 @@ class CRLManager:
                 return
             with self._lock:
                 self._cached_crl = bytes(row["crl_der"])
+                self._observe_crl_number(self._cached_crl)
                 self._cached_at = time.monotonic()
                 self._last_revoked_count = row["revoked_count"]
                 self._shared_built_at = built_at
@@ -273,7 +284,9 @@ class CRLManager:
             age = (datetime.now(UTC) - built_at).total_seconds()
             if age < self._settings.rebuild_interval_seconds:
                 self._last_revoked_count = row["revoked_count"]
-                return bytes(row["crl_der"])
+                crl_der = bytes(row["crl_der"])
+                self._observe_crl_number(crl_der)
+                return crl_der
             return None
         except Exception:  # noqa: BLE001
             log.debug(
@@ -302,6 +315,24 @@ class CRLManager:
                 if not got_lock:
                     return
                 try:
+                    # Never replace the shared CRL with one of a lower number
+                    # (RFC 5280 §5.2.3: CRL numbers increase monotonically).
+                    current = conn.execute(
+                        "SELECT crl_der FROM crl_cache WHERE id = 1",
+                    ).fetchone()
+                    current_number = _crl_number_of(bytes(current[0])) if current else None
+                    new_number = _crl_number_of(crl_bytes)
+                    if (
+                        current_number is not None
+                        and new_number is not None
+                        and current_number >= new_number
+                    ):
+                        log.info(
+                            "Shared CRL number %d >= %d: keeping the shared CRL",
+                            current_number,
+                            new_number,
+                        )
+                        return
                     conn.execute(
                         "INSERT INTO crl_cache "
                         "(id, crl_der, built_at, revoked_count) "
@@ -324,10 +355,44 @@ class CRLManager:
                 exc_info=True,
             )
 
-    def _next_crl_number(self) -> int:
-        """Strictly increasing CRL number: wall-clock microseconds, never repeated locally."""
+    def _observe_crl_number(self, crl_der: bytes) -> None:
+        """Raise the local CRL number floor to that of a CRL built by another instance."""
+        number = _crl_number_of(crl_der)
+        if number is None:
+            return
         with self._number_lock:
-            number = max(time.time_ns() // 1000, self._last_crl_number + 1)
+            self._last_crl_number = max(self._last_crl_number, number)
+
+    def _shared_crl_number(self) -> int | None:
+        """CRL number of the CRL in the shared cache, whatever its age."""
+        if self._db is None:
+            return None
+        try:
+            row = self._db.fetch_one(
+                "SELECT crl_der FROM crl_cache WHERE id = 1",
+                as_dict=True,  # noqa: FBT003
+            )
+        except Exception:  # noqa: BLE001
+            log.debug("Could not read the shared CRL number", exc_info=True)
+            return None
+        if not row:
+            return None
+        try:
+            return _crl_number_of(bytes(row["crl_der"]))
+        except (KeyError, TypeError):
+            return None
+
+    def _next_crl_number(self) -> int:
+        """Strictly increasing CRL number (RFC 5280 §5.2.3), across instances.
+
+        Wall-clock microseconds, but never below the last number this
+        instance issued or observed, nor below the shared CRL's number:
+        an instance whose clock lags must not issue a lower number.
+        """
+        shared = self._shared_crl_number()
+        with self._number_lock:
+            floor = max(self._last_crl_number, shared or 0)
+            number = max(time.time_ns() // 1000, floor + 1)
             self._last_crl_number = number
         return number
 

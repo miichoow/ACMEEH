@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 
 from acmeeh.app.errors import (
     ALREADY_REPLACED,
+    INVALID_PROFILE,
     MALFORMED,
     RATE_LIMITED,
     REJECTED_IDENTIFIER,
@@ -162,8 +163,13 @@ class OrderService:
         quota_settings: QuotaSettings | None = None,
         rate_limiter: Any = None,  # noqa: ANN401
         notifier: NotificationService | None = None,
+        profile_names: tuple[str, ...] | None = None,
     ) -> None:
-        """Initialize the order service with its dependencies."""
+        """Initialize the order service with its dependencies.
+
+        ``profile_names`` are the certificate profiles a client may request
+        (draft-ietf-acme-profiles); ``None`` accepts no explicit profile.
+        """
         self._orders = order_repo
         self._authz = authz_repo
         self._challenges = challenge_repo
@@ -177,6 +183,7 @@ class OrderService:
         self._quota_settings = quota_settings
         self._rate_limiter = rate_limiter
         self._notifier = notifier
+        self._profile_names = tuple(profile_names or ())
 
     def _quota_lock(self, account_id: UUID) -> contextlib.AbstractContextManager[None]:
         """Serialise order creation per account when a daily order quota is active."""
@@ -290,6 +297,9 @@ class OrderService:
         if self._policy.enforce_account_allowlist:
             self._enforce_account_allowlist(account_id, parsed)
 
+        # draft-ietf-acme-profiles §4: an unknown profile is an invalidProfile error
+        self._validate_profile(profile)
+
         # Compute dedup hash
         id_hash = self._compute_hash(parsed)
 
@@ -330,6 +340,7 @@ class OrderService:
             na=na,
             enabled_types=enabled_types,
             auto_accept=auto_accept,
+            profile=profile,
         )
 
         log.info(
@@ -354,6 +365,18 @@ class OrderService:
             )
 
         return order, authz_ids
+
+    def _validate_profile(self, profile: Any) -> None:  # noqa: ANN401
+        """Refuse a requested profile this server does not offer."""
+        if profile is None:
+            return
+        if not isinstance(profile, str) or not profile:
+            raise AcmeProblem(MALFORMED, "'profile' must be a non-empty string")
+        if profile not in self._profile_names:
+            raise AcmeProblem(
+                INVALID_PROFILE,
+                f"Unknown certificate profile '{profile}'; offered: {sorted(self._profile_names)}",
+            )
 
     def _require_applicable_challenges(
         self,
@@ -413,6 +436,7 @@ class OrderService:
         na: datetime | None,
         enabled_types: list[ChallengeType],
         auto_accept: bool = False,
+        profile: str | None = None,
     ) -> tuple[Order, list[UUID]]:
         """Create order, authorizations, and challenges atomically.
 
@@ -423,6 +447,9 @@ class OrderService:
             account_id,
             id_hash,
         )
+        if existing is not None and existing.profile != profile:
+            # Same identifiers but another profile: a distinct request.
+            existing = None
         if existing is not None:
             log.debug("Dedup hit: reusing order %s for account %s", existing.id, account_id)
             authz_ids = self._orders.find_authorization_ids(
@@ -445,6 +472,7 @@ class OrderService:
             expires=expires,
             not_before=nb,
             not_after=na,
+            profile=profile,
         )
         self._orders.create(order)
 
@@ -636,6 +664,17 @@ class OrderService:
                 MALFORMED,
                 "Original certificate has no SAN values to renew",
             )
+
+        # RFC 9773 §5: the replaced certificate and the new order must share
+        # at least one identifier.
+        if cert.san_values:
+            cert_names = {str(v).lower() for v in cert.san_values}
+            wanted_names = {i.value.lower() for i in self._parse_identifiers(identifiers)}
+            if not cert_names & wanted_names:
+                raise AcmeProblem(
+                    MALFORMED,
+                    "The order shares no identifier with the certificate it replaces",
+                )
 
         # A certificate can only be replaced by one live order at a time,
         # except for an idempotent retry of the very same request.
@@ -915,11 +954,11 @@ class OrderService:
         is_wildcard: bool,  # noqa: FBT001
     ) -> bool:
         """Determine if a challenge type applies to an identifier."""
-        if ctype == ChallengeType.HTTP_01:
-            # HTTP-01 not valid for wildcards or IP identifiers
-            if is_wildcard or identifier.type == IdentifierType.IP:
-                return False
-        # TLS-ALPN-01 supports both DNS and IP
+        if ctype == ChallengeType.HTTP_01 and is_wildcard:
+            # HTTP-01 cannot validate wildcards (RFC 8555 §7.1.3); it does
+            # validate IP identifiers (RFC 8738 §7).
+            return False
+        # HTTP-01 and TLS-ALPN-01 support both DNS and IP
         # DNS-01 and DNS-PERSIST-01 support DNS only (including wildcards)
         return not (
             ctype in (ChallengeType.DNS_01, ChallengeType.DNS_PERSIST_01)

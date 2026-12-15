@@ -384,9 +384,10 @@ class TestChallengeApplicable:
         ident = Identifier(type=IdentifierType.DNS, value="*.example.com")
         assert not OrderService._challenge_applicable(ChallengeType.HTTP_01, ident, True)
 
-    def test_http01_not_for_ip(self):
+    def test_http01_for_ip(self):
+        # RFC 8738 §7: HTTP-01 validates IP identifiers
         ident = Identifier(type=IdentifierType.IP, value="1.2.3.4")
-        assert not OrderService._challenge_applicable(ChallengeType.HTTP_01, ident, False)
+        assert OrderService._challenge_applicable(ChallengeType.HTTP_01, ident, False)
 
     def test_dns01_not_for_ip(self):
         ident = Identifier(type=IdentifierType.IP, value="1.2.3.4")
@@ -634,15 +635,16 @@ class TestOrderReadyWhenAuthorizationsAlreadyValid:
         else:
             svc._require_applicable_challenges(parsed, enabled_types)
 
-    def test_ip_identifier_needs_tls_alpn(self):
+    def test_ip_identifier_needs_http01_or_tls_alpn(self):
         from acmeeh.core.types import IdentifierType
         from acmeeh.models.order import Identifier
 
         svc = _make_service()
         ip = [Identifier(type=IdentifierType.IP, value="10.0.0.1")]
         with pytest.raises(AcmeProblem):
-            svc._require_applicable_challenges(ip, [ChallengeType.HTTP_01, ChallengeType.DNS_01])
+            svc._require_applicable_challenges(ip, [ChallengeType.DNS_01])
         svc._require_applicable_challenges(ip, [ChallengeType.TLS_ALPN_01])
+        svc._require_applicable_challenges(ip, [ChallengeType.HTTP_01])
 
     def test_create_order_refuses_wildcard_with_http01_only(self):
         orders = MagicMock()

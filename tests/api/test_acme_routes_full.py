@@ -99,6 +99,7 @@ def _mock_order(
     identifiers=None,
     certificate_id=None,
     replaces=None,
+    profile=None,
 ):
     order = MagicMock()
     order.id = order_id or uuid4()
@@ -110,6 +111,7 @@ def _mock_order(
     order.certificate_id = certificate_id
     order.error = None
     order.replaces = replaces
+    order.profile = profile
     if identifiers is None:
         ident = MagicMock()
         ident.type = IdentifierType.DNS

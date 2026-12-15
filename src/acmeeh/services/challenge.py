@@ -566,7 +566,10 @@ class ChallengeService:
 
         # Terminal failure
         error_detail = {
-            "type": "urn:ietf:params:acme:error:incorrectResponse",
+            # RFC 8555 §8: report what went wrong (connection, dns, tls...),
+            # incorrectResponse only when the response itself was wrong.
+            "type": getattr(exc, "error_type", None)
+            or "urn:ietf:params:acme:error:incorrectResponse",
             "detail": exc.detail,
         }
         result = self._challenges.complete_validation(

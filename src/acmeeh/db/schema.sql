@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS orders (
     error               JSONB,
     certificate_id      UUID,
     replaces            TEXT,
+    profile             TEXT,
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ     NOT NULL DEFAULT now(),
 
@@ -477,6 +478,20 @@ BEGIN
     ) THEN
         ALTER TABLE orders
             ADD COLUMN replaces TEXT;
+    END IF;
+END;
+$$;
+
+-- draft-ietf-acme-profiles: certificate profile requested by the client
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'orders'
+          AND column_name = 'profile'
+    ) THEN
+        ALTER TABLE orders
+            ADD COLUMN profile TEXT;
     END IF;
 END;
 $$;

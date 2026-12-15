@@ -39,6 +39,7 @@ class OrderRepository(BaseRepository[Order]):
             error=row.get("error"),
             certificate_id=row.get("certificate_id"),
             replaces=row.get("replaces"),
+            profile=row.get("profile"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -57,6 +58,7 @@ class OrderRepository(BaseRepository[Order]):
             "error": Jsonb(entity.error) if entity.error is not None else None,
             "certificate_id": entity.certificate_id,
             "replaces": entity.replaces,
+            "profile": entity.profile,
         }
 
     def find_by_account(

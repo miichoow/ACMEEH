@@ -819,6 +819,23 @@ class TestWarnings:
             )
         assert "one request at a time" not in caplog.text
 
+    def test_policy_without_es256_warns(self, tmp_path, caplog):
+        """RFC 8555 §6.2: ES256 is mandatory to implement; leaving it out is allowed but warned."""
+        with caplog.at_level(logging.WARNING):
+            _make_config(
+                tmp_path,
+                {
+                    "server": {"external_url": "https://acme.example.com"},
+                    "security": {"allowed_algorithms": ["ES384"], "allowed_ec_curves": ["P-384"]},
+                },
+            )
+        assert "RFC 8555 §6.2" in caplog.text
+
+    def test_default_policy_has_no_es256_warning(self, tmp_path, caplog):
+        with caplog.at_level(logging.WARNING):
+            _make_config(tmp_path, {"server": {"external_url": "https://acme.example.com"}})
+        assert "RFC 8555 §6.2" not in caplog.text
+
     def test_memory_rate_limiter_multi_worker_warns(self, tmp_path, caplog):
         """Memory rate limiter with multiple workers should warn."""
         with caplog.at_level(logging.WARNING):

@@ -58,11 +58,15 @@ def serialize_directory(
     if settings.order.pre_authorization_lifetime_days > 0:
         meta["authorizationLifetimeDays"] = settings.order.pre_authorization_lifetime_days
 
-    # Profiles extension (RFC 9727 §4: object mapping name → description URL)
+    # Profiles extension (draft-ietf-acme-profiles §3: object mapping each
+    # profile name to a human-readable description or a URL describing it)
     if settings.ca.profiles:
         profile_names = sorted(settings.ca.profiles.keys())
         if profile_names and profile_names != ["default"]:
-            meta["profiles"] = dict.fromkeys(profile_names, "")
+            meta["profiles"] = {
+                name: settings.ca.profiles[name].description or f"Certificate profile '{name}'"
+                for name in profile_names
+            }
 
     if meta:
         result["meta"] = meta
@@ -115,6 +119,8 @@ def serialize_order(
         result["error"] = order.error
     if order.replaces:
         result["replaces"] = order.replaces  # RFC 9773 §5
+    if order.profile:
+        result["profile"] = order.profile  # draft-ietf-acme-profiles §4
 
     return result
 

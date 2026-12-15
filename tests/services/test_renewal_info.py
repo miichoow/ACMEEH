@@ -8,6 +8,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from acmeeh.config.settings import AriSettings
 from acmeeh.services.renewal_info import RenewalInfoService
@@ -30,6 +34,32 @@ class FakeCert:
     not_before_cert: datetime
     not_after_cert: datetime
     revoked_at: datetime | None = None
+    pem_chain: str = ""
+
+
+_ISSUER_KEY = ec.generate_private_key(ec.SECP256R1())
+
+
+def _leaf_pem(aki: bytes | None, serial: int = 1) -> str:
+    """A real leaf certificate whose AuthorityKeyIdentifier is *aki* (None: no AKI)."""
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")])
+    now = datetime.now(UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(_ISSUER_KEY.public_key())
+        .serial_number(serial)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=89))
+    )
+    if aki is not None:
+        builder = builder.add_extension(
+            x509.AuthorityKeyIdentifier(aki, None, None),
+            critical=False,
+        )
+    cert = builder.sign(_ISSUER_KEY, hashes.SHA256())
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
 
 
 class StubCertRepo:
@@ -239,11 +269,38 @@ class TestRfc9773CertID:
                 serial_number=stored,
                 not_before_cert=datetime.now(UTC) - timedelta(days=10),
                 not_after_cert=datetime.now(UTC) + timedelta(days=80),
+                pem_chain=_leaf_pem(self.AKI),
             ),
         )
         result = service.get_renewal_info(_rfc9773_cert_id(self.AKI, serial))
         assert result is not None
         assert "suggestedWindow" in result
+
+    def test_other_issuer_aki_is_not_found(self, cert_repo, service):
+        """RFC 9773 §4.1: the certID names (issuer key, serial); a serial alone is not enough."""
+        cert_repo.add(
+            FakeCert(
+                id=uuid4(),
+                serial_number="1234abcd",
+                not_before_cert=datetime.now(UTC) - timedelta(days=10),
+                not_after_cert=datetime.now(UTC) + timedelta(days=80),
+                pem_chain=_leaf_pem(self.AKI),
+            ),
+        )
+        assert service.get_renewal_info(_rfc9773_cert_id(b"\x01" * 20, 0x1234ABCD)) is None
+        assert service.get_renewal_info(_rfc9773_cert_id(self.AKI, 0x1234ABCD)) is not None
+
+    def test_certificate_without_aki_is_matched_on_serial(self, cert_repo, service):
+        cert_repo.add(
+            FakeCert(
+                id=uuid4(),
+                serial_number="42",
+                not_before_cert=datetime.now(UTC) - timedelta(days=10),
+                not_after_cert=datetime.now(UTC) + timedelta(days=80),
+                pem_chain=_leaf_pem(None),
+            ),
+        )
+        assert service.get_renewal_info(_rfc9773_cert_id(self.AKI, 0x42)) is not None
 
     def test_lego_vector(self, cert_repo, service):
         """The exact certID lego sent for serial 0x0249 against a test cluster."""
@@ -253,6 +310,8 @@ class TestRfc9773CertID:
                 serial_number="249",
                 not_before_cert=datetime.now(UTC) - timedelta(days=1),
                 not_after_cert=datetime.now(UTC) + timedelta(days=89),
+                # the AKI half of the vector: base64url "NNa5wM_M91yshOMB8iKUGDbc8Vo"
+                pem_chain=_leaf_pem(bytes.fromhex("34d6b9c0cfccf75cac84e301f222941836dcf15a")),
             ),
         )
         assert service.get_renewal_info("NNa5wM_M91yshOMB8iKUGDbc8Vo.Akk") is not None
