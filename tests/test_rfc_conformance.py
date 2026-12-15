@@ -1201,3 +1201,37 @@ def test_invalid_a_label_refused(value):
     with pytest.raises(AcmeProblem) as ei:
         _normalize_idn(value)
     assert ei.value.error_type == MALFORMED
+
+
+# --- RFC 8555 §7.3.6: deactivation cancels the account's open orders --------
+
+
+def _account_service(**kw):
+    from acmeeh.services.account import AccountService
+
+    return AccountService(
+        MagicMock(), MagicMock(), MagicMock(allowed_domains=()), MagicMock(), **kw
+    )
+
+
+def test_account_deactivation_cancels_open_orders():
+    orders = MagicMock()
+    orders.invalidate_open_for_account.return_value = 2
+    svc = _account_service(order_repo=orders)
+    svc.deactivate(ACCT_ID)
+    account_id, error = orders.invalidate_open_for_account.call_args.args
+    assert account_id == ACCT_ID
+    assert error["type"] == UNAUTHORIZED
+
+
+def test_invalidate_open_orders_only_touches_pending_and_ready():
+    from acmeeh.repositories.order import OrderRepository
+
+    with patch("acmeeh.repositories.order.Database") as database:
+        db = database.get_instance.return_value
+        db.execute.return_value = 3
+        assert OrderRepository(MagicMock()).invalidate_open_for_account(ACCT_ID, {"t": 1}) == 3
+        sql, params = db.execute.call_args.args
+        assert "status IN (%s, %s)" in sql
+        assert params[0] == OrderStatus.INVALID.value
+        assert set(params[-2:]) == {OrderStatus.PENDING.value, OrderStatus.READY.value}

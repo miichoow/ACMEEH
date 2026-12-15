@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         AccountRepository,
     )
     from acmeeh.repositories.authorization import AuthorizationRepository
+    from acmeeh.repositories.order import OrderRepository
     from acmeeh.services.notification import NotificationService
 
 log = logging.getLogger(__name__)
@@ -73,6 +74,7 @@ class AccountService:
         metrics: Any = None,  # noqa: ANN401
         authz_repo: AuthorizationRepository | None = None,
         account_settings: AccountSettings | None = None,
+        order_repo: OrderRepository | None = None,
     ) -> None:
         """Initialize the account service with its dependencies."""
         self._accounts = account_repo
@@ -87,6 +89,7 @@ class AccountService:
         self._metrics = metrics
         self._authz_repo = authz_repo
         self._account_settings = account_settings
+        self._order_repo = order_repo
 
     def create_or_find(  # noqa: C901, PLR0912, PLR0915
         self,
@@ -541,6 +544,8 @@ class AccountService:
                     account_id,
                 )
 
+        self._cancel_open_orders(account_id, "deactivated")
+
         if self._notifier:
             try:
                 self._notifier.notify(
@@ -591,6 +596,8 @@ class AccountService:
                     account_id,
                 )
 
+        self._cancel_open_orders(account_id, "revoked")
+
         if self._notifier:
             try:
                 self._notifier.notify(
@@ -606,6 +613,18 @@ class AccountService:
                 log.exception("Failed to send ACCOUNT_REVOKED notification")
 
         return result
+
+    def _cancel_open_orders(self, account_id: UUID, what: str) -> int:
+        """RFC 8555 §7.3.6: cancel the account's pending and ready orders."""
+        if self._order_repo is None:
+            return 0
+        count = self._order_repo.invalidate_open_for_account(
+            account_id,
+            {"type": UNAUTHORIZED, "detail": f"The account was {what}"},
+        )
+        if count:
+            log.info("Cancelled %d open order(s) of %s account %s", count, what, account_id)
+        return count
 
     def _validate_and_build_contacts(
         self,

@@ -194,6 +194,27 @@ class OrderRepository(BaseRepository[Order]):
             )
         return [self._row_to_entity(r) for r in rows]
 
+    def invalidate_open_for_account(self, account_id: UUID, error: dict) -> int:
+        """Mark every ``pending`` / ``ready`` order of an account ``invalid``.
+
+        Used when the account is deactivated or revoked (RFC 8555 §7.3.6: the
+        server cancels pending operations authorized by the account's key).
+        Orders already ``processing`` are left to complete.  Returns the count.
+        """
+        db = Database.get_instance()
+        result = db.execute(
+            "UPDATE orders SET status = %s, error = %s "
+            "WHERE account_id = %s AND status IN (%s, %s)",
+            (
+                OrderStatus.INVALID.value,
+                Jsonb(error),
+                account_id,
+                OrderStatus.PENDING.value,
+                OrderStatus.READY.value,
+            ),
+        )
+        return result if isinstance(result, int) else 0
+
     def transition_status(
         self,
         order_id: UUID,

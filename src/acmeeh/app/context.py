@@ -279,6 +279,7 @@ class Container:
             eab_reusable=settings.acme.eab_reusable,
             authz_repo=self.authorizations,
             account_settings=settings.account,
+            order_repo=self.orders,
         )
 
         if settings.admin_api.enabled:
