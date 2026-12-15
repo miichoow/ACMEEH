@@ -7,7 +7,6 @@ wiring, deduplication, and status queries.
 from __future__ import annotations
 
 import contextlib
-import encodings.idna  # noqa: F401 — ensure IDNA codec is available
 import hashlib
 import ipaddress
 import json
@@ -18,6 +17,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
+
+import idna
 
 from acmeeh.app.errors import (
     ALREADY_REPLACED,
@@ -96,53 +97,52 @@ def _validate_dns_syntax(value: str) -> None:
         )
 
 
+_ACE_PREFIX = "xn--"
+
+
+def _idna_problem(label: str, value: str, exc: Exception) -> AcmeProblem:
+    return AcmeProblem(
+        MALFORMED,
+        f"Invalid internationalized domain label '{label}' in '{value}' (IDNA2008): {exc}",
+    )
+
+
 def _normalize_idn(value: str) -> str:
-    """Normalize an internationalized domain name to A-label (punycode) form.
+    """Normalize a DNS identifier to lowercase A-label form (IDNA2008, RFC 5890/5891).
 
-    If the value is already ASCII, it is returned unchanged (lowercased).
-    Non-ASCII labels are encoded via IDNA (RFC 5891).
+    Plain ASCII labels are only lowercased (their LDH syntax is checked later).
+    Unicode labels are mapped with UTS #46 (non-transitional, so ``ß`` stays
+    ``ß`` and becomes ``xn--zca``) and encoded; ``xn--`` labels must be valid
+    A-labels, i.e. decode to a valid U-label that encodes back to the same text.
     """
-    try:
-        # Fast path: pure ASCII
-        value.encode("ascii")
-        # RFC 1035 §2.3.4: each label must be 63 octets or less
-        for label in value.split("."):
-            if label != "*" and len(label) > _MAX_LABEL_LENGTH:
-                raise AcmeProblem(
-                    REJECTED_IDENTIFIER,
-                    f"Domain label '{label}' exceeds "
-                    f"{_MAX_LABEL_LENGTH}-byte limit "
-                    f"({len(label)} bytes)",
-                )
-        return value.lower()
-    except UnicodeEncodeError:
-        pass
-
-    # Encode each label via IDNA
-    parts = value.split(".")
     encoded_parts: list[str] = []
-    for part in parts:
+    for part in value.split("."):
         if part == "*":
             encoded_parts.append(part)
             continue
-        try:
-            encoded = part.encode("idna").decode("ascii")
-        except (UnicodeError, UnicodeDecodeError) as err:
-            raise AcmeProblem(
-                MALFORMED,
-                f"Invalid internationalized domain label '{part}' in '{value}'",
-            ) from err
+        if part.isascii():
+            label = part.lower()
+            if label.startswith(_ACE_PREFIX):
+                try:
+                    roundtrip = idna.encode(idna.decode(label)).decode("ascii")
+                except (idna.IDNAError, UnicodeError) as exc:
+                    raise _idna_problem(part, value, exc) from exc
+                if roundtrip != label:
+                    raise _idna_problem(part, value, ValueError("not in canonical A-label form"))
+        else:
+            try:
+                label = idna.encode(part, uts46=True, transitional=False).decode("ascii")
+            except (idna.IDNAError, UnicodeError) as exc:
+                raise _idna_problem(part, value, exc) from exc
         # RFC 1035 §2.3.4: each label must be 63 octets or less
-        encoded_len = len(encoded.encode("ascii"))
-        if encoded_len > _MAX_LABEL_LENGTH:
+        if len(label) > _MAX_LABEL_LENGTH:
             raise AcmeProblem(
                 REJECTED_IDENTIFIER,
-                f"Domain label '{part}' exceeds "
-                f"{_MAX_LABEL_LENGTH}-byte limit after "
-                f"punycode encoding ({encoded_len} bytes)",
+                f"Domain label '{part}' exceeds {_MAX_LABEL_LENGTH}-byte limit "
+                f"({len(label)} bytes in A-label form)",
             )
-        encoded_parts.append(encoded)
-    return ".".join(encoded_parts).lower()
+        encoded_parts.append(label)
+    return ".".join(encoded_parts)
 
 
 class OrderService:

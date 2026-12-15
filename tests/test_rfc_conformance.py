@@ -1173,3 +1173,31 @@ def test_bad_nonce_with_fresh_nonce_unchanged():
     assert resp.status_code == 400
     assert resp.get_json()["type"].endswith(":badNonce")
     assert resp.headers["Replay-Nonce"] == "fresh-nonce"
+
+
+# --- RFC 5890 / 5891: IDNA2008 ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("straße.example", "xn--strae-oqa.example"),  # IDNA2003 would give "strasse"
+        ("Bücher.example", "xn--bcher-kva.example"),
+        ("XN--BCHER-KVA.example", "xn--bcher-kva.example"),
+        ("*.bücher.example", "*.xn--bcher-kva.example"),
+        ("ab--c.example", "ab--c.example"),  # plain LDH label, untouched
+    ],
+)
+def test_idn_is_encoded_with_idna2008(value, expected):
+    from acmeeh.services.order import _normalize_idn
+
+    assert _normalize_idn(value) == expected
+
+
+@pytest.mark.parametrize("value", ["xn--a.example", "xn--zca-.example", "a.xn--.example"])
+def test_invalid_a_label_refused(value):
+    from acmeeh.services.order import _normalize_idn
+
+    with pytest.raises(AcmeProblem) as ei:
+        _normalize_idn(value)
+    assert ei.value.error_type == MALFORMED
