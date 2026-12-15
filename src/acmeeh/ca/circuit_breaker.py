@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING
 from acmeeh.ca.base import CABackend, CAError, IssuedCertificate, call_sign
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from cryptography import x509
 
     from acmeeh.config.settings import CAProfileSettings, CASettings
@@ -86,6 +88,11 @@ class CircuitBreakerCABackend(CABackend):
         self._last_failure_time: float = 0.0
         self._half_open_calls = 0
 
+    @property  # type: ignore[override]
+    def supports_validity_window(self) -> bool:  # type: ignore[override]
+        """Delegate to the wrapped backend."""
+        return self._backend.supports_validity_window
+
     @property
     def deferred(self) -> bool:
         """Delegate to the wrapped backend."""
@@ -106,6 +113,7 @@ class CircuitBreakerCABackend(CABackend):
         serial_number: int | None = None,
         ct_submitter=None,
         replaces: str | None = None,
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
         self._check_state()
         try:
@@ -117,6 +125,7 @@ class CircuitBreakerCABackend(CABackend):
                 serial_number=serial_number,
                 ct_submitter=ct_submitter,
                 replaces=replaces,
+                validity_window=validity_window,
             )
             self._on_success()
             return result

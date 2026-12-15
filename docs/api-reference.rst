@@ -203,10 +203,17 @@ Create a new certificate order.
      - Array of identifier objects with ``type`` (``dns`` or ``ip``) and ``value``.
    * - ``notBefore``
      - *optional*
-     - Requested start of certificate validity (RFC 3339 timestamp).
+     - Requested start of certificate validity: an RFC 3339 date-time with seconds and an
+       offset (``2027-01-31T12:00:00Z``). It may not be more than 5 minutes in the future.
    * - ``notAfter``
      - *optional*
-     - Requested end of certificate validity (RFC 3339 timestamp).
+     - Requested end of certificate validity (RFC 3339 date-time, at least one day away).
+       The certificate is issued with exactly the requested ``notBefore`` / ``notAfter``
+       (RFC 8555 §7.4); a missing ``notBefore`` means the time of issuance, a missing
+       ``notAfter`` adds the profile validity to ``notBefore``. The period may not exceed
+       ``ca.max_validity_days`` (nor the profile maximum, checked at finalization). Only the
+       ``internal`` and ``hsm`` backends can honour these fields: with any other backend an
+       order carrying them is refused with ``malformed``.
    * - ``replaces``
      - *optional*
      - Certificate ID of an existing certificate to replace. Used for ARI-based renewal per `draft-ietf-acme-ari <https://datatracker.ietf.org/doc/draft-ietf-acme-ari/>`_. The server uses this to determine if the order qualifies for expedited renewal.

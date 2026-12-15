@@ -496,6 +496,7 @@ def test_issuance_uses_requested_profile():
     orders = MagicMock()
     o = _order(OrderStatus.READY, acct)
     o.profile = "short"
+    o.not_before = o.not_after = None  # no requested validity window
     orders.find_by_id.return_value = o
     orders.transition_status.return_value = o
     ca = MagicMock()
@@ -924,3 +925,25 @@ def test_issuance_refused_when_requested_profile_was_removed():
     last = orders.transition_status.call_args
     assert last.args[1:] == (OrderStatus.PROCESSING, OrderStatus.INVALID)
     assert last.kwargs["error"]["type"] == INVALID_PROFILE
+
+
+# ===========================================================================
+# Second compliance audit: deviations reproduced against a live instance
+# (qa-lab/rfc), each pinned here once fixed.
+# ===========================================================================
+
+
+# --- RFC 8555 §7.4: requested notBefore / notAfter --------------------------
+
+
+def test_upstream_backends_do_not_claim_exact_validity():
+    """Backends that cannot set the validity make newOrder refuse notBefore/notAfter."""
+    from acmeeh.ca.acme_proxy import AcmeProxyBackend
+    from acmeeh.ca.external import ExternalCABackend
+    from acmeeh.ca.hsm import HsmCABackend
+    from acmeeh.ca.internal import InternalCABackend
+
+    assert not ExternalCABackend.supports_validity_window
+    assert not AcmeProxyBackend.supports_validity_window
+    assert InternalCABackend.supports_validity_window
+    assert HsmCABackend.supports_validity_window

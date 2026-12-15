@@ -2989,10 +2989,41 @@ class TestRevokeByAdmin:
         cert_repo.revoke.assert_not_called()
 
 
-class TestFinalizeHonoursNotAfter:
-    """The requested notAfter shortens the validity passed to the CA (BUG-022)."""
+class TestFinalizeHonoursValidityWindow:
+    """The certificate carries exactly the requested notBefore / notAfter (RFC 8555 §7.4)."""
 
-    def _finalize(self, cert_svc, cert_order_repo, ca_backend, not_after):
+    @staticmethod
+    def _signer(key, *, honour=True):
+        def sign(csr, **kwargs):
+            window = kwargs.get("validity_window")
+            now = datetime.now(UTC).replace(microsecond=0)
+            nb, na = window if (window and honour) else (now, now + timedelta(days=90))
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")]))
+                .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")]))
+                .not_valid_before(nb)
+                .not_valid_after(na)
+                .serial_number(x509.random_serial_number())
+                .public_key(key.public_key())
+                .add_extension(
+                    x509.SubjectAlternativeName([x509.DNSName("example.com")]), critical=False
+                )
+                .sign(key, hashes.SHA256())
+            )
+            return IssuedCertificate(
+                pem_chain=_pem(cert.public_bytes(serialization.Encoding.DER)),
+                not_before=nb,
+                not_after=na,
+                serial_number="AA",
+                fingerprint="bb",
+            )
+
+        return sign
+
+    def _finalize(
+        self, cert_svc, cert_order_repo, ca_backend, *, not_before=None, not_after=None, honour=True
+    ):
         from dataclasses import replace
 
         account_id = uuid4()
@@ -3004,41 +3035,70 @@ class TestFinalizeHonoursNotAfter:
                 status=OrderStatus.READY,
                 identifiers=(Identifier(type=IdentifierType.DNS, value="example.com"),),
             ),
+            not_before=not_before,
             not_after=not_after,
         )
         cert_order_repo.find_by_id.return_value = order
         cert_order_repo.transition_status.return_value = replace(
             order, status=OrderStatus.PROCESSING
         )
-        ca_backend.sign.return_value = IssuedCertificate(
-            pem_chain=_pem(_build_self_signed_cert(key, ["example.com"])),
-            not_before=datetime.now(UTC),
-            not_after=datetime.now(UTC) + timedelta(days=90),
-            serial_number="AA",
-            fingerprint="bb",
-        )
+        ca_backend.supports_validity_window = True
+        ca_backend.sign.side_effect = self._signer(key, honour=honour)
         uow = MagicMock()
         uow.__enter__ = MagicMock(return_value=uow)
         uow.__exit__ = MagicMock(return_value=False)
         uow.update_where.return_value = {"id": str(order.id)}
         with patch("acmeeh.services.certificate.UnitOfWork", return_value=uow):
             cert_svc.finalize_order(order.id, _csr_der(csr), account_id)
-        return ca_backend.sign.call_args.kwargs["validity_days"]
+        return uow
 
-    def test_shorter_window_is_applied(self, cert_svc, cert_order_repo, ca_backend):
-        days = self._finalize(
-            cert_svc, cert_order_repo, ca_backend, datetime.now(UTC) + timedelta(days=10, hours=1)
-        )
-        assert days == 10
+    @staticmethod
+    def _invalidated(cert_order_repo):
+        return [
+            c
+            for c in cert_order_repo.transition_status.call_args_list
+            if c.args[2] == OrderStatus.INVALID
+        ]
 
-    def test_window_never_extends_the_default(self, cert_svc, cert_order_repo, ca_backend):
-        days = self._finalize(
-            cert_svc, cert_order_repo, ca_backend, datetime.now(UTC) + timedelta(days=400)
-        )
-        assert days == 90
+    def test_exact_window_is_issued(self, cert_svc, cert_order_repo, ca_backend):
+        now = datetime.now(UTC).replace(microsecond=0)
+        nb, na = now - timedelta(hours=2), now + timedelta(days=10, hours=5)
+        uow = self._finalize(cert_svc, cert_order_repo, ca_backend, not_before=nb, not_after=na)
+        assert ca_backend.sign.call_args.kwargs["validity_window"] == (nb, na)
+        assert uow.update_where.called  # stored and order made valid
+        assert not self._invalidated(cert_order_repo)
+
+    def test_only_not_after_starts_now(self, cert_svc, cert_order_repo, ca_backend):
+        na = datetime.now(UTC).replace(microsecond=0) + timedelta(days=10, hours=1)
+        self._finalize(cert_svc, cert_order_repo, ca_backend, not_after=na)
+        nb, got_na = ca_backend.sign.call_args.kwargs["validity_window"]
+        assert got_na == na
+        assert abs((nb - datetime.now(UTC)).total_seconds()) < 5
+
+    def test_only_not_before_uses_profile_validity(self, cert_svc, cert_order_repo, ca_backend):
+        nb = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+        self._finalize(cert_svc, cert_order_repo, ca_backend, not_before=nb)
+        assert ca_backend.sign.call_args.kwargs["validity_window"] == (nb, nb + timedelta(days=90))
+
+    def test_window_beyond_profile_maximum_invalidates(self, cert_svc, cert_order_repo, ca_backend):
+        na = datetime.now(UTC).replace(microsecond=0) + timedelta(days=400)
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._finalize(cert_svc, cert_order_repo, ca_backend, not_after=na)
+        assert exc_info.value.error_type == MALFORMED
+        assert "365 days" in exc_info.value.detail
+        ca_backend.sign.assert_not_called()
+        assert self._invalidated(cert_order_repo)
+
+    def test_ca_ignoring_the_window_invalidates(self, cert_svc, cert_order_repo, ca_backend):
+        na = datetime.now(UTC).replace(microsecond=0) + timedelta(days=10)
+        uow = self._finalize(cert_svc, cert_order_repo, ca_backend, not_after=na, honour=False)
+        assert not uow.update_where.called
+        assert self._invalidated(cert_order_repo)
 
     def test_no_window_keeps_the_default(self, cert_svc, cert_order_repo, ca_backend):
-        assert self._finalize(cert_svc, cert_order_repo, ca_backend, None) == 90
+        self._finalize(cert_svc, cert_order_repo, ca_backend)
+        assert ca_backend.sign.call_args.kwargs["validity_days"] == 90
+        assert "validity_window" not in ca_backend.sign.call_args.kwargs
 
 
 class TestCertificateQuota:

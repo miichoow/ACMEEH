@@ -287,6 +287,8 @@ class HsmCABackend(CABackend):
     signature is performed by the HSM.
     """
 
+    supports_validity_window = True
+
     def __init__(self, ca_settings: CASettings) -> None:
         """Initialise the HSM backend (lazy connection on first use)."""
         super().__init__(ca_settings)
@@ -468,6 +470,7 @@ class HsmCABackend(CABackend):
         serial_number: int | None = None,
         ct_submitter: Any = None,  # noqa: ARG002
         replaces: str | None = None,  # noqa: ARG002
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
         """Sign a CSR using the HSM.
 
@@ -492,6 +495,9 @@ class HsmCABackend(CABackend):
         now = datetime.now(UTC)
         not_before = now
         not_after = now + timedelta(days=validity_days)
+        if validity_window is not None:
+            # RFC 8555 §7.4: the exact period the order requested
+            not_before, not_after = validity_window
 
         # Extract SANs from CSR
         try:

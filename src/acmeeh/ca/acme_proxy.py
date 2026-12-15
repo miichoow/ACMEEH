@@ -23,6 +23,7 @@ from acmeeh.ca.upstream_handlers import load_upstream_handler
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
     from cryptography import x509
 
@@ -272,6 +273,7 @@ class AcmeProxyBackend(CABackend):
         serial_number: int | None = None,  # noqa: ARG002
         ct_submitter: Any = None,  # noqa: ARG002
         replaces: str | None = None,
+        validity_window: tuple[datetime, datetime] | None = None,  # noqa: ARG002
     ) -> IssuedCertificate:
         """Forward a CSR to the upstream ACME CA.
 

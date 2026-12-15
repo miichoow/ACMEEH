@@ -877,3 +877,59 @@ class TestSigningGuards:
         loaded_backend._root_key = None
         with pytest.raises(CAError, match="Root private key not loaded"):
             loaded_backend._sign_with_ct(*([None] * 5))
+
+
+# ---------------------------------------------------------------------------
+# Tests: exact validity window (RFC 8555 §7.4 notBefore / notAfter)
+# ---------------------------------------------------------------------------
+
+
+class TestValidityWindow:
+    """The backend issues exactly the requested validity period."""
+
+    def test_backend_advertises_support(self, loaded_backend: InternalCABackend) -> None:
+        assert loaded_backend.supports_validity_window is True
+
+    def test_window_is_issued_exactly(self, loaded_backend: InternalCABackend) -> None:
+        now = datetime.now(UTC).replace(microsecond=0)
+        nb, na = now - timedelta(hours=2), now + timedelta(days=10, hours=5)
+        result = loaded_backend.sign(
+            _make_csr_dns(),
+            profile=_default_profile(),
+            validity_days=90,
+            validity_window=(nb, na),
+        )
+        leaf = x509.load_pem_x509_certificate(result.pem_chain.encode())
+        assert leaf.not_valid_before_utc == nb
+        assert leaf.not_valid_after_utc == na
+        assert (result.not_before, result.not_after) == (nb, na)
+
+    def test_call_sign_refuses_window_for_unsupported_backend(self) -> None:
+        from acmeeh.ca.base import call_sign
+
+        backend = MagicMock()
+        backend.supports_validity_window = False
+        now = datetime.now(UTC)
+        with pytest.raises(CAError, match="requested validity period"):
+            call_sign(
+                backend,
+                _make_csr_dns(),
+                profile=_default_profile(),
+                validity_days=90,
+                validity_window=(now, now + timedelta(days=1)),
+            )
+        backend.sign.assert_not_called()
+
+    def test_wrappers_delegate_support(self, loaded_backend: InternalCABackend) -> None:
+        from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
+        from acmeeh.ca.failover import FailoverCABackend
+
+        unsupported = MagicMock()
+        unsupported.supports_validity_window = False
+        settings = loaded_backend._settings
+        assert CircuitBreakerCABackend(loaded_backend, settings).supports_validity_window
+        assert not CircuitBreakerCABackend(unsupported, settings).supports_validity_window
+        assert FailoverCABackend([("a", loaded_backend)], settings).supports_validity_window
+        assert not FailoverCABackend(
+            [("a", loaded_backend), ("b", unsupported)], settings
+        ).supports_validity_window

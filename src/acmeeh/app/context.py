@@ -319,6 +319,8 @@ class Container:
             rate_limiter=rate_limiter,
             notifier=self.notification_service,
             profile_names=tuple(settings.ca.profiles),
+            validity_window_supported=self.ca_backend.supports_validity_window,
+            max_validity_days=settings.ca.max_validity_days,
         )
         self.authorization_service: AuthorizationService = _AuS(
             self.authorizations,

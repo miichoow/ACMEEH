@@ -661,8 +661,13 @@ Implementation
            super().__init__(ca_settings)
            ...
 
+       # Set to True only if sign() honours validity_window exactly; otherwise orders
+       # with notBefore / notAfter are refused at newOrder (RFC 8555 §7.4).
+       supports_validity_window = False
+
        def sign(self, csr, *, profile, validity_days,
-                serial_number=None, ct_submitter=None, replaces=None):
+                serial_number=None, ct_submitter=None, replaces=None,
+                validity_window=None):
            # csr is a parsed x509.CertificateSigningRequest object
            # replaces is the PEM of the certificate being renewed (ARI), or None
            # Sign the CSR and return an IssuedCertificate

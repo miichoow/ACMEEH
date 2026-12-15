@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 from acmeeh.ca.base import CABackend, CAError, IssuedCertificate, call_sign
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from cryptography import x509
 
     from acmeeh.config.settings import CAProfileSettings, CASettings
@@ -44,6 +46,11 @@ class FailoverCABackend(CABackend):
         self._backends = backends
         self._healthy: dict[str, bool] = {name: True for name, _ in backends}
 
+    @property  # type: ignore[override]
+    def supports_validity_window(self) -> bool:  # type: ignore[override]
+        """Only when every backend can honour an exact validity window."""
+        return all(backend.supports_validity_window for _, backend in self._backends)
+
     def startup_check(self) -> None:
         """Check all backends and mark unhealthy ones."""
         for name, backend in self._backends:
@@ -67,6 +74,7 @@ class FailoverCABackend(CABackend):
         serial_number: int | None = None,
         ct_submitter=None,
         replaces: str | None = None,
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
         """Try signing with each backend in order."""
         last_error: CAError | None = None
@@ -82,6 +90,7 @@ class FailoverCABackend(CABackend):
                     serial_number=serial_number,
                     ct_submitter=ct_submitter,
                     replaces=replaces,
+                    validity_window=validity_window,
                 )
                 log.debug("CA backend '%s' signed successfully", name)
                 return result

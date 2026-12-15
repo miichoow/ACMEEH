@@ -346,10 +346,7 @@ class CertificateService:
         if profile.max_validity_days is not None:
             max_days = min(max_days, profile.max_validity_days)
         validity_days = min(validity_days, max_days)
-        if order.not_after is not None:
-            # Honour the notAfter requested at new-order (never extend it)
-            remaining_days = int((order.not_after - datetime.now(UTC)).total_seconds() // 86400)
-            validity_days = max(1, min(validity_days, remaining_days))
+        validity_window = self._requested_validity_window(order, validity_days, max_days)
 
         # Generate serial number for backends that need it
         serial_number = self._generate_serial()
@@ -378,7 +375,7 @@ class CertificateService:
                     pk_fingerprint,
                     san_vals,
                 ),
-                kwargs={"replaces_pem": replaces_pem},
+                kwargs={"replaces_pem": replaces_pem, "validity_window": validity_window},
                 daemon=True,
             )
             t.start()
@@ -394,7 +391,44 @@ class CertificateService:
             pk_fingerprint,
             san_vals,
             replaces_pem=replaces_pem,
+            validity_window=validity_window,
         )
+
+    def _requested_validity_window(
+        self,
+        order: Order,
+        validity_days: int,
+        max_days: int,
+    ) -> tuple[datetime, datetime] | None:
+        """The exact validity the order asked for, or ``None`` when it asked for none.
+
+        RFC 8555 §7.4: the certificate carries exactly the requested ``notBefore``
+        / ``notAfter`` (a missing bound defaults to now, resp. ``notBefore`` plus the
+        profile validity).  A period the profile cannot honour makes the order
+        ``invalid`` instead of issuing something else.
+        """
+        if order.not_before is None and order.not_after is None:
+            return None
+        now = datetime.now(UTC).replace(microsecond=0)
+        not_before = order.not_before or now
+        not_after = order.not_after or not_before + timedelta(days=validity_days)
+        problem = None
+        if not_after <= now:
+            problem = "The requested 'notAfter' has already passed"
+        elif not_after - not_before > timedelta(days=max_days):
+            problem = (
+                f"The requested validity period exceeds the maximum of {max_days} days "
+                "allowed by the certificate profile"
+            )
+        if problem is not None:
+            self._orders.transition_status(
+                order.id,
+                OrderStatus.PROCESSING,
+                OrderStatus.INVALID,
+                error={"type": MALFORMED, "detail": problem},
+            )
+            raise AcmeProblem(MALFORMED, problem)
+        return not_before, not_after
 
     def _check_caa(self, order: Order) -> None:
         """CAA authorization for every DNS identifier (RFC 8659 / RFC 8657)."""
@@ -474,11 +508,13 @@ class CertificateService:
         csr: x509.CertificateSigningRequest,
         order: Order,
         result: Any,  # noqa: ANN401
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> None:
         """Check that the CA returned what was asked for.
 
         The leaf must carry the CSR's public key, exactly the order's
-        identifiers and be currently valid.  Raises a non-retryable
+        identifiers, the requested validity period if any (RFC 8555 §7.4)
+        and be currently valid.  Raises a non-retryable
         :class:`CAError` otherwise (the order then becomes ``invalid``).
         """
         try:
@@ -502,6 +538,13 @@ class CertificateService:
         expected = {(i.type.value, i.value.lower()) for i in order.identifiers}
         if extra_types or names != expected:
             msg = "CA returned a certificate whose SANs differ from the order"
+            raise CAError(msg)
+
+        if validity_window is not None and (
+            leaf.not_valid_before_utc != validity_window[0].replace(microsecond=0)
+            or leaf.not_valid_after_utc != validity_window[1].replace(microsecond=0)
+        ):
+            msg = "CA returned a certificate whose validity differs from the requested period"
             raise CAError(msg)
 
         now = datetime.now(UTC)
@@ -552,6 +595,7 @@ class CertificateService:
         san_vals: list[str] | None,
         *,
         replaces_pem: str | None = None,
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> Order:
         """Sign the CSR and store the certificate.
 
@@ -572,8 +616,9 @@ class CertificateService:
                 serial_number=serial_number,
                 ct_submitter=self._ct_submitter,
                 replaces=replaces_pem,
+                validity_window=validity_window,
             )
-            self._verify_issued_certificate(csr, order, result)
+            self._verify_issued_certificate(csr, order, result, validity_window)
         except CAError as exc:
             log.error(
                 "CA backend signing failed: %s",

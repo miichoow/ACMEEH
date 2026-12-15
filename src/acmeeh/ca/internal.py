@@ -81,6 +81,8 @@ class InternalCABackend(CABackend):
     configured (e.g. during config validation).
     """
 
+    supports_validity_window = True
+
     def __init__(self, ca_settings: CASettings) -> None:
         """Initialise the internal CA backend.
 
@@ -303,6 +305,7 @@ class InternalCABackend(CABackend):
         serial_number: int | None = None,
         ct_submitter: CTPreCertSubmitter | None = None,
         replaces: str | None = None,  # noqa: ARG002
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
         """Sign a CSR with the internal root CA.
 
@@ -361,6 +364,9 @@ class InternalCABackend(CABackend):
         now = datetime.now(UTC)
         not_before = now
         not_after = now + timedelta(days=validity_days)
+        if validity_window is not None:
+            # RFC 8555 §7.4: the exact period the order requested
+            not_before, not_after = validity_window
 
         # Extract SANs from CSR for subject CN
         try:

@@ -911,8 +911,13 @@ Quick reference:
            super().__init__(ca_settings)
            ...
 
+       # Set to True only if sign() honours validity_window exactly; otherwise orders
+       # with notBefore / notAfter are refused at newOrder (RFC 8555 §7.4).
+       supports_validity_window = False
+
        def sign(self, csr, *, profile, validity_days,
-                serial_number=None, ct_submitter=None, replaces=None):
+                serial_number=None, ct_submitter=None, replaces=None,
+                validity_window=None):
            # replaces: PEM of the certificate being renewed (ARI), or None
            return IssuedCertificate(
                pem_chain="-----BEGIN CERTIFICATE-----\n...",

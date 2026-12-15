@@ -164,11 +164,17 @@ class OrderService:
         rate_limiter: Any = None,  # noqa: ANN401
         notifier: NotificationService | None = None,
         profile_names: tuple[str, ...] | None = None,
+        validity_window_supported: bool = True,
+        max_validity_days: int | None = None,
     ) -> None:
         """Initialize the order service with its dependencies.
 
         ``profile_names`` are the certificate profiles a client may request
         (draft-ietf-acme-profiles); ``None`` accepts no explicit profile.
+        ``validity_window_supported`` tells whether the CA backend can issue
+        exactly the ``notBefore`` / ``notAfter`` an order requests; when it
+        cannot, such orders are refused (RFC 8555 §7.4).  ``max_validity_days``
+        bounds the requested period.
         """
         self._orders = order_repo
         self._authz = authz_repo
@@ -184,6 +190,8 @@ class OrderService:
         self._rate_limiter = rate_limiter
         self._notifier = notifier
         self._profile_names = tuple(profile_names or ())
+        self._validity_window_supported = validity_window_supported
+        self._max_validity_days = max_validity_days
 
     def _quota_lock(self, account_id: UUID) -> contextlib.AbstractContextManager[None]:
         """Serialise order creation per account when a daily order quota is active."""
@@ -304,9 +312,16 @@ class OrderService:
         id_hash = self._compute_hash(parsed)
 
         # Parse and validate the optional requested validity window
-        nb = _parse_optional_datetime(not_before) if not_before else None
-        na = _parse_optional_datetime(not_after) if not_after else None
-        _validate_requested_validity(nb, na)
+        nb = _parse_optional_datetime(not_before) if not_before is not None else None
+        na = _parse_optional_datetime(not_after) if not_after is not None else None
+        _validate_requested_validity(nb, na, self._max_validity_days)
+        if (nb is not None or na is not None) and not self._validity_window_supported:
+            # RFC 8555 §7.4: the server MUST return an error if it cannot fulfill the
+            # request as specified (the configured CA backend picks its own validity).
+            raise AcmeProblem(
+                MALFORMED,
+                "'notBefore' and 'notAfter' are not supported by this server's CA backend",
+            )
 
         expires = datetime.now(UTC) + timedelta(
             seconds=self._order_settings.expiry_seconds,
@@ -1126,9 +1141,20 @@ _NOT_BEFORE_SKEW = timedelta(minutes=5)
 _MIN_REQUESTED_VALIDITY = timedelta(days=1)
 
 
-def _validate_requested_validity(nb: datetime | None, na: datetime | None) -> None:
+def _validate_requested_validity(
+    nb: datetime | None,
+    na: datetime | None,
+    max_validity_days: int | None = None,
+) -> None:
     """Reject a requested validity window the CA cannot honour (RFC 8555 §7.4)."""
     now = datetime.now(UTC)
+    if max_validity_days is not None and na is not None:
+        start = nb if nb is not None else now
+        if na - start > timedelta(days=max_validity_days):
+            raise AcmeProblem(
+                MALFORMED,
+                f"The requested validity period exceeds the maximum of {max_validity_days} days",
+            )
     if nb is not None and nb > now + _NOT_BEFORE_SKEW:
         raise AcmeProblem(MALFORMED, "'notBefore' in the future is not supported")
     if na is not None and na <= now:

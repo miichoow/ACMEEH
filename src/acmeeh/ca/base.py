@@ -100,6 +100,12 @@ class CABackend(abc.ABC):
     #: once the upstream call succeeded.
     revoke_upstream_first: bool = False
 
+    #: When true ``sign()`` accepts ``validity_window=(not_before, not_after)``
+    #: and issues a certificate with exactly that validity.  Orders that
+    #: request ``notBefore`` / ``notAfter`` are refused at ``newOrder`` by
+    #: backends that cannot honour them (RFC 8555 §7.4).
+    supports_validity_window: bool = False
+
     def __init__(self, ca_settings: CASettings) -> None:
         self._settings = ca_settings
 
@@ -113,6 +119,7 @@ class CABackend(abc.ABC):
         serial_number: int | None = None,
         ct_submitter=None,
         replaces: str | None = None,
+        validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
         """Sign a CSR and return the issued certificate.
 
@@ -144,6 +151,11 @@ class CABackend(abc.ABC):
             Optional for custom backends: callers go through
             :func:`call_sign`, which omits it for a ``sign()`` that does
             not accept it.
+        validity_window:
+            Exact ``(not_before, not_after)`` of the certificate, when the
+            order requested a validity period (RFC 8555 §7.4).  Only passed
+            to backends whose :attr:`supports_validity_window` is true; they
+            must then ignore *validity_days*.
 
         Returns
         -------
@@ -226,6 +238,7 @@ def call_sign(
     csr: x509.CertificateSigningRequest,
     *,
     replaces: str | None = None,
+    validity_window: tuple[datetime, datetime] | None = None,
     **kwargs: Any,
 ) -> IssuedCertificate:
     """Call ``backend.sign()``, passing ``replaces`` only where supported.
@@ -244,4 +257,9 @@ def call_sign(
                 "CA backend %s.sign() does not accept 'replaces'; not passing it",
                 type(backend).__name__,
             )
+    if validity_window is not None:
+        if not backend.supports_validity_window:
+            msg = "The CA backend cannot issue a certificate for the requested validity period"
+            raise CAError(msg)
+        kwargs["validity_window"] = validity_window
     return backend.sign(csr, **kwargs)

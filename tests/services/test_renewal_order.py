@@ -669,6 +669,35 @@ class TestRequestedValidityWindow:
         order, _ = self._create(not_after=naive)
         assert order.not_after.tzinfo is not None
 
+    def test_window_longer_than_the_maximum_is_rejected(self):
+        svc = _make_service()
+        svc._max_validity_days = 30
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_order(
+                account_id=uuid4(),
+                identifiers=[{"type": "dns", "value": "example.com"}],
+                not_after=self._iso(days=31),
+            )
+        assert "exceeds the maximum of 30 days" in exc_info.value.detail
+
+    def test_window_refused_when_backend_cannot_honour_it(self):
+        """RFC 8555 §7.4: the server MUST return an error if it cannot fulfil the request."""
+        svc = _make_service()
+        svc._validity_window_supported = False
+        for kwargs in ({"not_after": self._iso(days=30)}, {"not_before": self._iso(hours=-1)}):
+            with pytest.raises(AcmeProblem) as exc_info:
+                svc.create_order(
+                    account_id=uuid4(),
+                    identifiers=[{"type": "dns", "value": "example.com"}],
+                    **kwargs,
+                )
+            assert exc_info.value.error_type == MALFORMED
+            assert "not supported by this server's CA backend" in exc_info.value.detail
+        order, _ = svc.create_order(
+            account_id=uuid4(), identifiers=[{"type": "dns", "value": "example.com"}]
+        )
+        assert order.not_after is None
+
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [

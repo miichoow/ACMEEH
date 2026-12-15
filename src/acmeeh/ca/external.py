@@ -61,6 +61,8 @@ from cryptography.hazmat.primitives import serialization
 from acmeeh.ca.base import CABackend, CAError, IssuedCertificate
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from acmeeh.config.settings import CAProfileSettings, CASettings
     from acmeeh.core.types import RevocationReason
 
@@ -207,6 +209,7 @@ class ExternalCABackend(CABackend):
         serial_number: int | None = None,
         ct_submitter=None,
         replaces: str | None = None,  # noqa: ARG002
+        validity_window: tuple[datetime, datetime] | None = None,  # noqa: ARG002
     ) -> IssuedCertificate:
         """Forward a CSR to the external CA for signing.
 
