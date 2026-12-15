@@ -113,11 +113,17 @@ class TestChallengeTransitions:
             (ChallengeStatus.PENDING, ChallengeStatus.PROCESSING),
             (ChallengeStatus.PROCESSING, ChallengeStatus.VALID),
             (ChallengeStatus.PROCESSING, ChallengeStatus.INVALID),
-            (ChallengeStatus.PROCESSING, ChallengeStatus.PENDING),  # retry
         ],
     )
     def test_valid_transitions(self, current, target):
         assert_transition(current, target, CHALLENGE_TRANSITIONS)
+
+    def test_retry_never_goes_back_to_pending(self):
+        """RFC 8555 §8.2: a challenge being retried remains "processing"."""
+        with pytest.raises(ValueError, match="Invalid transition"):
+            assert_transition(
+                ChallengeStatus.PROCESSING, ChallengeStatus.PENDING, CHALLENGE_TRANSITIONS
+            )
 
     @pytest.mark.parametrize("terminal", [ChallengeStatus.VALID, ChallengeStatus.INVALID])
     def test_terminal_states(self, terminal):

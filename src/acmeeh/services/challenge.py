@@ -534,10 +534,17 @@ class ChallengeService:
                 _base * (2**challenge.retry_count),
                 _cap,
             )
+            # RFC 8555 §8.2: the challenge stays "processing" and its "error"
+            # tells the client why the last attempt failed.
             result = self._challenges.retry_challenge(
                 challenge.id,
                 worker_id,
                 backoff_seconds=backoff,
+                error={
+                    "type": getattr(exc, "error_type", None)
+                    or "urn:ietf:params:acme:error:incorrectResponse",
+                    "detail": exc.detail,
+                },
             )
             if self._metrics:
                 self._metrics.increment(

@@ -66,7 +66,8 @@ AUTHORIZATION_TRANSITIONS: dict[AuthorizationStatus, frozenset[AuthorizationStat
 }
 
 # ---------------------------------------------------------------------------
-# Challenge: pending → processing, processing → valid/invalid/pending (retry)
+# Challenge: pending → processing, processing → valid/invalid.  A retry keeps
+# the challenge "processing" (RFC 8555 §8.2): it never goes back to pending.
 # ---------------------------------------------------------------------------
 
 CHALLENGE_TRANSITIONS: dict[ChallengeStatus, frozenset[ChallengeStatus]] = {
@@ -75,7 +76,6 @@ CHALLENGE_TRANSITIONS: dict[ChallengeStatus, frozenset[ChallengeStatus]] = {
         {
             ChallengeStatus.VALID,
             ChallengeStatus.INVALID,
-            ChallengeStatus.PENDING,  # retry
         }
     ),
     ChallengeStatus.VALID: frozenset(),

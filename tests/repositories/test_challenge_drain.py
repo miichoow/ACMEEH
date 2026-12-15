@@ -62,7 +62,10 @@ class TestDrainScope:
         sql = _squash(sql)
         assert "locked_by = ANY(%s)" in sql
         assert "WHERE status = %s AND" in sql
-        assert params[2] == ["api-bbbb", "bg-aaaa"]
+        # RFC 8555 §8.2: a drained challenge stays "processing" (only the lock goes)
+        assert "SET status" not in sql
+        assert params[0] == ChallengeStatus.PROCESSING.value
+        assert params[1] == ["api-bbbb", "bg-aaaa"]
 
     def test_failed_claim_is_not_remembered(self, repo, db):
         db.fetch_one.return_value = None
@@ -118,4 +121,4 @@ class TestClaimsAreForgottenWhenDone:
 
         repo.drain_processing()
 
-        assert db.execute.call_args.args[1][2] == ["w-2"]
+        assert db.execute.call_args.args[1][1] == ["w-2"]

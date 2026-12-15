@@ -453,7 +453,7 @@ Challenge validation configuration.
    * - ``retry_after_seconds``
      - integer
      - ``3``
-     - Retry-After header value for pending challenges
+     - Retry-After header value for challenges being validated or retried (and pending authorizations)
    * - ``backoff_base_seconds``
      - integer
      - ``5``

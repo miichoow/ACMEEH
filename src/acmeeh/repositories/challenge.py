@@ -130,20 +130,21 @@ class ChallengeRepository(BaseRepository[Challenge]):
         )
 
     def find_retryable(self, now: datetime, *, conn=None) -> list[Challenge]:
-        """Return pending challenges eligible for retry by the background worker.
+        """Return challenges awaiting a retry whose backoff window has elapsed.
 
-        Selects challenges that are PENDING with retry_count >= 1 and whose
-        backoff window has elapsed (next_retry_at IS NULL or <= now).
+        A challenge the server is retrying stays ``processing`` with no lock
+        (RFC 8555 §8.2).  ``pending`` rows with ``retry_count >= 1`` are the
+        representation used by earlier versions and are still picked up.
         """
         db = conn or Database.get_instance()
         rows = db.fetch_all(
             "SELECT * FROM challenges "
-            "WHERE status = %s "
-            "  AND retry_count >= 1 "
+            "WHERE ((status = %s AND locked_by IS NULL) "
+            "       OR (status = %s AND retry_count >= 1)) "
             "  AND (next_retry_at IS NULL OR next_retry_at <= %s) "
             "ORDER BY updated_at "
             "LIMIT 100",
-            (ChallengeStatus.PENDING.value, now),
+            (ChallengeStatus.PROCESSING.value, ChallengeStatus.PENDING.value, now),
             as_dict=True,
         )
         return [self._row_to_entity(r) for r in rows]
@@ -153,10 +154,11 @@ class ChallengeRepository(BaseRepository[Challenge]):
         challenge_id: UUID,
         worker_id: str,
     ) -> Challenge | None:
-        """Atomically claim a pending challenge for processing.
+        """Atomically claim a challenge for a validation attempt.
 
         Sets status to 'processing' and records the worker lock only if
-        the challenge is currently 'pending' and not already locked.
+        the challenge is not locked and either 'pending' (first attempt) or
+        'processing' (waiting for a retry, RFC 8555 §8.2).
 
         Returns the claimed challenge, or None if the CAS guard failed.
         """
@@ -165,7 +167,7 @@ class ChallengeRepository(BaseRepository[Challenge]):
             "UPDATE challenges "
             "SET status = %s, locked_by = %s, locked_at = now() "
             "WHERE id = %s "
-            "  AND status = %s "
+            "  AND status IN (%s, %s) "
             "  AND locked_by IS NULL "
             "RETURNING *",
             (
@@ -173,6 +175,7 @@ class ChallengeRepository(BaseRepository[Challenge]):
                 worker_id,
                 challenge_id,
                 ChallengeStatus.PENDING.value,
+                ChallengeStatus.PROCESSING.value,
             ),
             as_dict=True,
         )
@@ -205,7 +208,7 @@ class ChallengeRepository(BaseRepository[Challenge]):
         if success:
             row = db.fetch_one(
                 "UPDATE challenges "
-                "SET status = %s, validated_at = now(), "
+                "SET status = %s, validated_at = now(), error = NULL, "
                 "    locked_by = NULL, locked_at = NULL "
                 "WHERE id = %s "
                 "  AND status = %s "
@@ -244,19 +247,19 @@ class ChallengeRepository(BaseRepository[Challenge]):
     def release_stale_locks(self, stale_threshold: datetime, *, conn=None) -> int:
         """Release locks on challenges stuck in 'processing' state.
 
-        Resets challenges locked before *stale_threshold* back to
-        'pending' so they can be retried.
+        Unlocks challenges locked before *stale_threshold* so they can be
+        retried.  They stay 'processing': the client already answered them
+        (RFC 8555 §8.2).
 
         Returns the number of released challenges.
         """
         db = conn or Database.get_instance()
         count = db.execute(
             "UPDATE challenges "
-            "SET status = %s, retry_count = retry_count + 1, locked_by = NULL, locked_at = NULL "
+            "SET retry_count = retry_count + 1, locked_by = NULL, locked_at = NULL "
             "WHERE status = %s "
             "  AND locked_at < %s",
             (
-                ChallengeStatus.PENDING.value,
                 ChallengeStatus.PROCESSING.value,
                 stale_threshold,
             ),
@@ -286,7 +289,7 @@ class ChallengeRepository(BaseRepository[Challenge]):
         return result is True
 
     def drain_processing(self) -> int:
-        """Release this process's in-flight challenges back to PENDING.
+        """Release this process's in-flight challenges for another attempt.
 
         Called during graceful shutdown to avoid partial state visible to
         clients.  Only challenges claimed through this repository instance
@@ -304,9 +307,9 @@ class ChallengeRepository(BaseRepository[Challenge]):
         db = Database.get_instance()
         result = db.execute(
             "UPDATE challenges "
-            "SET status = %s, retry_count = retry_count + 1, locked_by = NULL, locked_at = NULL "
+            "SET retry_count = retry_count + 1, locked_by = NULL, locked_at = NULL "
             "WHERE status = %s AND locked_by = ANY(%s)",
-            (ChallengeStatus.PENDING.value, ChallengeStatus.PROCESSING.value, worker_ids),
+            (ChallengeStatus.PROCESSING.value, worker_ids),
         )
         with self._claimed_here_lock:
             self._claimed_here.difference_update(worker_ids)
@@ -317,59 +320,45 @@ class ChallengeRepository(BaseRepository[Challenge]):
         challenge_id: UUID,
         worker_id: str,
         backoff_seconds: int = 0,
+        error: dict | None = None,
     ) -> Challenge | None:
-        """Reset a processing challenge back to pending for retry.
+        """Schedule another validation attempt for a challenge held by *worker_id*.
 
-        Increments retry_count, sets next_retry_at for exponential
-        backoff, and clears the lock.  Only succeeds if the challenge
-        is currently held by *worker_id*.
+        RFC 8555 §8.2: while the server retries, the challenge stays
+        'processing' and its ``error`` describes the last failed attempt.
+        Increments retry_count, sets next_retry_at for exponential backoff
+        and clears the lock.
 
         Parameters
         ----------
         backoff_seconds:
             Seconds to wait before the next retry attempt.  When > 0,
             ``next_retry_at`` is set to ``now() + interval``.
+        error:
+            Problem document of the failed attempt.
 
         """
         db = Database.get_instance()
-        if backoff_seconds > 0:
-            row = db.fetch_one(
-                "UPDATE challenges "
-                "SET status = %s, "
-                "    retry_count = retry_count + 1, "
-                "    next_retry_at = now() + make_interval(secs => %s), "
-                "    locked_by = NULL, locked_at = NULL "
-                "WHERE id = %s "
-                "  AND status = %s "
-                "  AND locked_by = %s "
-                "RETURNING *",
-                (
-                    ChallengeStatus.PENDING.value,
-                    backoff_seconds,
-                    challenge_id,
-                    ChallengeStatus.PROCESSING.value,
-                    worker_id,
-                ),
-                as_dict=True,
-            )
-        else:
-            row = db.fetch_one(
-                "UPDATE challenges "
-                "SET status = %s, "
-                "    retry_count = retry_count + 1, "
-                "    next_retry_at = NULL, "
-                "    locked_by = NULL, locked_at = NULL "
-                "WHERE id = %s "
-                "  AND status = %s "
-                "  AND locked_by = %s "
-                "RETURNING *",
-                (
-                    ChallengeStatus.PENDING.value,
-                    challenge_id,
-                    ChallengeStatus.PROCESSING.value,
-                    worker_id,
-                ),
-                as_dict=True,
-            )
+        row = db.fetch_one(
+            "UPDATE challenges "
+            "SET retry_count = retry_count + 1, "
+            "    error = %s, "
+            "    next_retry_at = CASE WHEN %s > 0 "
+            "        THEN now() + make_interval(secs => %s) ELSE NULL END, "
+            "    locked_by = NULL, locked_at = NULL "
+            "WHERE id = %s "
+            "  AND status = %s "
+            "  AND locked_by = %s "
+            "RETURNING *",
+            (
+                Jsonb(error) if error is not None else None,
+                backoff_seconds,
+                backoff_seconds,
+                challenge_id,
+                ChallengeStatus.PROCESSING.value,
+                worker_id,
+            ),
+            as_dict=True,
+        )
         self._forget_claim(worker_id)
         return self._row_to_entity(row) if row else None

@@ -476,6 +476,7 @@ class TestHandleChallengeErrorEdgeCases:
             challenge.id,
             ANY,
             backoff_seconds=80,
+            error=ANY,
         )
 
     def test_retry_backoff_capped_at_max(
@@ -521,6 +522,7 @@ class TestHandleChallengeErrorEdgeCases:
             challenge.id,
             ANY,
             backoff_seconds=300,
+            error=ANY,
         )
 
     def test_retry_returns_none_falls_back_to_original(
@@ -656,6 +658,7 @@ class TestHandleChallengeErrorEdgeCases:
             challenge.id,
             ANY,
             backoff_seconds=5,
+            error=ANY,
         )
 
 

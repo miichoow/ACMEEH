@@ -348,6 +348,11 @@ Challenge
 
 Respond to a challenge to begin validation. Send an empty JSON object ``{}`` to trigger validation.
 
+While the server validates, and while it waits to retry after a failed attempt, the challenge
+stays ``processing`` (RFC 8555 §8.2). During retries its ``error`` field describes the last
+failed attempt and the ``Retry-After`` header gives the time until the next one. The challenge
+becomes ``invalid`` only once the server gives up.
+
 **Payload:** ``{}``
 
 **Response:**

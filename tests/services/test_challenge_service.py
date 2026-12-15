@@ -591,7 +591,7 @@ class TestInitiateValidationSyncRetry:
         retried = _make_challenge(
             challenge_id=challenge.id,
             authz_id=authz_id,
-            status=ChallengeStatus.PENDING,
+            status=ChallengeStatus.PROCESSING,
             retry_count=1,
         )
         challenge_repo.retry_challenge.return_value = retried
@@ -599,12 +599,17 @@ class TestInitiateValidationSyncRetry:
         result = service.initiate_validation(challenge.id, account_id, jwk)
         assert result is retried
 
-        # Verify retry was called with correct backoff
+        # Verify retry was called with correct backoff and the attempt's error
+        # (RFC 8555 §8.2: the challenge stays "processing" and reports the last error)
         challenge_repo.retry_challenge.assert_called_once_with(
             challenge.id,
             unittest_any(),
             backoff_seconds=5,
+            error=unittest_any(),
         )
+        error = challenge_repo.retry_challenge.call_args.kwargs["error"]
+        assert error["type"].startswith("urn:ietf:params:acme:error:")
+        assert error["detail"]
 
         # Verify hook dispatched
         hook_registry.dispatch.assert_any_call(
@@ -1091,7 +1096,7 @@ class TestProcessPending:
         retried = _make_challenge(
             challenge_id=challenge.id,
             authz_id=authz_id,
-            status=ChallengeStatus.PENDING,
+            status=ChallengeStatus.PROCESSING,
             retry_count=2,
         )
         challenge_repo.retry_challenge.return_value = retried
@@ -1103,6 +1108,7 @@ class TestProcessPending:
             challenge.id,
             "worker-1",
             backoff_seconds=10,
+            error=unittest_any(),
         )
 
     def test_terminal_failure_invalidates(

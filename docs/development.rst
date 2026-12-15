@@ -312,7 +312,8 @@ ChallengeStatus
 ^^^^^^^^^^^^^^^
 
 - ``pending`` --- Waiting for client to respond
-- ``processing`` --- Validation in progress
+- ``processing`` --- Validation in progress, including while waiting for a retry after a failed
+  attempt (``error`` then holds the last failure)
 - ``valid`` --- Validation succeeded
 - ``invalid`` --- Validation failed
 

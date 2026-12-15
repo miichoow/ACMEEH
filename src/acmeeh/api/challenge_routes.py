@@ -7,6 +7,8 @@ The client sends ``{}`` as the payload to signal readiness.
 from __future__ import annotations
 
 import logging
+import math
+from datetime import UTC, datetime
 
 from flask import Blueprint, current_app, g, jsonify
 
@@ -17,6 +19,26 @@ from acmeeh.app.context import get_container
 log = logging.getLogger(__name__)
 
 challenge_bp = Blueprint("challenge", __name__)
+
+
+def _add_retry_after(response, challenge) -> None:
+    """RFC 8555 §8.2: tell the client when to poll a challenge still being validated.
+
+    While the server waits before its next attempt, that is the time left until it;
+    otherwise the configured polling interval.
+    """
+    from acmeeh.core.types import ChallengeStatus  # noqa: PLC0415
+
+    if challenge.status != ChallengeStatus.PROCESSING:
+        return
+    settings = current_app.config.get("ACMEEH_SETTINGS")
+    retry_after = settings.challenges.retry_after_seconds if settings else 3
+    next_retry = getattr(challenge, "next_retry_at", None)
+    if isinstance(next_retry, datetime):
+        remaining = (next_retry - datetime.now(UTC)).total_seconds()
+        if remaining > 0:
+            retry_after = max(1, math.ceil(remaining))
+    response.headers["Retry-After"] = str(retry_after)
 
 
 @challenge_bp.route(
@@ -50,6 +72,7 @@ def trigger_challenge(challenge_id):
         response.headers["Link"] = (
             f'<{container.urls.authorization_url(challenge.authorization_id)}>;rel="up"'
         )
+        _add_retry_after(response, challenge)
         return response
 
     # Trigger validation (payload should be {})
@@ -72,12 +95,7 @@ def trigger_challenge(challenge_id):
         f'<{container.urls.authorization_url(challenge.authorization_id)}>;rel="up"'
     )
 
-    # RFC 8555 §7.5.1: include Retry-After when challenge is still processing
-    from acmeeh.core.types import ChallengeStatus
-
-    if challenge.status == ChallengeStatus.PROCESSING:
-        settings = current_app.config.get("ACMEEH_SETTINGS")
-        retry_after = settings.challenges.retry_after_seconds if settings else 3
-        response.headers["Retry-After"] = str(retry_after)
+    # RFC 8555 §7.5.1 / §8.2: include Retry-After while the challenge is processing
+    _add_retry_after(response, challenge)
 
     return response

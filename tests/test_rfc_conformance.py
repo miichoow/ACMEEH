@@ -33,6 +33,7 @@ from flask import Flask
 
 from acmeeh.app.errors import (
     CONNECTION,
+    DNS,
     INVALID_PROFILE,
     MALFORMED,
     ORDER_NOT_READY,
@@ -968,3 +969,49 @@ def test_orders_next_page_signed_without_query_string_refused():
     assert resp.status_code == 400
     assert resp.get_json()["type"] == MALFORMED
     c.order_service.list_orders_paginated.assert_not_called()
+
+
+# --- RFC 8555 §8.2: retry state of a challenge ------------------------------
+
+
+def test_challenge_being_retried_reports_error_and_retry_after():
+    c = make_container()
+    ch = mock_challenge()
+    ch.status = ChallengeStatus.PROCESSING
+    ch.error = {"type": "urn:ietf:params:acme:error:dns", "detail": "NXDOMAIN"}
+    ch.next_retry_at = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=40)
+    c.challenge_service.get_challenge.return_value = ch
+    resp = post(make_app(c), f"/chall/{ch.id}", "")
+    body = resp.get_json()
+    assert body["status"] == "processing"
+    assert body["error"]["detail"] == "NXDOMAIN"
+    assert 39 <= int(resp.headers["Retry-After"]) <= 40
+
+
+def test_retryable_failure_keeps_challenge_processing_with_error():
+    from acmeeh.challenge.base import ChallengeError
+    from acmeeh.services.challenge import ChallengeService
+
+    challenges, authzs = MagicMock(), MagicMock()
+    ch = mock_challenge()
+    ch.retry_count = 0
+    authz = MagicMock(account_id=ACCT_ID, expires=None, wildcard=False)
+    authz.identifier_type.value = "dns"
+    authz.identifier_value = "example.com"
+    challenges.find_by_id.return_value = ch
+    challenges.claim_for_processing.return_value = ch
+    authzs.find_by_id.return_value = authz
+    validator = MagicMock(auto_validate=True, max_retries=3, requires_context=False)
+    validator.validate.side_effect = ChallengeError("NXDOMAIN", retryable=True, error_type=DNS)
+    registry = MagicMock()
+    registry.get_validator_or_none.return_value = validator
+    settings = MagicMock(backoff_base_seconds=5, backoff_max_seconds=300)
+    settings.background_worker.enabled = True
+    svc = ChallengeService(challenges, authzs, MagicMock(), registry, challenge_settings=settings)
+
+    svc.initiate_validation(ch.id, ACCT_ID, jwk_of(ACCT_KEY))
+
+    kwargs = challenges.retry_challenge.call_args.kwargs
+    assert kwargs["error"] == {"type": DNS, "detail": "NXDOMAIN"}
+    challenges.complete_validation.assert_not_called()
+    authzs.transition_status.assert_not_called()  # authorization stays pending
