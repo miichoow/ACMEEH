@@ -157,8 +157,12 @@ def require_jws(
 
             # 4. Reconstruct request URL (proxy-safe)
             # Use external_url + path (never trust request.url directly)
+            # RFC 8555 §6.4: "url" is the exact URL the client POSTs to, query string
+            # included (e.g. the rel="next" page of an orders list).
             base_path = settings.api.base_path.rstrip("/")
             request_url = settings.server.external_url + base_path + request.path
+            if request.query_string:
+                request_url += "?" + request.query_string.decode("latin-1")
 
             # A revocation signed with the certificate's own key (RFC 8555 s7.6) is not
             # an account: the key policy for account keys (allowed JWS algorithms and

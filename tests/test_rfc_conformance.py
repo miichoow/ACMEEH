@@ -947,3 +947,24 @@ def test_upstream_backends_do_not_claim_exact_validity():
     assert not AcmeProxyBackend.supports_validity_window
     assert InternalCABackend.supports_validity_window
     assert HsmCABackend.supports_validity_window
+
+
+# --- RFC 8555 §6.4 / §7.1.2.1: the rel="next" orders page is reachable -------
+
+
+def test_orders_next_page_signed_with_its_query_string():
+    c = make_container()
+    c.order_service.list_orders_paginated.return_value = ([], None)
+    cursor = uuid4()
+    resp = post(make_app(c), f"/acct/{ACCT_ID}/orders?cursor={cursor}", "")
+    assert resp.status_code == 200, resp.get_json()
+    assert c.order_service.list_orders_paginated.call_args.kwargs["cursor"] == cursor
+
+
+def test_orders_next_page_signed_without_query_string_refused():
+    c = make_container()
+    path = f"/acct/{ACCT_ID}/orders"
+    resp = post(make_app(c), f"{path}?cursor={uuid4()}", "", extra_prot={"url": BASE + path})
+    assert resp.status_code == 400
+    assert resp.get_json()["type"] == MALFORMED
+    c.order_service.list_orders_paginated.assert_not_called()
