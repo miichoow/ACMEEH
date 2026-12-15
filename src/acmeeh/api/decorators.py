@@ -53,6 +53,10 @@ _NONCE_SKIP_PREFIXES = (
     "metrics.",
 )
 
+# newNonce (RFC 8555 §7.2): a response without a nonce is useless to the client.
+_NEW_NONCE_ENDPOINTS = frozenset({"nonce.head_new_nonce", "nonce.get_new_nonce"})
+_NONCE_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
+
 # Retry-After hint for maintenance-mode 503s.  Kept short enough that a
 # client holding a cached nonce can retry within the nonce TTL; long
 # enough that a brief maintenance window completes between retries.
@@ -85,15 +89,25 @@ def add_acme_headers(response):
     # RFC 8555 §6.5 requires Replay-Nonce on badNonce errors and
     # recommends it on other error responses so clients can retry
     # without an extra round-trip to HEAD /new-nonce.
+    nonce = None
     try:
         nonce = container.nonce_service.create_if_healthy()
-        if nonce is not None:
-            response.headers["Replay-Nonce"] = nonce
     except Exception:
         log.exception("Failed to generate replay nonce")
         from acmeeh.db.init import log_pool_stats  # noqa: PLC0415
 
         log_pool_stats(container.db, "replay_nonce")
+    if nonce is not None:
+        response.headers["Replay-Nonce"] = nonce
+    elif endpoint in _NEW_NONCE_ENDPOINTS or _is_bad_nonce_problem(response):
+        # RFC 8555 §7.2 / §6.5: newNonce and badNonce responses MUST carry a fresh
+        # nonce.  None can be minted right now: ask the client to retry later.
+        response = AcmeProblem(
+            SERVER_INTERNAL,
+            "No replay nonce can be issued right now. Please retry.",
+            status=503,
+            headers={"Retry-After": str(_NONCE_UNAVAILABLE_RETRY_AFTER_SECONDS)},
+        ).to_response()
 
     # Directory link.  RFC 8555 §7.1 / §7.5.1 / §7.1.2.1: routes set their own
     # Link relations (rel="up", rel="next", rel="alternate"); append the index
@@ -107,6 +121,14 @@ def add_acme_headers(response):
     response.headers["Cache-Control"] = "no-store"
 
     return response
+
+
+def _is_bad_nonce_problem(response) -> bool:
+    """Whether *response* is a ``badNonce`` problem document."""
+    if response.status_code != 400 or response.mimetype != "application/problem+json":  # noqa: PLR2004
+        return False
+    body = response.get_json(silent=True)
+    return isinstance(body, dict) and body.get("type") == BAD_NONCE
 
 
 def require_jws(

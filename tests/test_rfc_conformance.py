@@ -1125,3 +1125,51 @@ def test_orders_list_query_excludes_invalid_orders():
             sql, params = db.fetch_all.call_args.args
             assert "status <> %s" in sql
             assert OrderStatus.INVALID.value in params
+
+
+# --- RFC 8555 §7.2 / §6.5: never a newNonce or badNonce without a nonce ------
+
+
+def _nonce_app(container):
+    from acmeeh.api.nonce import nonce_bp
+
+    app = make_app(container)
+    app.register_blueprint(nonce_bp, url_prefix="/new-nonce")
+    return app
+
+
+@pytest.mark.parametrize("method", ["HEAD", "GET"])
+def test_new_nonce_without_nonce_is_503(method):
+    c = make_container()
+    c.nonce_service.create_if_healthy.return_value = None
+    resp = _nonce_app(c).test_client().open("/new-nonce", method=method)
+    assert resp.status_code == 503
+    assert resp.headers["Retry-After"]
+    assert resp.headers["Cache-Control"] == "no-store"
+    assert "Replay-Nonce" not in resp.headers
+
+
+def test_new_nonce_with_nonce_unchanged():
+    c = make_container()
+    resp = _nonce_app(c).test_client().head("/new-nonce")
+    assert resp.status_code == 200
+    assert resp.headers["Replay-Nonce"] == "fresh-nonce"
+
+
+def test_bad_nonce_without_fresh_nonce_becomes_503():
+    c = make_container()
+    c.nonce_service.consume.return_value = False
+    c.nonce_service.create_if_healthy.return_value = None
+    resp = post(make_app(c), f"/acct/{ACCT_ID}", "")
+    assert resp.status_code == 503
+    assert resp.get_json()["type"].endswith(":serverInternal")
+    assert resp.headers["Retry-After"]
+
+
+def test_bad_nonce_with_fresh_nonce_unchanged():
+    c = make_container()
+    c.nonce_service.consume.return_value = False
+    resp = post(make_app(c), f"/acct/{ACCT_ID}", "")
+    assert resp.status_code == 400
+    assert resp.get_json()["type"].endswith(":badNonce")
+    assert resp.headers["Replay-Nonce"] == "fresh-nonce"
