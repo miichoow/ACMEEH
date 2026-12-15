@@ -1248,3 +1248,21 @@ def test_order_quota_exceeded_has_retry_after():
         svc._check_account_quota(ACCT_ID)
     assert ei.value.status == 429
     assert int(ei.value.extra_headers["Retry-After"]) > 0
+
+
+# --- RFC 8555 §7.3 / §6.7: invalidContact vs unsupportedContact --------------
+
+
+@pytest.mark.parametrize(
+    ("uri", "suffix"),
+    [
+        ("mailto:not-an-address", ":invalidContact"),
+        ("MAILTO:a@b", ":invalidContact"),
+        ("tel:+352123", ":unsupportedContact"),
+        ("https://example.com", ":unsupportedContact"),
+    ],
+)
+def test_contact_error_types(uri, suffix):
+    with pytest.raises(AcmeProblem) as ei:
+        _account_service()._validate_and_build_contacts([uri], None)
+    assert ei.value.error_type.endswith(suffix)

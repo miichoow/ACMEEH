@@ -655,6 +655,14 @@ class AccountService:
             seen.add(uri)
             match = _MAILTO_RE.fullmatch(uri)
             if match is None:
+                # RFC 8555 §7.3 / §6.7: a scheme the server does not support is
+                # unsupportedContact; a mailto: URI that is not a valid address is
+                # invalidContact.
+                if uri[: len(_MAILTO_PREFIX)].lower() == _MAILTO_PREFIX:
+                    raise AcmeProblem(
+                        INVALID_CONTACT,
+                        f"Contact URI is not a valid mailto: address (got '{uri}')",
+                    )
                 raise AcmeProblem(
                     UNSUPPORTED_CONTACT,
                     f"Contact URI must be a mailto: URI (got '{uri}')",
