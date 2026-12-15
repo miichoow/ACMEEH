@@ -74,23 +74,54 @@ _CLIENT_SIGNING_ERROR = (
 )
 
 
-def parse_revocation_reason(reason: Any) -> RevocationReason | None:  # noqa: ANN401
+#: Reasons a certificate holder may give in an ACME ``revokeCert`` request (RFC 8555
+#: §7.6 lets the server refuse the others with ``badRevocationReason``).  CA and
+#: attribute-authority compromise are the CA's own findings, a hold is never released by
+#: this server and removeFromCRL only exists in delta CRLs (RFC 5280 §5.3.1).
+SUBSCRIBER_REVOCATION_REASONS: frozenset[RevocationReason] = frozenset(
+    {
+        RevocationReason.UNSPECIFIED,
+        RevocationReason.KEY_COMPROMISE,
+        RevocationReason.AFFILIATION_CHANGED,
+        RevocationReason.SUPERSEDED,
+        RevocationReason.CESSATION_OF_OPERATION,
+        RevocationReason.PRIVILEGE_WITHDRAWN,
+    }
+)
+
+#: Reasons an administrator may use: every RFC 5280 reason except certificateHold (a
+#: revocation here is permanent, nothing releases a hold) and removeFromCRL (delta CRLs only).
+ADMIN_REVOCATION_REASONS: frozenset[RevocationReason] = frozenset(RevocationReason) - {
+    RevocationReason.CERTIFICATE_HOLD,
+    RevocationReason.REMOVE_FROM_CRL,
+}
+
+
+def parse_revocation_reason(
+    reason: Any,  # noqa: ANN401
+    allowed: frozenset[RevocationReason] = SUBSCRIBER_REVOCATION_REASONS,
+) -> RevocationReason | None:
     """Map a request's ``reason`` to a :class:`RevocationReason` (``None`` when absent).
 
     Only a JSON integer is accepted: ``true`` and ``1.0`` would otherwise compare equal to 1
-    and silently become keyCompromise.
+    and silently become keyCompromise.  A code outside *allowed* is a
+    ``badRevocationReason`` (RFC 8555 §7.6).
     """
     if reason is None:
         return None
     if isinstance(reason, bool) or not isinstance(reason, int):
         raise AcmeProblem(BAD_REVOCATION_REASON, "The revocation reason must be an integer code")
     try:
-        return RevocationReason(reason)
+        parsed = RevocationReason(reason)
     except ValueError:
+        parsed = None
+    if parsed is None or parsed not in allowed:
+        codes = ", ".join(str(int(r)) for r in sorted(allowed))
         raise AcmeProblem(
             BAD_REVOCATION_REASON,
-            f"Invalid revocation reason code: {reason}. Must be 0-6, 8-10.",
-        ) from None
+            f"Revocation reason code {reason} is not accepted; allowed codes: {codes}",
+        )
+    return parsed
 
 
 class CertificateService:
@@ -1000,7 +1031,7 @@ class CertificateService:
             or the upstream CA refuses the revocation.
 
         """
-        rev_reason = parse_revocation_reason(reason)
+        rev_reason = parse_revocation_reason(reason, ADMIN_REVOCATION_REASONS)
         if cert_record.revoked_at is not None:
             raise AcmeProblem(
                 ALREADY_REVOKED,

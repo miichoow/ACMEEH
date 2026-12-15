@@ -1794,6 +1794,11 @@ The ``reason`` field uses RFC 5280 revocation reason codes:
      - cessationOfOperation
    * - 9
      - privilegeWithdrawn
+   * - 10
+     - aACompromise
+
+``6`` (certificateHold) and ``8`` (removeFromCRL) are refused: a revocation is permanent here
+and removeFromCRL only exists in delta CRLs (RFC 5280 §5.3.1).
 
 **Response 200 (dry_run=true):**
 

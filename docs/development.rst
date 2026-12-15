@@ -347,10 +347,10 @@ RevocationReason (RFC 5280 \u00a75.3.1)
      - Subject no longer operates
    * - 6
      - ``certificateHold``
-     - Certificate temporarily suspended
+     - Certificate temporarily suspended (refused: nothing releases a hold)
    * - 8
      - ``removeFromCRL``
-     - Remove from CRL (delta CRL)
+     - Remove from CRL (delta CRLs only; refused, never written to the CRL)
    * - 9
      - ``privilegeWithdrawn``
      - Privilege for certificate withdrawn

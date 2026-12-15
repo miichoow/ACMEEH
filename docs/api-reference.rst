@@ -472,6 +472,11 @@ Revoke a certificate. Can be authenticated by the account key or the certificate
    }
 
 Reason codes follow `RFC 5280 Section 5.3.1 <https://www.rfc-editor.org/rfc/rfc5280#section-5.3.1>`_.
+A certificate holder may use ``0`` (unspecified), ``1`` (keyCompromise), ``3``
+(affiliationChanged), ``4`` (superseded), ``5`` (cessationOfOperation) and ``9``
+(privilegeWithdrawn). Any other code is refused with ``badRevocationReason`` (RFC 8555 §7.6):
+CA and attribute-authority compromise are the CA's own findings, a ``certificateHold`` is
+never released by this server and ``removeFromCRL`` only exists in delta CRLs.
 
 Key Change
 ----------

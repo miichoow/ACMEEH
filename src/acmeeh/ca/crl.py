@@ -44,7 +44,8 @@ _REASON_FLAGS: dict[RevocationReason | None, ReasonFlags] = {
     RevocationReason.SUPERSEDED: ReasonFlags.superseded,
     RevocationReason.CESSATION_OF_OPERATION: ReasonFlags.cessation_of_operation,
     RevocationReason.CERTIFICATE_HOLD: ReasonFlags.certificate_hold,
-    RevocationReason.REMOVE_FROM_CRL: ReasonFlags.remove_from_crl,
+    # REMOVE_FROM_CRL is deliberately absent: RFC 5280 §5.3.1 restricts it to delta CRLs.
+    # Certificates recorded with it before it was refused are listed without a reason.
     RevocationReason.PRIVILEGE_WITHDRAWN: ReasonFlags.privilege_withdrawn,
     RevocationReason.AA_COMPROMISE: ReasonFlags.aa_compromise,
 }

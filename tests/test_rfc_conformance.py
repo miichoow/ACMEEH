@@ -1037,3 +1037,74 @@ def test_ip_identifier_is_stored_canonical(raw, canonical):
     assert ident.value == canonical
     # ...which is what the CSR's iPAddress SAN reads as
     assert str(ipaddress.ip_address(canonical)) == canonical
+
+
+# --- RFC 5280 §5.3.1 / RFC 8555 §7.6: revocation reasons ---------------------
+
+
+@pytest.mark.parametrize("code", [2, 6, 7, 8, 10, 11])
+def test_subscriber_cannot_use_ca_hold_or_delta_reasons(code):
+    from acmeeh.app.errors import BAD_REVOCATION_REASON
+    from acmeeh.services.certificate import parse_revocation_reason
+
+    with pytest.raises(AcmeProblem) as ei:
+        parse_revocation_reason(code)
+    assert ei.value.error_type == BAD_REVOCATION_REASON
+
+
+@pytest.mark.parametrize("code", [0, 1, 3, 4, 5, 9])
+def test_subscriber_revocation_reasons_accepted(code):
+    from acmeeh.services.certificate import parse_revocation_reason
+
+    assert int(parse_revocation_reason(code)) == code
+
+
+def test_admin_revocation_reasons_exclude_hold_and_remove_from_crl():
+    from acmeeh.core.types import RevocationReason
+    from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS, parse_revocation_reason
+
+    assert RevocationReason.CERTIFICATE_HOLD not in ADMIN_REVOCATION_REASONS
+    assert RevocationReason.REMOVE_FROM_CRL not in ADMIN_REVOCATION_REASONS
+    assert parse_revocation_reason(2, ADMIN_REVOCATION_REASONS) == RevocationReason.CA_COMPROMISE
+    with pytest.raises(AcmeProblem):
+        parse_revocation_reason(8, ADMIN_REVOCATION_REASONS)
+
+
+def test_full_crl_never_carries_remove_from_crl():
+    """A certificate recorded with reason 8 before it was refused stays listed, without reason."""
+    from acmeeh.ca.crl import CRLManager
+    from acmeeh.core.types import RevocationReason
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ca")])
+    now = dt.datetime.now(dt.UTC)
+    root = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    rows = []
+    for serial, reason in (
+        (0xA8, RevocationReason.REMOVE_FROM_CRL),
+        (0xA1, RevocationReason.KEY_COMPROMISE),
+    ):
+        row = MagicMock(serial_number=format(serial, "x"), revoked_at=now)
+        row.revocation_reason = reason
+        rows.append(row)
+    repo = MagicMock()
+    repo.find_revoked.return_value = rows
+    settings = MagicMock(next_update_seconds=86400, hash_algorithm="sha256")
+    crl = x509.load_der_x509_crl(CRLManager(root, key, repo, settings)._build())
+
+    legacy = crl.get_revoked_certificate_by_serial_number(0xA8)
+    assert legacy is not None
+    with pytest.raises(x509.ExtensionNotFound):
+        legacy.extensions.get_extension_for_class(x509.CRLReason)
+    kc = crl.get_revoked_certificate_by_serial_number(0xA1)
+    reason = kc.extensions.get_extension_for_class(x509.CRLReason).value.reason
+    assert reason == x509.ReasonFlags.key_compromise

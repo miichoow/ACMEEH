@@ -41,6 +41,7 @@ from acmeeh.app.errors import AcmeProblem
 from acmeeh.core.jws import contains_invalid_text
 from acmeeh.core.types import AdminRole, RevocationReason
 from acmeeh.logging import security_events
+from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1652,11 +1653,14 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             if isinstance(reason_code, bool) or not isinstance(reason_code, int):
                 raise ValueError(reason_code)  # noqa: TRY301
             rev_reason = RevocationReason(reason_code)
+            if rev_reason not in ADMIN_REVOCATION_REASONS:
+                raise ValueError(reason_code)  # noqa: TRY301
         except ValueError:
             msg = "about:blank"
+            codes = ", ".join(str(int(r)) for r in sorted(ADMIN_REVOCATION_REASONS))
             raise AcmeProblem(
                 msg,
-                f"Invalid revocation reason code: {reason_code}",
+                f"Invalid revocation reason code: {reason_code}; allowed codes: {codes}",
                 status=400,
             ) from None
 
