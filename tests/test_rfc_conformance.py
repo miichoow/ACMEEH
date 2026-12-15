@@ -1108,3 +1108,20 @@ def test_full_crl_never_carries_remove_from_crl():
     kc = crl.get_revoked_certificate_by_serial_number(0xA1)
     reason = kc.extensions.get_extension_for_class(x509.CRLReason).value.reason
     assert reason == x509.ReasonFlags.key_compromise
+
+
+# --- RFC 8555 §7.1.2.1: invalid orders are not listed -----------------------
+
+
+def test_orders_list_query_excludes_invalid_orders():
+    from acmeeh.repositories.order import OrderRepository
+
+    with patch("acmeeh.repositories.order.Database") as database:
+        db = database.get_instance.return_value
+        db.fetch_all.return_value = []
+        repo = OrderRepository(MagicMock())
+        for cursor in (None, uuid4()):
+            repo.find_by_account_paginated(ACCT_ID, cursor, 10)
+            sql, params = db.fetch_all.call_args.args
+            assert "status <> %s" in sql
+            assert OrderStatus.INVALID.value in params

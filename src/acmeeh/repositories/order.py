@@ -83,20 +83,25 @@ class OrderRepository(BaseRepository[Order]):
         Returns ``(orders, next_cursor)`` where *next_cursor* is the
         last order's ID (to pass as *cursor* for the next page) or
         ``None`` when there are no more results.
+
+        Invalid orders are left out (RFC 8555 §7.1.2.1: the orders list
+        "SHOULD NOT include orders that are invalid").
         """
         db = Database.get_instance()
         # Fetch limit+1 to detect whether there is a next page
         fetch_limit = limit + 1
+        invalid = OrderStatus.INVALID.value
         if cursor is not None:
             rows = db.fetch_all(
-                "SELECT * FROM orders WHERE account_id = %s AND id > %s ORDER BY id LIMIT %s",
-                (account_id, cursor, fetch_limit),
+                "SELECT * FROM orders WHERE account_id = %s AND status <> %s AND id > %s "
+                "ORDER BY id LIMIT %s",
+                (account_id, invalid, cursor, fetch_limit),
                 as_dict=True,
             )
         else:
             rows = db.fetch_all(
-                "SELECT * FROM orders WHERE account_id = %s ORDER BY id LIMIT %s",
-                (account_id, fetch_limit),
+                "SELECT * FROM orders WHERE account_id = %s AND status <> %s ORDER BY id LIMIT %s",
+                (account_id, invalid, fetch_limit),
                 as_dict=True,
             )
 
