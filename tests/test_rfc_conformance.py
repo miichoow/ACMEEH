@@ -1276,3 +1276,21 @@ def test_key_change_inner_with_kid_refused():
     assert resp.status_code == 400
     assert resp.get_json()["type"] == MALFORMED
     c.key_change_service.rollover.assert_not_called()
+
+
+# --- CRL distribution keeps its own caching headers, no nonce minted ---------
+
+
+def test_crl_endpoint_keeps_cache_headers_and_mints_no_nonce():
+    from acmeeh.api.crl import crl_bp
+
+    c = make_container()
+    c.crl_manager.get_crl.return_value = b"\x30\x00"
+    c.settings.crl.rebuild_interval_seconds = 3600
+    app = make_app(c)
+    app.register_blueprint(crl_bp, url_prefix="/crl")
+    resp = app.test_client().get("/crl")
+    assert resp.status_code == 200
+    assert resp.headers["Cache-Control"] == "public, max-age=3600"
+    assert "Replay-Nonce" not in resp.headers
+    c.nonce_service.create_if_healthy.assert_not_called()

@@ -51,6 +51,8 @@ _NONCE_SKIP_ENDPOINTS = frozenset(
 _NONCE_SKIP_PREFIXES = (
     "admin_api.",
     "metrics.",
+    # CRL distribution (RFC 5280): not an ACME exchange; it sets its own caching headers.
+    "crl.",
 )
 
 # newNonce (RFC 8555 §7.2): a response without a nonce is useless to the client.
