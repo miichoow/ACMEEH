@@ -1130,16 +1130,28 @@ def canonical_ip(value: str) -> str | None:
         return None
 
 
-def _parse_optional_datetime(value: str) -> datetime:
-    """Parse an RFC 3339 timestamp; naive values are taken as UTC."""
-    try:
-        parsed = datetime.fromisoformat(value)
-    except (ValueError, TypeError) as err:
+# RFC 3339 §5.6 date-time: full date, "T", full time with seconds and a mandatory offset.
+_RFC3339_DATETIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})",
+)
+
+
+def _parse_optional_datetime(value: Any) -> datetime:  # noqa: ANN401
+    """Parse an RFC 3339 date-time (RFC 8555 §7.4 ``notBefore`` / ``notAfter``).
+
+    A date alone, a missing offset or a space instead of ``T`` is refused.  The
+    value is truncated to whole seconds, the precision of X.509 validity dates.
+    """
+    if not isinstance(value, str) or not _RFC3339_DATETIME.fullmatch(value):
         raise AcmeProblem(
             MALFORMED,
-            f"Invalid datetime format: '{value}'",
-        ) from err
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+            f"Invalid date-time {value!r}: expected RFC 3339, e.g. '2027-01-31T12:00:00Z'",
+        )
+    try:
+        parsed = datetime.fromisoformat(value.upper())
+    except ValueError as err:
+        raise AcmeProblem(MALFORMED, f"Invalid date-time {value!r}") from err
+    return parsed.astimezone(UTC).replace(microsecond=0)
 
 
 _NOT_BEFORE_SKEW = timedelta(minutes=5)

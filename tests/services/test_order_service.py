@@ -537,7 +537,7 @@ class TestParseOptionalDatetime:
         assert dt.month == 1
 
     def test_invalid_format(self):
-        with pytest.raises(AcmeProblem, match="Invalid datetime"):
+        with pytest.raises(AcmeProblem, match="Invalid date-time"):
             _parse_optional_datetime("not-a-date")
 
 

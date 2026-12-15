@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -664,10 +664,30 @@ class TestRequestedValidityWindow:
         order, _ = self._create(not_after=self._iso(days=30))
         assert order.not_after is not None
 
-    def test_naive_timestamps_are_treated_as_utc(self):
-        naive = (datetime.now(UTC) + timedelta(days=30)).replace(tzinfo=None).isoformat()
-        order, _ = self._create(not_after=naive)
-        assert order.not_after.tzinfo is not None
+    def test_offset_is_normalised_to_utc_whole_seconds(self):
+        local = datetime.now(UTC).astimezone(timezone(timedelta(hours=2))) + timedelta(days=30)
+        order, _ = self._create(not_after=local.isoformat())
+        assert order.not_after.utcoffset() == timedelta(0)
+        assert order.not_after.microsecond == 0
+        assert order.not_after == local.replace(microsecond=0)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "2027-01-15",  # date only
+            "2027-01-15T10:00:00",  # no offset (naive)
+            "2027-01-15 10:00:00Z",  # space instead of "T"
+            "2027-01-15T10:00Z",  # no seconds
+            "20270115T100000Z",  # basic ISO 8601 format
+            12345,  # not a string
+        ],
+    )
+    def test_non_rfc3339_timestamps_are_rejected(self, value):
+        """RFC 8555 §7.4: notBefore / notAfter are RFC 3339 date-times."""
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._create(not_after=value)
+        assert exc_info.value.error_type == MALFORMED
+        assert "RFC 3339" in exc_info.value.detail
 
     def test_window_longer_than_the_maximum_is_rejected(self):
         svc = _make_service()
@@ -701,7 +721,7 @@ class TestRequestedValidityWindow:
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [
-            ({"not_after": "yesterday"}, "Invalid datetime"),
+            ({"not_after": "yesterday"}, "Invalid date-time"),
             ({"not_after": lambda: TestRequestedValidityWindow._iso(days=-1)}, "in the future"),
             ({"not_after": lambda: TestRequestedValidityWindow._iso(hours=2)}, "one day"),
             ({"not_before": lambda: TestRequestedValidityWindow._iso(days=2)}, "not supported"),
