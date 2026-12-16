@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -489,6 +490,32 @@ class TestCreateOrder:
         order, authz_ids = svc.create_order(uuid4(), [{"type": "dns", "value": "a.com"}])
         assert order is existing_order
         order_repo.create.assert_not_called()
+
+    @patch("acmeeh.services.order.security_events")
+    def test_dedup_skips_an_order_with_another_validity_window(self, mock_se):
+        """RFC 8555 §7.4: a requested notAfter is never answered with another order's window."""
+        from acmeeh.models.order import Order
+
+        existing_order = Order(
+            id=uuid4(),
+            account_id=uuid4(),
+            status="pending",
+            identifiers=(Identifier(type=IdentifierType.DNS, value="a.com"),),
+            identifiers_hash="h",
+        )
+        order_repo = MagicMock()
+        order_repo.find_pending_for_dedup.return_value = existing_order
+        order_repo.find_authorization_ids.return_value = []
+
+        svc = _make_service(order_repo=order_repo)
+        svc._validity_window_supported = True
+        not_after = (datetime.now(UTC) + timedelta(days=10)).replace(microsecond=0)
+        order, _ = svc.create_order(
+            uuid4(), [{"type": "dns", "value": "a.com"}], not_after=not_after.isoformat()
+        )
+        assert order is not existing_order
+        assert order.not_after == not_after
+        order_repo.create.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

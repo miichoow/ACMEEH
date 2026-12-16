@@ -464,8 +464,11 @@ class OrderService:
             account_id,
             id_hash,
         )
-        if existing is not None and existing.profile != profile:
-            # Same identifiers but another profile: a distinct request.
+        if existing is not None and (
+            existing.profile != profile or existing.not_before != nb or existing.not_after != na
+        ):
+            # Same identifiers but another profile or validity window: a distinct
+            # request.  RFC 8555 §7.4: the order must carry exactly what was asked.
             existing = None
         if existing is not None:
             log.debug("Dedup hit: reusing order %s for account %s", existing.id, account_id)
