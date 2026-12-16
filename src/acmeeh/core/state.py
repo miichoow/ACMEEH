@@ -56,6 +56,7 @@ AUTHORIZATION_TRANSITIONS: dict[AuthorizationStatus, frozenset[AuthorizationStat
     AuthorizationStatus.VALID: frozenset(
         {
             AuthorizationStatus.DEACTIVATED,
+            AuthorizationStatus.EXPIRED,
             AuthorizationStatus.REVOKED,
         }
     ),

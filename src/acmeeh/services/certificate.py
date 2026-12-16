@@ -43,6 +43,7 @@ from acmeeh.core.types import (
 from acmeeh.db.init import LOCK_SCOPE_CERTIFICATE_QUOTA
 from acmeeh.db.unit_of_work import UnitOfWork
 from acmeeh.logging import security_events
+from acmeeh.services.authorization import invalidate_order_if_authorization_lapsed
 from acmeeh.services.quota_lock import account_quota_guard
 from acmeeh.services.renewal_info import find_cert_by_cert_id
 
@@ -291,6 +292,7 @@ class CertificateService:
                     "Order has expired",
                     status=403,
                 )
+            self._require_valid_authorizations(order)
 
             # Transition to processing
             order = self._orders.transition_status(
@@ -969,6 +971,20 @@ class CertificateService:
             )
 
         self._execute_revocation(cert_record, rev_reason)
+
+    def _require_valid_authorizations(self, order: Order) -> None:
+        """Refuse to finalize an order holding an authorization that is no longer valid.
+
+        See :func:`invalidate_order_if_authorization_lapsed` (RFC 8555 s7.1.6).
+        """
+        if self._authorizations is None:
+            return
+        if invalidate_order_if_authorization_lapsed(order, self._authorizations, self._orders):
+            raise AcmeProblem(
+                ORDER_NOT_READY,
+                "Order has an authorization that is no longer valid",
+                status=403,
+            )
 
     def _account_authorized_for_cert(
         self,

@@ -44,6 +44,7 @@ from acmeeh.logging import security_events
 from acmeeh.models.authorization import Authorization
 from acmeeh.models.challenge import Challenge
 from acmeeh.models.order import Identifier, Order
+from acmeeh.services.authorization import invalidate_order_if_authorization_lapsed
 from acmeeh.services.quota_lock import account_quota_guard
 from acmeeh.services.renewal_info import find_cert_by_cert_id
 
@@ -768,6 +769,8 @@ class OrderService:
                 "Order does not belong to this account",
                 status=403,
             )
+        if invalidate_order_if_authorization_lapsed(order, self._authz, self._orders):
+            order = self._orders.find_by_id(order_id) or order
         authz_ids = self._orders.find_authorization_ids(order_id)
         return order, authz_ids
 

@@ -96,13 +96,16 @@ class AuthorizationRepository(BaseRepository[Authorization]):
         """Check if all authorizations for an order are valid using a single query.
 
         Returns True if the order has at least one authorization and all
-        of them have status 'valid'. More efficient than loading all rows.
+        of them have status 'valid' and have not expired (RFC 8555 s7.1.6).
+        More efficient than loading all rows.
         """
         db = Database.get_instance()
         row = db.fetch_one(
             "SELECT "
             "  COUNT(*) AS total, "
-            "  COUNT(*) FILTER (WHERE a.status = %s) AS valid_count "
+            "  COUNT(*) FILTER ("
+            "    WHERE a.status = %s AND (a.expires IS NULL OR a.expires > now())"
+            "  ) AS valid_count "
             "FROM authorizations a "
             "JOIN order_authorizations oa ON oa.authorization_id = a.id "
             "WHERE oa.order_id = %s",

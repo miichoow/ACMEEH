@@ -7,21 +7,80 @@ for orders.
 from __future__ import annotations
 
 import logging
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from acmeeh.app.errors import MALFORMED, UNAUTHORIZED, UNSUPPORTED_IDENTIFIER, AcmeProblem
+from acmeeh.core.state import log_transition
 from acmeeh.core.types import AuthorizationStatus, NotificationType, OrderStatus
 from acmeeh.models.authorization import Authorization
 from acmeeh.models.challenge import Challenge
 
 if TYPE_CHECKING:
+    from acmeeh.models.order import Order
     from acmeeh.repositories.authorization import AuthorizationRepository
     from acmeeh.repositories.challenge import ChallengeRepository
     from acmeeh.repositories.order import OrderRepository
 
 log = logging.getLogger(__name__)
+
+
+def invalidate_order_if_authorization_lapsed(
+    order: Order,
+    authz_repo: AuthorizationRepository,
+    order_repo: OrderRepository,
+) -> bool:
+    """Invalidate a pending or ready *order* one of whose authorizations is no longer valid.
+
+    RFC 8555 s7.1.6: a valid authorization becomes expired when its ``expires`` time passes,
+    and the order becomes invalid once one of its authorizations reaches a final state other
+    than valid.  A reused authorization can expire long before its order.  Valid
+    authorizations past their expiry are moved to ``expired`` on the way.  A pending
+    authorization only counts against a ready order.  Returns True when the order was
+    invalidated (or another request invalidated it first).
+    """
+    if order.status not in (OrderStatus.PENDING, OrderStatus.READY):
+        return False
+    now = datetime.now(UTC)
+    lapsed: list[tuple[Authorization, AuthorizationStatus]] = []
+    for authz in authz_repo.find_by_order(order.id):
+        if authz.status == AuthorizationStatus.VALID:
+            if authz.expires is not None and authz.expires <= now:
+                authz_repo.transition_status(
+                    authz.id,
+                    AuthorizationStatus.VALID,
+                    AuthorizationStatus.EXPIRED,
+                )
+                lapsed.append((authz, AuthorizationStatus.EXPIRED))
+        elif authz.status != AuthorizationStatus.PENDING or order.status == OrderStatus.READY:
+            lapsed.append((authz, authz.status))
+    if not lapsed:
+        return False
+    error = {
+        "type": UNAUTHORIZED,
+        "detail": "One or more authorizations of the order are no longer valid",
+        "subproblems": [
+            {
+                "type": UNAUTHORIZED,
+                "detail": f"Authorization is {status.value}",
+                "identifier": {
+                    "type": authz.identifier_type.value,
+                    "value": authz.identifier_value,
+                },
+            }
+            for authz, status in lapsed
+        ],
+    }
+    if order_repo.transition_status(order.id, order.status, OrderStatus.INVALID, error=error):
+        log_transition(
+            "order",
+            order.id,
+            order.status,
+            OrderStatus.INVALID,
+            reason="authorization no longer valid",
+        )
+    return True
 
 
 class AuthorizationService:
@@ -70,6 +129,7 @@ class AuthorizationService:
                 "Authorization does not belong to this account",
                 status=403,
             )
+        authz = self._expire_if_due(authz)
         challenges = self._challenges.find_by_authorization(authz_id)
         # Filter out challenge types that are no longer enabled so stale
         # challenges from previous configurations are not proposed to clients.
@@ -84,6 +144,24 @@ class AuthorizationService:
             len(challenges),
         )
         return authz, challenges
+
+    def _expire_if_due(self, authz: Authorization) -> Authorization:
+        """Move a valid authorization past its ``expires`` time to ``expired`` (RFC 8555 s7.1.6)."""
+        if (
+            authz.status != AuthorizationStatus.VALID
+            or authz.expires is None
+            or authz.expires > datetime.now(UTC)
+        ):
+            return authz
+        updated = self._authz.transition_status(
+            authz.id,
+            AuthorizationStatus.VALID,
+            AuthorizationStatus.EXPIRED,
+        )
+        if updated is not None:
+            log.info("Authorization %s expired", authz.id)
+            return updated
+        return self._authz.find_by_id(authz.id) or authz
 
     def check_order_ready(self, order_id: UUID) -> bool:
         """Check if all authorizations for an order are valid.
