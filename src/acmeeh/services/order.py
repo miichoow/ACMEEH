@@ -471,6 +471,11 @@ class OrderService:
             # Same identifiers but another profile or validity window: a distinct
             # request.  RFC 8555 §7.4: the order must carry exactly what was asked.
             existing = None
+        if existing is not None and invalidate_order_if_authorization_lapsed(
+            existing, self._authz, self._orders
+        ):
+            # RFC 8555 s7.1.6: an authorization of that order expired, so it is invalid now.
+            existing = None
         if existing is not None:
             log.debug("Dedup hit: reusing order %s for account %s", existing.id, account_id)
             authz_ids = self._orders.find_authorization_ids(

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from psycopg.types.json import Jsonb
 from pypgkit import BaseRepository, Database
 
-from acmeeh.core.types import IdentifierType, OrderStatus
+from acmeeh.core.types import AuthorizationStatus, IdentifierType, OrderStatus
 from acmeeh.models.order import Identifier, Order
 
 if TYPE_CHECKING:
@@ -311,6 +311,23 @@ class OrderRepository(BaseRepository[Order]):
             as_dict=True,
         )
         return [r["authorization_id"] for r in rows]
+
+    def find_actionable_with_lapsed_authorization(self, *, conn=None) -> list[Order]:
+        """Find pending/ready orders holding a valid authorization past its expiry."""
+        db = conn or Database.get_instance()
+        rows = db.fetch_all(
+            "SELECT DISTINCT o.* FROM orders o "
+            "JOIN order_authorizations oa ON oa.order_id = o.id "
+            "JOIN authorizations a ON a.id = oa.authorization_id "
+            "WHERE o.status IN (%s, %s) AND a.status = %s AND a.expires <= now()",
+            (
+                OrderStatus.PENDING.value,
+                OrderStatus.READY.value,
+                AuthorizationStatus.VALID.value,
+            ),
+            as_dict=True,
+        )
+        return [self._row_to_entity(r) for r in rows]
 
     def find_orders_by_authorization(self, authz_id: UUID) -> list[Order]:
         """Return orders linked to an authorization via the join table."""

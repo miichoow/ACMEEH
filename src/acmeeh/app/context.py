@@ -465,6 +465,7 @@ class Container:
             db=db,
             notifier=self.notification_service,
             metrics=self.metrics_collector,
+            authz_repo=self.authorizations,
         )
 
         # Expiration worker

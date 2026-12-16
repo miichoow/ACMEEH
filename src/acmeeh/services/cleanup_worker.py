@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from acmeeh.app.rate_limiter import DatabaseRateLimiter
     from acmeeh.config.settings import AcmeehSettings
+    from acmeeh.repositories.authorization import AuthorizationRepository
     from acmeeh.repositories.order import OrderRepository
     from acmeeh.services.nonce import NonceService
 
@@ -85,6 +86,7 @@ class CleanupWorker:
         db: Any = None,
         metrics: Any = None,
         notifier: Any = None,
+        authz_repo: AuthorizationRepository | None = None,
     ) -> None:
         """Initialise the cleanup worker and register applicable tasks."""
         self._tasks: list[_CleanupTask] = []
@@ -118,6 +120,15 @@ class CleanupWorker:
                     func=lambda conn: self._order_expiry(order_repo, conn),
                 )
             )
+            # Orders whose authorization expired (RFC 8555 s7.1.6)
+            if authz_repo is not None:
+                self._tasks.append(
+                    _CleanupTask(
+                        name="authorization_expiry",
+                        interval_seconds=settings.order.cleanup_interval_seconds,
+                        func=lambda conn: self._authorization_expiry(order_repo, authz_repo, conn),
+                    )
+                )
             # Stale PROCESSING order recovery
             self._tasks.append(
                 _CleanupTask(
@@ -357,6 +368,28 @@ class CleanupWorker:
                 "Order expiry: transitioned %d expired orders to invalid",
                 count,
             )
+
+    @staticmethod
+    def _authorization_expiry(
+        order_repo: OrderRepository,
+        authz_repo: AuthorizationRepository,
+        conn=None,
+    ) -> None:
+        """Expire lapsed valid authorizations and invalidate the orders holding them.
+
+        RFC 8555 s7.1.6.  Reads also do it lazily; this keeps orders nobody reads (and the
+        account orders list, which leaves invalid orders out) up to date.
+        """
+        from acmeeh.services.authorization import (  # noqa: PLC0415
+            invalidate_order_if_authorization_lapsed,
+        )
+
+        count = 0
+        for order in order_repo.find_actionable_with_lapsed_authorization(conn=conn):
+            if invalidate_order_if_authorization_lapsed(order, authz_repo, order_repo):
+                count += 1
+        if count:
+            log.info("Authorization expiry: invalidated %d orders", count)
 
     @staticmethod
     def _stale_processing_recovery(

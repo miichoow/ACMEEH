@@ -239,3 +239,98 @@ class TestOrderRead:
         result, _, _ = self._get(order, [_authz(expires_in=-timedelta(seconds=1))], False)
 
         assert result.status == OrderStatus.INVALID
+
+
+class TestDedup:
+    """newOrder does not hand back a pending/ready order whose authorization lapsed."""
+
+    @staticmethod
+    def _create(existing, authorizations):
+        from tests.services.test_order_service import _make_service
+
+        order_repo = MagicMock()
+        order_repo.find_pending_for_dedup.return_value = existing
+        authz_repo = MagicMock()
+        authz_repo.find_by_order.return_value = authorizations
+        authz_repo.find_reusable.return_value = None
+        svc = _make_service(order_repo=order_repo, authz_repo=authz_repo)
+        order, _ = svc._create_order_atomic(
+            account_id=existing.account_id,
+            parsed=list(existing.identifiers),
+            id_hash="h",
+            expires=datetime.now(UTC) + timedelta(days=7),
+            authz_expires=datetime.now(UTC) + timedelta(days=30),
+            nb=None,
+            na=None,
+            enabled_types=[],
+        )
+        return order, order_repo
+
+    def test_order_with_expired_authorization_is_not_reused(self):
+        existing = _order()
+        order, order_repo = self._create(existing, [_authz(expires_in=-timedelta(seconds=1))])
+
+        assert order.id != existing.id
+        order_repo.create.assert_called_once()
+        assert order_repo.transition_status.call_args.args == (
+            existing.id,
+            OrderStatus.READY,
+            OrderStatus.INVALID,
+        )
+
+    def test_order_with_valid_authorizations_is_reused(self):
+        existing = _order()
+        order, order_repo = self._create(existing, [_authz()])
+
+        assert order is existing
+        order_repo.create.assert_not_called()
+        order_repo.transition_status.assert_not_called()
+
+
+class TestCleanupSweep:
+    def test_task_is_registered_with_an_authorization_repo(self):
+        from acmeeh.services.cleanup_worker import CleanupWorker
+
+        settings = MagicMock()
+        settings.order.cleanup_interval_seconds = 60
+        with_authz = CleanupWorker(
+            order_repo=MagicMock(), settings=settings, authz_repo=MagicMock()
+        )
+        without = CleanupWorker(order_repo=MagicMock(), settings=settings)
+
+        assert "authorization_expiry" in [t.name for t in with_authz._tasks]
+        assert "authorization_expiry" not in [t.name for t in without._tasks]
+
+    def test_sweep_invalidates_orders_holding_a_lapsed_authorization(self):
+        from acmeeh.services.cleanup_worker import CleanupWorker
+
+        order = _order()
+        authz = _authz(expires_in=-timedelta(minutes=1))
+        order_repo = MagicMock()
+        order_repo.find_actionable_with_lapsed_authorization.return_value = [order]
+        authz_repo = MagicMock()
+        authz_repo.find_by_order.return_value = [authz]
+
+        CleanupWorker._authorization_expiry(order_repo, authz_repo)
+
+        authz_repo.transition_status.assert_called_once_with(
+            authz.id, AuthorizationStatus.VALID, AuthorizationStatus.EXPIRED
+        )
+        assert order_repo.transition_status.call_args.args == (
+            order.id,
+            OrderStatus.READY,
+            OrderStatus.INVALID,
+        )
+
+    @patch("acmeeh.repositories.order.Database")
+    def test_repository_query_selects_lapsed_valid_authorizations(self, mock_db):
+        from acmeeh.repositories.order import OrderRepository
+
+        db = mock_db.get_instance.return_value
+        db.fetch_all.return_value = []
+        repo = OrderRepository.__new__(OrderRepository)
+
+        assert repo.find_actionable_with_lapsed_authorization() == []
+        sql, params = db.fetch_all.call_args.args
+        assert "a.expires <= now()" in sql
+        assert params == ("pending", "ready", "valid")
