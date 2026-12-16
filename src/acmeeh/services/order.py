@@ -696,16 +696,27 @@ class OrderService:
                     "The order shares no identifier with the certificate it replaces",
                 )
 
-        # A certificate can only be replaced by one live order at a time,
-        # except for an idempotent retry of the very same request.
+        # RFC 9773 §5: a certificate already replaced by an order that is not
+        # invalid cannot be replaced again.  The only exception is an idempotent
+        # retry of the very same request while that order is still pending or
+        # ready, which deduplication answers with the order itself.
         active = self._orders.find_active_replacing(replacing_cert_id)
         if active is not None:
             wanted = {(i.type.value, i.value.lower()) for i in self._parse_identifiers(identifiers)}
             current = {(i.type.value, i.value.lower()) for i in active.identifiers}
-            if active.account_id != account_id or wanted != current:
+            nb = _parse_optional_datetime(not_before) if not_before is not None else None
+            na = _parse_optional_datetime(not_after) if not_after is not None else None
+            same_request = (
+                active.account_id == account_id
+                and wanted == current
+                and active.profile == profile
+                and active.not_before == nb
+                and active.not_after == na
+            )
+            if not same_request or active.status not in (OrderStatus.PENDING, OrderStatus.READY):
                 raise AcmeProblem(
                     ALREADY_REPLACED,
-                    "The certificate is already being replaced by another order",
+                    "The certificate has already been replaced by another order",
                     status=409,
                 )
 

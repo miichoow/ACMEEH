@@ -572,6 +572,45 @@ class TestCreateRenewalOrder:
         )
         assert again.id == first.id
 
+    @pytest.mark.parametrize("status", [OrderStatus.PROCESSING, OrderStatus.VALID])
+    def test_certificate_already_replaced_is_refused(self, status):
+        """RFC 9773 §5: once the replacing order is finalizing or valid, alreadyReplaced."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial025", san_values=["a.example.com"]))
+        svc = _make_service()
+        first, _ = svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial025", cert_repo=cert_repo
+        )
+        svc._orders._orders[first.id] = replace(svc._orders._orders[first.id], status=status)
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_renewal_order(
+                account_id=account_id, replacing_cert_id="serial025", cert_repo=cert_repo
+            )
+        assert exc_info.value.error_type == ALREADY_REPLACED
+        assert exc_info.value.status == 409
+
+    def test_retry_with_another_profile_is_refused(self):
+        """A retry that deduplication would not merge must not create a second replacement."""
+        account_id = uuid4()
+        cert_repo = StubCertRepo()
+        cert_repo.add(_make_cert(account_id, serial="serial026", san_values=["a.example.com"]))
+        svc = _make_service()
+        svc._profile_names = frozenset({"default", "short"})
+        svc.create_renewal_order(
+            account_id=account_id, replacing_cert_id="serial026", cert_repo=cert_repo
+        )
+
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc.create_renewal_order(
+                account_id=account_id,
+                replacing_cert_id="serial026",
+                cert_repo=cert_repo,
+                profile="short",
+            )
+        assert exc_info.value.error_type == ALREADY_REPLACED
+
     def test_invalid_replacement_does_not_block_a_new_one(self):
         account_id = uuid4()
         cert_repo = StubCertRepo()
