@@ -3287,7 +3287,11 @@ class TestAccountAuthorizedForCert:
     def test_empty_san(self):
         authz = MagicMock()
         cert = MagicMock()
-        cert.extensions.get_extension_for_class.return_value.value = x509.SubjectAlternativeName([])
+        # Recent cryptography releases refuse to build an empty SubjectAlternativeName.
+        san = MagicMock()
+        san.__iter__.return_value = iter([])
+        san.get_values_for_type.return_value = []
+        cert.extensions.get_extension_for_class.return_value.value = san
         assert self._svc(authz)._account_authorized_for_cert(uuid4(), cert) is False
         authz.find_reusable.assert_not_called()
 
