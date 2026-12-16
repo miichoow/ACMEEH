@@ -180,6 +180,9 @@ class TestParseJws:
             b'{"protected": ' + b"9" * 6000 + b"}",  # integer beyond the digit limit
             b"\xff\xfe",  # not UTF-8
         ],
+        # Short ids: pytest copies the id into PYTEST_CURRENT_TEST, and a 200 KB
+        # id overflows the environment-variable size limit.
+        ids=["deep-nesting", "huge-integer", "not-utf8"],
     )
     def test_pathological_bodies_are_malformed_not_500(self, body):
         """BUG-017: RecursionError and over-long integers must not escape."""
