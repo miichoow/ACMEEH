@@ -149,9 +149,30 @@ class TestTrustedProxyMiddleware:
         mock_log.warning.assert_called_once()
         assert "not-a-network" in mock_log.warning.call_args[0][1]
 
-    def test_is_trusted_with_empty_network_list_returns_true(self):
+    def test_is_trusted_with_empty_network_list_returns_false(self):
         mw = TrustedProxyMiddleware(MagicMock(), trusted_proxies=[])
-        assert mw._is_trusted("192.168.1.1") is True
+        assert mw._is_trusted("192.168.1.1") is False
+
+    def test_empty_allowlist_ignores_forwarded_headers(self):
+        """A client must not set its own address or scheme with no proxy allowlist."""
+        seen = {}
+
+        def app(environ, start_response):
+            seen.update(environ)
+            return []
+
+        mw = TrustedProxyMiddleware(app, trusted_proxies=[])
+        mw(
+            {
+                "REMOTE_ADDR": "198.51.100.7",
+                "HTTP_X_FORWARDED_FOR": "203.0.113.1",
+                "HTTP_X_FORWARDED_PROTO": "https",
+                "wsgi.url_scheme": "http",
+            },
+            MagicMock(),
+        )
+        assert seen["REMOTE_ADDR"] == "198.51.100.7"
+        assert seen["wsgi.url_scheme"] == "http"
 
     def test_is_trusted_with_invalid_addr_returns_false(self):
         mw = TrustedProxyMiddleware(

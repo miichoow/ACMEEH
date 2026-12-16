@@ -82,9 +82,10 @@ class TrustedProxyMiddleware:
 
     def _is_trusted(self, addr: str) -> bool:
         if not self._networks:
-            # Empty allowlist with proxy enabled = trust everything
-            # (config already warns about this)
-            return True
+            # Fail closed: with no allowlist nobody is trusted, so a client
+            # cannot spoof its address through the forwarded headers.  The
+            # config validation already refuses proxy.enabled without one.
+            return False
         try:
             ip = ipaddress.ip_address(addr)
         except ValueError:
