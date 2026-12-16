@@ -299,6 +299,52 @@ class TestCsrSanTypes:
         assert "unsupported SAN types" in exc_info.value.detail
 
 
+def _csr_with_cn(key, cn, sans):
+    return (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+        .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+
+
+class TestCsrCommonName:
+    """RFC 8555 §7.4: the CSR commonName must be one of the order's identifiers."""
+
+    def test_common_name_outside_order_rejected(self):
+        csr = _csr_with_cn(_key(), "evil.example.org", [x509.DNSName("example.com")])
+        svc, *_ = _service()
+        with pytest.raises(AcmeProblem) as exc_info:
+            svc._validate_csr_identifiers(csr, _order())
+        assert exc_info.value.error_type == BAD_CSR
+        assert "commonName 'evil.example.org'" in exc_info.value.detail
+
+    def test_common_name_matching_identifier_in_other_case_accepted(self):
+        csr = _csr_with_cn(_key(), "EXAMPLE.com", [x509.DNSName("example.com")])
+        svc, *_ = _service()
+        svc._validate_csr_identifiers(csr, _order())
+
+    def test_common_name_ip_in_non_canonical_form_accepted(self):
+        ident = Identifier(type=IdentifierType.IP, value="2001:db8::1")
+        csr = _csr_with_cn(
+            _key(),
+            "2001:DB8:0:0:0:0:0:1",
+            [x509.IPAddress(ipaddress.ip_address("2001:db8::1"))],
+        )
+        svc, *_ = _service()
+        svc._validate_csr_identifiers(csr, _order(identifiers=(ident,)))
+
+    def test_csr_without_common_name_accepted(self):
+        csr = (
+            x509.CertificateSigningRequestBuilder()
+            .subject_name(x509.Name([]))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("example.com")]), False)
+            .sign(_key(), hashes.SHA256())
+        )
+        svc, *_ = _service()
+        svc._validate_csr_identifiers(csr, _order())
+
+
 class TestCsrKeyChecks:
     """RSA exponent and account-key reuse (BUG-007, OBS-002)."""
 

@@ -707,7 +707,7 @@ class TestCsrIdentifierMismatchSubproblems:
             status=OrderStatus.READY,
         )
 
-        csr = _build_csr(sans=["match.example.com"])
+        csr = _build_csr(sans=["match.example.com"], cn="match.example.com")
 
         service = CertificateService(
             certificate_repo=MagicMock(),

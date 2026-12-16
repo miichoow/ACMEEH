@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac as _hmac
+import ipaddress
 import logging
 import secrets
 import threading
@@ -1567,6 +1568,27 @@ class CertificateService:
                 f"CSR identifiers do not match order: {'; '.join(details)}",
                 subproblems=subproblems or None,
             )
+
+        # RFC 8555 §7.4: the CSR names exactly the order's identifiers, in the subject
+        # commonName as well as in the SAN.  A backend that forwards the CSR (external,
+        # acme_proxy) could otherwise copy a name nobody validated into the certificate.
+        order_values = {value for _, value in order_identifiers}
+        for attr in csr.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME):
+            cn = attr.value if isinstance(attr.value, str) else ""
+            normalized = _canonical_cn(cn)
+            if normalized not in order_values:
+                raise AcmeProblem(
+                    BAD_CSR,
+                    f"CSR commonName '{cn}' is not one of the order's identifiers",
+                )
+
+
+def _canonical_cn(cn: str) -> str:
+    """Lowercase a DNS name, or give the canonical text of an IP address (RFC 5952)."""
+    try:
+        return str(ipaddress.ip_address(cn))
+    except ValueError:
+        return cn.lower()
 
 
 def _extract_san_values(
