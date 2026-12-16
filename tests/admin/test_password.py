@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import string
+from unittest.mock import patch
 
+from acmeeh.admin import password as password_module
 from acmeeh.admin.password import (
     generate_password,
     hash_password,
     verify_password,
+    verify_password_or_dummy,
 )
 
 
@@ -60,3 +63,27 @@ class TestPasswordHashing:
         assert h1 != h2  # salted hashes differ
         assert verify_password(pw, h1)
         assert verify_password(pw, h2)
+
+
+class TestVerifyPasswordOrDummy:
+    def test_matching_password(self):
+        pw = "CorrectHorse1!"
+        assert verify_password_or_dummy(pw, hash_password(pw)) is True
+
+    def test_wrong_password(self):
+        assert verify_password_or_dummy("nope", hash_password("CorrectHorse1!")) is False
+
+    def test_no_user_still_hashes_and_fails(self):
+        """An unknown user costs a real hash check, so timing does not reveal it."""
+        with patch.object(
+            password_module,
+            "check_password_hash",
+            wraps=password_module.check_password_hash,
+        ) as check:
+            assert verify_password_or_dummy("anything", None) is False
+        check.assert_called_once()
+        assert check.call_args.args[0] == password_module._dummy_hash()
+
+    def test_dummy_hash_uses_the_same_method_as_real_hashes(self):
+        method = hash_password("x").split("$", 1)[0]
+        assert password_module._dummy_hash().split("$", 1)[0] == method

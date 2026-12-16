@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import secrets
 import string
 
@@ -38,4 +39,23 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against its hash."""
+    return check_password_hash(password_hash, password)
+
+
+@functools.cache
+def _dummy_hash() -> str:
+    """Hash of a random password, made with the same method as real hashes."""
+    return generate_password_hash(secrets.token_urlsafe(32))
+
+
+def verify_password_or_dummy(password: str, password_hash: str | None) -> bool:
+    """Verify *password*, spending the same hashing time when there is no user.
+
+    With no stored hash the password is checked against a dummy hash and the
+    result is always ``False``: answering at once for an unknown username
+    would let a caller tell existing usernames apart by the response time.
+    """
+    if password_hash is None:
+        check_password_hash(_dummy_hash(), password)
+        return False
     return check_password_hash(password_hash, password)

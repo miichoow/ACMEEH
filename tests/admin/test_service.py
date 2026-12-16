@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -270,6 +271,17 @@ class TestAuthenticate:
     def test_unknown_user(self, service):
         with pytest.raises(Exception):
             service.authenticate("nonexistent", "password")
+
+    def test_unknown_user_spends_a_hash_check(self, service):
+        """An unknown username must not answer faster than a wrong password."""
+        with patch(
+            "acmeeh.admin.service.verify_password_or_dummy",
+            return_value=False,
+        ) as verify:
+            with pytest.raises(Exception) as exc_info:
+                service.authenticate("nonexistent", "password")
+        verify.assert_called_once_with("password", None)
+        assert "401" in str(exc_info.value.status)
 
     def test_disabled_user(self, service, user_repo):
         user, pw = service.create_user("testuser", "test@example.com")

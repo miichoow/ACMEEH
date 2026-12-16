@@ -15,7 +15,7 @@ from acmeeh.admin.models import (
     CsrProfile,
     EabCredential,
 )
-from acmeeh.admin.password import generate_password, hash_password, verify_password
+from acmeeh.admin.password import generate_password, hash_password, verify_password_or_dummy
 from acmeeh.core.types import AdminRole, NotificationType
 
 if TYPE_CHECKING:
@@ -127,7 +127,11 @@ class AdminUserService:
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
 
         user = self._users.find_by_username(username)
-        if user is None or not verify_password(password, user.password_hash):
+        password_ok = verify_password_or_dummy(
+            password,
+            user.password_hash if user is not None else None,
+        )
+        if user is None or not password_ok:
             raise AcmeProblem(
                 ADMIN_UNAUTHORIZED,
                 "Invalid username or password",
