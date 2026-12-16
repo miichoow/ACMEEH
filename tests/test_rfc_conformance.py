@@ -966,8 +966,9 @@ def test_orders_next_page_signed_without_query_string_refused():
     c = make_container()
     path = f"/acct/{ACCT_ID}/orders"
     resp = post(make_app(c), f"{path}?cursor={uuid4()}", "", extra_prot={"url": BASE + path})
-    assert resp.status_code == 400
-    assert resp.get_json()["type"] == MALFORMED
+    # RFC 8555 §6.4: a "url" that is not the request URL is rejected as unauthorized
+    assert resp.status_code == 403
+    assert resp.get_json()["type"] == UNAUTHORIZED
     c.order_service.list_orders_paginated.assert_not_called()
 
 

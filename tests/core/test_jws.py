@@ -402,8 +402,11 @@ class TestValidateProtectedHeader:
             validate_protected_header(h)
 
     def test_url_mismatch(self):
-        with pytest.raises(AcmeProblem, match="url.*mismatch"):
+        with pytest.raises(AcmeProblem, match="url.*mismatch") as exc_info:
             validate_protected_header(self.BASE, request_url="https://other.com")
+        # RFC 8555 §6.4: rejected as unauthorized
+        assert exc_info.value.error_type == "urn:ietf:params:acme:error:unauthorized"
+        assert exc_info.value.status == 403
 
     def test_kid_jwk_mutual_exclusion(self):
         h = {**self.BASE, "kid": "https://acme/acct/1", "jwk": {"kty": "EC"}}

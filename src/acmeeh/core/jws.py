@@ -516,8 +516,9 @@ def _check_url(
         )
 
     if request_url is not None and header["url"] != request_url:
+        # RFC 8555 §6.4: a "url" that is not the request URL is rejected as unauthorized
         msg = f"JWS 'url' mismatch: header has '{header['url']}', expected '{request_url}'"
-        raise AcmeProblem(MALFORMED, msg)
+        raise AcmeProblem(UNAUTHORIZED, msg, status=403)
 
 
 def _check_kid_jwk(
