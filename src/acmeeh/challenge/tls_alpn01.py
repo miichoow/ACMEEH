@@ -27,7 +27,7 @@ from cryptography import x509
 from cryptography.x509.oid import ObjectIdentifier
 
 from acmeeh.app.errors import CONNECTION, DNS, TLS
-from acmeeh.challenge.base import ChallengeError, ChallengeValidator
+from acmeeh.challenge.base import ChallengeError, ChallengeValidator, address_is_blocked
 from acmeeh.config.settings import DEFAULT_BLOCKED_NETWORKS
 from acmeeh.core.jws import key_authorization
 from acmeeh.core.types import ChallengeType
@@ -51,7 +51,7 @@ def _pick_allowed_address(host: str, port: int, blocked: tuple[str, ...]) -> str
     resolver answering differently on the second lookup cannot redirect the
     validation to a blocked address (DNS rebinding).
     """
-    nets = []
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     for cidr in blocked:
         try:
             nets.append(ipaddress.ip_network(cidr, strict=False))
@@ -70,7 +70,7 @@ def _pick_allowed_address(host: str, port: int, blocked: tuple[str, ...]) -> str
             ip = ipaddress.ip_address(address.split("%", 1)[0])
         except ValueError:
             continue
-        if not any(ip in net for net in nets):
+        if not address_is_blocked(ip, nets):
             allowed.append(address)
     if not allowed:
         log.warning("TLS-ALPN-01: every address of %s is in a blocked network", host)

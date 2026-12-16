@@ -492,8 +492,8 @@ challenges.http01
      - Auto-validate this challenge type
    * - ``blocked_networks``
      - string[]
-     - ``[127.0.0.0/8, ...]``
-     - Networks blocked from validation (SSRF protection)
+     - ``[0.0.0.0/8, 127.0.0.0/8, ::/128, ::1/128, 169.254.0.0/16, fe80::/10]``
+     - Networks blocked from validation (SSRF protection). An IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) is checked against the IPv4 networks too
    * - ``max_response_bytes``
      - integer
      - ``1048576``
@@ -581,7 +581,7 @@ challenges.tlsalpn01
      - Auto-validate this challenge type
    * - ``blocked_networks``
      - string[]
-     - ``[127.0.0.0/8, ...]``
+     - same as HTTP-01
      - Networks the validator refuses to connect to (SSRF protection), same default as HTTP-01
 
 challenges.dnspersist01

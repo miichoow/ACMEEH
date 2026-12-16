@@ -90,7 +90,9 @@ challenges:
     auto_validate: true
     # Networks the validator refuses to connect to (SSRF protection).
     blocked_networks:
+    - 0.0.0.0/8
     - 127.0.0.0/8
+    - ::/128
     - ::1/128
     - 169.254.0.0/16
     - fe80::/10

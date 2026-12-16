@@ -311,7 +311,9 @@ def _build_api(data: dict | None) -> ApiSettings:
 
 
 DEFAULT_BLOCKED_NETWORKS: tuple[str, ...] = (
+    "0.0.0.0/8",  # "this network": 0.0.0.0 connects to the local host
     "127.0.0.0/8",
+    "::/128",  # unspecified address, also reaches the local host
     "::1/128",
     "169.254.0.0/16",
     "fe80::/10",

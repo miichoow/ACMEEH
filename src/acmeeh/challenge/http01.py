@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from acmeeh.app.errors import CONNECTION, DNS, TLS, UNAUTHORIZED
-from acmeeh.challenge.base import ChallengeError, ChallengeValidator
+from acmeeh.challenge.base import ChallengeError, ChallengeValidator, address_is_blocked
 from acmeeh.core.jws import key_authorization
 from acmeeh.core.types import ChallengeType
 
@@ -157,7 +157,7 @@ class Http01Validator(ChallengeValidator):
         # (see _RebindingCheckedRedirectHandler) so a redirect can't be used
         # to reach a blocked address after the initial check passes.
         blocked_networks_raw = getattr(self.settings, "blocked_networks", ())
-        blocked_nets = []
+        blocked_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         for cidr in blocked_networks_raw:
             try:
                 blocked_nets.append(ipaddress.ip_network(cidr, strict=False))
@@ -194,7 +194,7 @@ class Http01Validator(ChallengeValidator):
                     ip = ipaddress.ip_address(ip_str)
                 except ValueError:
                     continue
-                if not any(ip in net for net in blocked_nets):
+                if not address_is_blocked(ip, blocked_nets):
                     allowed_ips.add(ip_str)
 
             if not allowed_ips:

@@ -7,6 +7,7 @@ All challenge validators (built-in and custom) must inherit from
 from __future__ import annotations
 
 import abc
+import ipaddress
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -15,6 +16,24 @@ if TYPE_CHECKING:
     from acmeeh.core.types import ChallengeType
 
 log = logging.getLogger(__name__)
+
+_IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def address_is_blocked(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    networks: list[_IPNetwork],
+) -> bool:
+    """Whether *ip* falls in any of *networks*.
+
+    An IPv4-mapped IPv6 address (``::ffff:127.0.0.1``) reaches the embedded
+    IPv4 address on a dual-stack socket, so it is also checked as that IPv4
+    address: otherwise an AAAA record could reach a blocked IPv4 network.
+    """
+    candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        candidates.append(ip.ipv4_mapped)
+    return any(candidate in net for candidate in candidates for net in networks)
 
 
 @dataclass(frozen=True)

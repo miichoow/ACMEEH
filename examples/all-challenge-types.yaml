@@ -51,7 +51,9 @@ challenges:
     timeout_seconds: 10
     auto_validate: true
     blocked_networks:
+    - 0.0.0.0/8
     - 127.0.0.0/8
+    - ::/128
     - ::1/128
     - 169.254.0.0/16
     - fe80::/10
