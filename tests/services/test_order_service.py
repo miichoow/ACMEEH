@@ -171,6 +171,14 @@ class TestNormalizeIdn:
         with pytest.raises(AcmeProblem):
             _normalize_idn("xn--invalid\ud800.com")
 
+    def test_non_canonical_a_label_rejected(self):
+        """An xn-- label must encode back to itself (RFC 5891 §5.4)."""
+        with (
+            patch("acmeeh.services.order.idna.encode", return_value=b"xn--other"),
+            pytest.raises(AcmeProblem, match="canonical A-label"),
+        ):
+            _normalize_idn("xn--mnchen-3ya.de")
+
 
 # ---------------------------------------------------------------------------
 # TestParseIdentifiers
@@ -566,6 +574,18 @@ class TestParseOptionalDatetime:
     def test_invalid_format(self):
         with pytest.raises(AcmeProblem, match="Invalid date-time"):
             _parse_optional_datetime("not-a-date")
+
+    @pytest.mark.parametrize("value", ["2027-02-30T12:00:00Z", "2027-01-31T25:00:00Z"])
+    def test_rfc3339_shape_but_impossible_date(self, value):
+        with pytest.raises(AcmeProblem, match="Invalid date-time"):
+            _parse_optional_datetime(value)
+
+
+class TestValidateProfile:
+    @pytest.mark.parametrize("profile", ["", 5, ["default"]])
+    def test_profile_must_be_non_empty_string(self, profile):
+        with pytest.raises(AcmeProblem, match="non-empty string"):
+            _make_service()._validate_profile(profile)
 
 
 # ---------------------------------------------------------------------------

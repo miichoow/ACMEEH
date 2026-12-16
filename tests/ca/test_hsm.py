@@ -5,7 +5,7 @@ All PKCS#11 interactions are mocked — no real HSM or SoftHSM required.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -617,6 +617,37 @@ class TestSign:
         assert result.serial_number == format(12345, "x")
         assert len(result.fingerprint) == 64
         assert result.not_before < result.not_after
+
+    def test_sign_honours_validity_window(self, tmp_path, profile):
+        """RFC 8555 §7.4: the certificate carries exactly the requested period."""
+        backend = _setup_loaded_backend(tmp_path, key_type="ec")
+        mock_key = MagicMock()
+        mock_key.sign.return_value = (1).to_bytes(32, "big") + (2).to_bytes(32, "big")
+        mock_session = MagicMock()
+        mock_session.get_objects.return_value = [mock_key]
+        mock_session.__enter__ = MagicMock(return_value=mock_session)
+        mock_session.__exit__ = MagicMock(return_value=False)
+        backend._session_pool.acquire.return_value = mock_session
+
+        now = datetime.now(UTC).replace(microsecond=0)
+        window = (now - timedelta(hours=1), now + timedelta(days=7))
+        with patch.dict(
+            "sys.modules",
+            {
+                "pkcs11": MagicMock(),
+                "pkcs11.util.ec": MagicMock(),
+                "pkcs11.util.rsa": MagicMock(),
+            },
+        ):
+            result = backend.sign(
+                _make_test_csr(["example.com"]),
+                profile=profile,
+                validity_days=90,
+                serial_number=1,
+                validity_window=window,
+            )
+
+        assert (result.not_before, result.not_after) == window
 
     def test_sign_rsa_success(self, tmp_path, profile):
         backend = _setup_loaded_backend(tmp_path, key_type="rsa")

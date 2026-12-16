@@ -3098,6 +3098,15 @@ class TestFinalizeHonoursValidityWindow:
         assert not uow.update_where.called
         assert self._invalidated(cert_order_repo)
 
+    def test_not_after_already_passed_invalidates(self, cert_svc, cert_order_repo, ca_backend):
+        now = datetime.now(UTC).replace(microsecond=0)
+        nb, na = now - timedelta(days=10), now - timedelta(hours=1)
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._finalize(cert_svc, cert_order_repo, ca_backend, not_before=nb, not_after=na)
+        assert "already passed" in exc_info.value.detail
+        ca_backend.sign.assert_not_called()
+        assert self._invalidated(cert_order_repo)
+
     def test_no_window_keeps_the_default(self, cert_svc, cert_order_repo, ca_backend):
         self._finalize(cert_svc, cert_order_repo, ca_backend)
         assert ca_backend.sign.call_args.kwargs["validity_days"] == 90
@@ -3228,3 +3237,79 @@ class TestCertificateQuota:
         with pytest.raises(AcmeProblem) as exc_info:
             svc.finalize_order(order.id, b"csr", order.account_id)
         assert exc_info.value.status == 429
+
+
+class TestAccountAuthorizedForCert:
+    """RFC 8555 §7.6: revocation by an account that holds authorizations for every SAN."""
+
+    @staticmethod
+    def _cert(sans=None, *, with_san=True):
+        key = _gen_ec_key()
+        now = datetime.now(UTC)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")])
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now)
+            .not_valid_after(now + timedelta(days=30))
+        )
+        if with_san:
+            builder = builder.add_extension(x509.SubjectAlternativeName(sans), critical=False)
+        return builder.sign(key, hashes.SHA256())
+
+    @staticmethod
+    def _svc(authz_repo):
+        svc = CertificateService.__new__(CertificateService)
+        svc._authorizations = authz_repo
+        return svc
+
+    def test_no_authorization_repo(self):
+        cert = self._cert([x509.DNSName("example.com")])
+        assert self._svc(None)._account_authorized_for_cert(uuid4(), cert) is False
+
+    def test_certificate_without_san(self):
+        authz = MagicMock()
+        assert (
+            self._svc(authz)._account_authorized_for_cert(uuid4(), self._cert(with_san=False))
+            is False
+        )
+        authz.find_reusable.assert_not_called()
+
+    def test_san_type_acme_cannot_authorize(self):
+        authz = MagicMock()
+        cert = self._cert([x509.DNSName("example.com"), x509.RFC822Name("a@example.com")])
+        assert self._svc(authz)._account_authorized_for_cert(uuid4(), cert) is False
+        authz.find_reusable.assert_not_called()
+
+    def test_empty_san(self):
+        authz = MagicMock()
+        cert = MagicMock()
+        cert.extensions.get_extension_for_class.return_value.value = x509.SubjectAlternativeName([])
+        assert self._svc(authz)._account_authorized_for_cert(uuid4(), cert) is False
+        authz.find_reusable.assert_not_called()
+
+    def test_every_identifier_must_be_authorized(self):
+        import ipaddress
+
+        authz = MagicMock()
+        cert = self._cert(
+            [
+                x509.DNSName("*.Example.com"),
+                x509.IPAddress(ipaddress.ip_address("192.0.2.1")),
+            ],
+        )
+        account_id = uuid4()
+        assert self._svc(authz)._account_authorized_for_cert(account_id, cert) is True
+        calls = {
+            (c.args[1], c.args[2], c.kwargs["wildcard"]) for c in authz.find_reusable.call_args_list
+        }
+        assert calls == {
+            (IdentifierType.DNS, "example.com", True),
+            (IdentifierType.IP, "192.0.2.1", False),
+        }
+
+        authz.find_reusable.return_value = None
+        assert self._svc(authz)._account_authorized_for_cert(account_id, cert) is False

@@ -801,6 +801,42 @@ class TestWriteDbCache:
         # The unlock call should still have been attempted (in the finally)
         assert call_count[0] >= 3
 
+    def test_shared_crl_with_higher_number_is_kept(self, ha_manager, mock_db):
+        """RFC 5280 §5.2.3: never replace the shared CRL with one of a lower number."""
+        mock_conn = self._setup_conn_mock(mock_db, lock_acquired=True)
+
+        with patch("acmeeh.ca.crl._crl_number_of", side_effect=[10, 5]):
+            ha_manager._write_db_cache(b"\x30\x00")
+
+        sqls = [c.args[0] for c in mock_conn.execute.call_args_list]
+        assert not any("INSERT INTO crl_cache" in s for s in sqls)
+        assert "pg_advisory_unlock" in sqls[-1]
+
+
+class TestSharedCrlNumber:
+    """_shared_crl_number() reads the CRL number of the CRL in the shared cache."""
+
+    def test_no_db_returns_none(self, manager):
+        assert manager._shared_crl_number() is None
+
+    def test_db_error_returns_none(self, ha_manager, mock_db):
+        mock_db.fetch_one.side_effect = RuntimeError("db down")
+        assert ha_manager._shared_crl_number() is None
+
+    def test_no_row_returns_none(self, ha_manager, mock_db):
+        mock_db.fetch_one.return_value = None
+        assert ha_manager._shared_crl_number() is None
+
+    @pytest.mark.parametrize("row", [{"other": b""}, {"crl_der": None}])
+    def test_unusable_row_returns_none(self, ha_manager, mock_db, row):
+        mock_db.fetch_one.return_value = row
+        assert ha_manager._shared_crl_number() is None
+
+    def test_returns_number_of_shared_crl(self, ha_manager, mock_db):
+        mock_db.fetch_one.return_value = {"crl_der": b"\x30\x00"}
+        with patch("acmeeh.ca.crl._crl_number_of", return_value=42):
+            assert ha_manager._shared_crl_number() == 42
+
 
 # ---------------------------------------------------------------------------
 # _build()

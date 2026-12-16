@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from acmeeh.config.settings import AriSettings
-from acmeeh.services.renewal_info import RenewalInfoService
+from acmeeh.services.renewal_info import RenewalInfoService, _aki_matches
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -402,3 +402,27 @@ class TestRetryAfter:
         service = RenewalInfoService(cert_repo, _ari_settings(retry_after_seconds=900))
         # the window opens in ~60 days, yet the client is told to poll again soon
         assert service.get_renewal_info("retry02")["retryAfter"] == 900
+
+
+class TestAkiMatches:
+    """_aki_matches() refuses an RFC 9773 certID whose AKI part cannot be checked."""
+
+    @staticmethod
+    def _cert(pem_chain: str) -> FakeCert:
+        now = datetime.now(UTC)
+        return FakeCert(
+            id=uuid4(),
+            serial_number="42",
+            not_before_cert=now - timedelta(days=1),
+            not_after_cert=now + timedelta(days=89),
+            pem_chain=pem_chain,
+        )
+
+    def test_aki_part_not_base64url(self):
+        assert _aki_matches(self._cert(_leaf_pem(b"\x01" * 20)), "AK!I.Qg") is False
+
+    def test_aki_part_impossible_length(self):
+        assert _aki_matches(self._cert(_leaf_pem(b"\x01" * 20)), "A.Qg") is False
+
+    def test_stored_pem_unreadable(self):
+        assert _aki_matches(self._cert("not a certificate"), "AQEB.Qg") is False

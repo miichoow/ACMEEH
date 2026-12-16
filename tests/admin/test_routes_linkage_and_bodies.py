@@ -215,6 +215,14 @@ class TestBulkRevokeValidation:
         assert resp.status_code == 400
         service.search_certificates.assert_not_called()
 
+    @pytest.mark.parametrize("reason", [6, 8])
+    def test_reason_not_offered_to_admins_rejected(self, client, auth, service, reason):
+        """certificateHold (6) and removeFromCRL (8) are not admin revocation reasons."""
+        resp = self._post(client, auth, {"filter": {"domain": "a.test"}, "reason": reason})
+        assert resp.status_code == 400
+        assert "allowed codes" in resp.get_json()["detail"]
+        service.search_certificates.assert_not_called()
+
     @pytest.mark.parametrize("reason", [True, 1.0, "1"])
     def test_reason_must_be_an_integer(self, client, auth, service, reason):
         """BUG-084: ``true`` / ``1.0`` must not become keyCompromise (1)."""

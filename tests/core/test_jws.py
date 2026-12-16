@@ -875,3 +875,61 @@ class TestKeyAuthorization:
         ka = key_authorization(token, jwk)
         thumbprint = compute_thumbprint(jwk)
         assert ka == f"{token}.{thumbprint}"
+
+
+class TestOkpJwk:
+    """OKP (RFC 8037) JWKs: only Ed25519, with a 32-byte public key."""
+
+    class _Settings:
+        min_rsa_key_size = 2048
+        max_rsa_key_size = 8192
+        allowed_ec_curves = ("P-256",)
+
+    @staticmethod
+    def _ed25519_x() -> str:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        raw = (
+            ed25519.Ed25519PrivateKey.generate()
+            .public_key()
+            .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        )
+        return _b64(raw)
+
+    def test_valid_ed25519_key_is_accepted(self):
+        jwk = {"kty": "OKP", "crv": "Ed25519", "x": self._ed25519_x()}
+        validate_key_policy(jwk, self._Settings())
+        assert jwk_to_public_key(jwk) is not None
+
+    @pytest.mark.parametrize("crv", ["Ed448", "X25519", None, 1])
+    def test_unsupported_curve_rejected_on_conversion(self, crv):
+        with pytest.raises(AcmeProblem, match="Unsupported OKP curve"):
+            jwk_to_public_key({"kty": "OKP", "crv": crv, "x": _b64(b"\x01" * 32)})
+
+    @pytest.mark.parametrize(
+        "jwk",
+        [
+            {"kty": "OKP", "crv": "Ed25519"},
+            {"kty": "OKP", "crv": "Ed25519", "x": _b64(b"\x01" * 31)},
+        ],
+    )
+    def test_invalid_key_rejected_on_conversion(self, jwk):
+        with pytest.raises(AcmeProblem, match="Invalid OKP JWK"):
+            jwk_to_public_key(jwk)
+
+    def test_wrong_key_length_rejected_by_policy(self):
+        jwk = {"kty": "OKP", "crv": "Ed25519", "x": _b64(b"\x01" * 31)}
+        with pytest.raises(AcmeProblem, match="exactly 32 bytes"):
+            validate_key_policy(jwk, self._Settings())
+
+    def test_curve_not_allowed_by_policy(self):
+        jwk = {"kty": "OKP", "crv": "Ed448", "x": _b64(b"\x01" * 57)}
+        with pytest.raises(AcmeProblem, match="not allowed"):
+            validate_key_policy(jwk, self._Settings())
+
+
+@pytest.mark.parametrize("value", [None, 123, b"abc"])
+def test_b64url_decode_rejects_non_string(value):
+    with pytest.raises(ValueError, match="must be a string"):
+        _b64url_decode(value)
