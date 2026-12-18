@@ -356,6 +356,7 @@
             "max_retries":              { "$ref": "#/$defs/non_negative_integer", "default": 5 },
             "order_ready_timeout":      { "$ref": "#/$defs/positive_integer", "default": 30 },
             "upstream_profile":         { "type": ["string", "null"], "default": null },
+            "terms_agreed":             { "type": "boolean", "default": false },
             "startup_timeout_seconds":  { "$ref": "#/$defs/positive_integer", "default": 60 }
           }
         },
