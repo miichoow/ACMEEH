@@ -609,6 +609,12 @@ Configuration
        Checked at startup against the profiles the upstream directory
        advertises; an unknown name stops the backend from starting.
        Requires ACMEOW >= 1.3.0.
+   * - ``terms_agreed``
+     - ``false``
+     - Accept the upstream CA's terms of service when registering the
+       account. ACMEOW >= 2.0.0 refuses to register a new account on a CA
+       that publishes terms (e.g. Let's Encrypt) unless this is ``true``.
+       Accounts that already exist load without it. Requires ACMEOW >= 2.0.0.
    * - ``startup_timeout_seconds``
      - ``60``
      - Deadline for the first contact with the upstream ACME directory at startup. An

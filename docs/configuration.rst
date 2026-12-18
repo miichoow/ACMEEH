@@ -932,6 +932,12 @@ ca.acme_proxy
        Let's Encrypt. ``null`` uses the upstream default. Validated at
        startup against the upstream directory's ``meta.profiles``.
        Requires ACMEOW >= 1.3.0.
+   * - ``terms_agreed``
+     - boolean
+     - ``false``
+     - Accept the upstream CA's terms of service when registering the
+       account. Required by ACMEOW >= 2.0.0 for CAs that publish terms.
+       Existing accounts load without it. Requires ACMEOW >= 2.0.0.
    * - ``startup_timeout_seconds``
      - integer
      - ``60``
