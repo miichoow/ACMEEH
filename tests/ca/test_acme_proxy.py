@@ -782,6 +782,51 @@ class TestAccountRecovery:
         assert client.revoke_certificate.call_count == 2
 
 
+class TestTermsAgreed:
+    """``terms_agreed`` is forwarded to ACMEOW >= 2.0 only when enabled."""
+
+    @staticmethod
+    def _startup(**overrides):
+        mock_client = MagicMock()
+        mock_acmeow = MagicMock()
+        mock_acmeow.AcmeClient.return_value = mock_client
+        backend = AcmeProxyBackend(_make_ca_settings(_make_proxy_settings(**overrides)))
+        with (
+            patch("acmeeh.ca.acme_proxy.load_upstream_handler", return_value=MagicMock()),
+            patch("acmeeh.ca.acme_proxy.Path.mkdir"),
+            patch.dict("sys.modules", {"acmeow": mock_acmeow, "acmeow.enums": MagicMock()}),
+        ):
+            backend.startup_check()
+        return backend, mock_client
+
+    def test_default_is_false(self):
+        assert _make_proxy_settings().terms_agreed is False
+
+    def test_enabled_registers_with_terms_agreed(self):
+        _, client = self._startup(terms_agreed=True)
+        client.create_account.assert_called_once_with(terms_agreed=True)
+
+    def test_disabled_registers_without_argument(self):
+        _, client = self._startup(terms_agreed=False)
+        client.create_account.assert_called_once_with()
+
+    def test_account_recovery_keeps_terms_agreed(self):
+        backend, client = self._startup(terms_agreed=True)
+        client.reset_mock()
+        client.create_order.side_effect = [RuntimeError("accountDoesNotExist"), None]
+        client.get_certificate.return_value = (_make_self_signed_cert_pem(), None)
+        backend._handler = MagicMock()
+        backend._identifier_cls = MagicMock()
+
+        backend.sign(
+            _make_test_csr(),
+            profile=_make_ca_settings().profiles["default"],
+            validity_days=90,
+        )
+
+        client.create_account.assert_called_once_with(terms_agreed=True)
+
+
 class TestBoundedStartup:
     """An unreachable upstream directory fails startup quickly (BUG-049)."""
 

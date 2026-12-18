@@ -258,7 +258,7 @@ class AcmeProxyBackend(CABackend):
             )
 
         # Register account
-        self._client.create_account()
+        self._register_account()
         log.info(
             "ACME proxy: registered account with %s",
             self._proxy.directory_url,
@@ -394,8 +394,19 @@ class AcmeProxyBackend(CABackend):
                 "ACME proxy: upstream no longer knows our account; registering it again",
             )
             self._forget_stored_account()
-            self._client.create_account()
+            self._register_account()
             return operation()
+
+    def _register_account(self) -> None:
+        """Register (or load) the upstream account.
+
+        ``terms_agreed`` is only passed when enabled: ACMEOW >= 2.0 needs it for CAs
+        that publish terms of service, and older releases do not accept the argument.
+        """
+        if self._proxy.terms_agreed:
+            self._client.create_account(terms_agreed=True)
+        else:
+            self._client.create_account()
 
     def _forget_stored_account(self) -> None:
         """Drop the locally stored account record so the next registration really happens.
