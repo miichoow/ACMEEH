@@ -614,7 +614,8 @@ Configuration
      - Accept the upstream CA's terms of service when registering the
        account. ACMEOW >= 2.0.0 refuses to register a new account on a CA
        that publishes terms (e.g. Let's Encrypt) unless this is ``true``.
-       Accounts that already exist load without it. Requires ACMEOW >= 2.0.0.
+       Accounts that already exist load without it. ACMEOW 1.x agrees to
+       the terms on its own, whatever this option says.
    * - ``startup_timeout_seconds``
      - ``60``
      - Deadline for the first contact with the upstream ACME directory at startup. An

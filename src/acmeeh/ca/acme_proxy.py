@@ -400,8 +400,9 @@ class AcmeProxyBackend(CABackend):
     def _register_account(self) -> None:
         """Register (or load) the upstream account.
 
-        ``terms_agreed`` is only passed when enabled: ACMEOW >= 2.0 needs it for CAs
-        that publish terms of service, and older releases do not accept the argument.
+        ``terms_agreed`` is only passed when enabled. ACMEOW >= 2.0 needs it for CAs
+        that publish terms of service; ACMEOW 1.x already agrees by default, so
+        leaving the argument out keeps its behaviour unchanged.
         """
         if self._proxy.terms_agreed:
             self._client.create_account(terms_agreed=True)

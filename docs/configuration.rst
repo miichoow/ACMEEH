@@ -937,7 +937,8 @@ ca.acme_proxy
      - ``false``
      - Accept the upstream CA's terms of service when registering the
        account. Required by ACMEOW >= 2.0.0 for CAs that publish terms.
-       Existing accounts load without it. Requires ACMEOW >= 2.0.0.
+       Existing accounts load without it. ACMEOW 1.x agrees to the terms on
+       its own, whatever this option says.
    * - ``startup_timeout_seconds``
      - integer
      - ``60``
