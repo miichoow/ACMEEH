@@ -1470,10 +1470,13 @@ def export_audit_log() -> ResponseReturnValue:
 
     container = get_container()
     export_limit = container.settings.admin_api.max_page_size * 10
+    # One more than the cap, to tell "exactly the cap" from "cut at the cap".
     entries = _get_admin_service().search_audit_log(
         filters,
-        limit=export_limit,
+        limit=export_limit + 1,
     )
+    truncated = len(entries) > export_limit
+    entries = entries[:export_limit]
 
     def generate() -> Iterator[str]:
         for entry in entries:
@@ -1487,14 +1490,20 @@ def export_audit_log() -> ResponseReturnValue:
                 k: v.isoformat() if isinstance(v, _datetime) else v for k, v in filters.items()
             },
             "count": len(entries),
+            "truncated": truncated,
         },
         ip_address=request.remote_addr,
     )
 
-    return Response(
+    response = Response(
         generate(),
         mimetype="application/x-ndjson",
     )
+    if truncated:
+        # The newest entries come first: the oldest ones are the ones left out.
+        response.headers["X-Export-Truncated"] = "true"
+        response.headers["X-Export-Limit"] = str(export_limit)
+    return response
 
 
 # -------------------------------------------------------------------

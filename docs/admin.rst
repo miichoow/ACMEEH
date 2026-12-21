@@ -470,6 +470,12 @@ filters as the list endpoint. *admin*
 
 All filter fields are optional. Omit the request body or send ``{}`` to export all entries.
 
+An export holds at most ``admin_api.max_page_size`` x 10 entries (10000 by default), newest first.
+When more entries match, the oldest ones are left out and the response carries
+``X-Export-Truncated: true`` and ``X-Export-Limit: <cap>``; narrow the filters (for example with
+``since`` and ``until``) and export again to get the rest. The ``export_audit_log`` audit entry
+records ``"truncated": true`` in that case.
+
 **Response 200:** ``Content-Type: application/x-ndjson``
 
 .. code-block:: text
