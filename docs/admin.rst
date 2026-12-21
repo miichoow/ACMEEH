@@ -160,10 +160,14 @@ with a ``rel="next"`` URL containing the cursor for the next page:
 
 .. code-block:: text
 
-   Link: </api/audit-log?cursor=eyJ...&limit=50>; rel="next"
+   Link: <https://acme.example.com/api/audit-log?cursor=eyJ...&limit=50>; rel="next"
 
 Pass the ``cursor`` query parameter from the Link header to fetch the next page.
 When there are no more results, the ``Link`` header is absent.
+
+The URL in the ``Link`` header is built from ``server.external_url`` (plus the
+``X-Forwarded-Prefix`` when a reverse proxy sets one), never from the ``Host`` header of the
+request, so it stays reachable behind a proxy that does not forward the original host.
 
 Offset-based pagination (fallback)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -446,7 +450,7 @@ more results are available:
 
 .. code-block:: text
 
-   Link: </api/audit-log?cursor=eyJ...&limit=50>; rel="next"
+   Link: <https://acme.example.com/api/audit-log?cursor=eyJ...&limit=50>; rel="next"
 
 **POST** ``/api/audit-log/export``
 
@@ -1569,7 +1573,7 @@ only ``jwk_thumbprint`` is exposed.
 
 .. code-block:: text
 
-   Link: </api/accounts?limit=50&offset=50>; rel="next"
+   Link: <https://acme.example.com/api/accounts?limit=50&offset=50>; rel="next"
 
 **Errors:**
 
@@ -1699,7 +1703,7 @@ Search and list certificates with filtering and pagination.
 
 .. code-block:: text
 
-   Link: </api/certificates?limit=50&offset=50>; rel="next"
+   Link: <https://acme.example.com/api/certificates?limit=50&offset=50>; rel="next"
 
 **GET** ``/api/certificates/{serial}``
 

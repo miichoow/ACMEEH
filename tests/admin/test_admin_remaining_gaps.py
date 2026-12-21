@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -383,6 +384,7 @@ class StubContainer:
 class _FakeSettings:
     def __init__(self, admin_api):
         self.admin_api = admin_api
+        self.server = SimpleNamespace(external_url="https://acme.test")
 
 
 # ---------------------------------------------------------------------------

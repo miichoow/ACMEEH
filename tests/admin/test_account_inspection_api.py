@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -155,6 +156,7 @@ class StubContainer:
 class _FakeSettings:
     def __init__(self, admin_api):
         self.admin_api = admin_api
+        self.server = SimpleNamespace(external_url="https://acme.test")
 
 
 @pytest.fixture()

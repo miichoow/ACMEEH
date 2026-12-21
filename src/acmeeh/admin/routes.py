@@ -153,6 +153,18 @@ _MAX_OFFSET = 2_147_483_647
 _MAX_PURGE_DAYS = 36_500
 
 
+def _listing_url() -> str:
+    """Return the public URL of the current listing, for ``Link`` headers.
+
+    Built from ``server.external_url`` and not from the ``Host`` header the
+    request arrived with: behind a reverse proxy that does not forward the
+    original host, the latter is an internal name the client cannot reach (and
+    would be handed the bearer token).
+    """
+    external_url = get_container().settings.server.external_url.rstrip("/")
+    return f"{external_url}{request.script_root}{request.path}"
+
+
 def _validate_pagination_params(page_settings: Any) -> tuple[int, int]:
     """Parse and validate limit/offset from query string."""
     limit = _parse_int_param("limit")
@@ -518,7 +530,7 @@ def get_audit_log() -> ResponseReturnValue:
     if has_next and entries:
         next_cursor = encode_cursor(entries[-1].id)
         link = build_link_header(
-            request.base_url,
+            _listing_url(),
             next_cursor,
             limit,
             request.args,
@@ -1191,7 +1203,7 @@ def list_notifications() -> ResponseReturnValue:
 
     if has_next:
         response.headers["Link"] = build_offset_link_header(
-            request.base_url, request.args, offset, limit
+            _listing_url(), request.args, offset, limit
         )
     return response
 
@@ -1316,7 +1328,7 @@ def list_accounts() -> ResponseReturnValue:
 
     if has_next:
         response.headers["Link"] = build_offset_link_header(
-            request.base_url, request.args, offset, limit
+            _listing_url(), request.args, offset, limit
         )
     return response
 
@@ -1401,7 +1413,7 @@ def search_certificates() -> ResponseReturnValue:
 
     if has_next:
         response.headers["Link"] = build_offset_link_header(
-            request.base_url, request.args, offset, limit
+            _listing_url(), request.args, offset, limit
         )
     return response
 
