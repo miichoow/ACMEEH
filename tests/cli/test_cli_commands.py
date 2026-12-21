@@ -137,8 +137,8 @@ class TestRunAdmin:
             run_admin(config, args)
         assert exc_info.value.code == 1
 
-    def test_create_user_calls_admin_service(self):
-        """create-user dispatches to container.admin_service.create_user."""
+    def test_create_user_calls_admin_service(self, capsys):
+        """create-user dispatches to admin_service.create_user and prints the password."""
         from acmeeh.cli.commands.admin import run_admin
 
         config = _mock_config()
@@ -151,7 +151,7 @@ class TestRunAdmin:
 
         mock_container = MagicMock()
         mock_container.admin_service.create_user.return_value = (
-            MagicMock(),  # user object
+            MagicMock(username="admin"),  # user object
             "generated-password",
         )
 
@@ -172,6 +172,11 @@ class TestRunAdmin:
         call_args = mock_container.admin_service.create_user.call_args
         assert call_args[0][0] == "admin"
         assert call_args[0][1] == "admin@example.com"
+
+        # The password is not retrievable later: it must reach the operator, on stdout only
+        captured = capsys.readouterr()
+        assert captured.out == "Username: admin\nPassword: generated-password\n"
+        assert "generated-password" not in captured.err
 
     def test_create_user_default_role_is_auditor(self):
         """create-user with role=None defaults to auditor."""
