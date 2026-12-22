@@ -675,6 +675,44 @@ class TestExistingAccountEab:
         _, _, created = service.create_or_find(jwk, tos_agreed=True)
         assert created is False
 
+    def test_own_eab_signed_with_a_rotated_key_is_ignored(self):
+        """A client that re-sends its configured EAB must survive a rotation."""
+        service, jwk, _, cred_a, _, key_a, _, account = self._register(reusable=True)
+        cred_a.hmac_key = _make_hmac_key()
+        cred_a.account_id = None
+        found, _, created = service.create_or_find(
+            jwk, tos_agreed=True, eab_payload=_make_eab_jws("kid-a", key_a, jwk)
+        )
+        assert (found.id, created) == (account.id, False)
+        assert cred_a.account_id is None
+
+    def test_stale_key_of_a_revoked_eab_is_refused(self):
+        service, jwk, _, cred_a, _, key_a, _, _ = self._register()
+        cred_a.hmac_key = _make_hmac_key()
+        cred_a.revoked = True
+        with pytest.raises(AcmeProblem):
+            service.create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("kid-a", key_a, jwk)
+            )
+
+    def test_own_eab_for_another_account_key_is_refused(self):
+        service, jwk, _, _, _, key_a, _, _ = self._register()
+        _, other_jwk = _make_ec_jwk()
+        with pytest.raises(AcmeProblem) as exc_info:
+            service.create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("kid-a", key_a, other_jwk)
+            )
+        assert "does not match" in exc_info.value.detail
+
+    def test_new_account_with_a_rotated_key_is_refused(self):
+        service, _, _, cred_a, _, key_a, _, _ = self._register(reusable=True)
+        cred_a.hmac_key = _make_hmac_key()
+        _, new_jwk = _make_ec_jwk()
+        with pytest.raises(AcmeProblem):
+            service.create_or_find(
+                new_jwk, tos_agreed=True, eab_payload=_make_eab_jws("kid-a", key_a, new_jwk)
+            )
+
 
 class TestSingleUseClaim:
     """The single-use credential is claimed atomically (BUG-050)."""

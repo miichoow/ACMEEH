@@ -27,7 +27,7 @@ from acmeeh.app.errors import (
     USER_ACTION_REQUIRED,
     AcmeProblem,
 )
-from acmeeh.core.jws import compute_thumbprint, validate_eab_jws
+from acmeeh.core.jws import EabSignatureError, compute_thumbprint, validate_eab_jws
 from acmeeh.core.types import AccountStatus, NotificationType
 from acmeeh.logging import security_events
 from acmeeh.models.account import Account, AccountContact
@@ -271,19 +271,28 @@ class AccountService:
             # The binding must be cryptographically verified and must belong to the
             # credential the account was registered with; otherwise any account could
             # attach itself to another team's EAB (and inherit its grants).
-            cred = self._parse_and_verify_eab(
-                eab_payload,
-                jwk,
-                allow_used=True,
-                request_url=request_url,
-            )
-            if cred.id != existing.eab_credential_id:
-                raise AcmeProblem(
-                    UNAUTHORIZED,
-                    "Account is not bound to this EAB credential",
+            try:
+                cred = self._parse_and_verify_eab(
+                    eab_payload,
+                    jwk,
+                    allow_used=True,
+                    request_url=request_url,
                 )
-            if cred.effective_max_accounts(reusable_default=self._eab_reusable) != 1:
-                self._eab_repo.bind_account(cred.kid, existing.id)
+            except EabSignatureError:
+                if not self._is_own_eab(existing, eab_payload):
+                    raise
+                # Signed before a key rotation. The request is authenticated by the account
+                # key and the account already holds what this EAB grants, so a client that
+                # keeps sending it is let through; the binding itself is ignored.
+                log.info("Ignoring the outdated EAB re-sent by account %s", existing.id)
+            else:
+                if cred.id != existing.eab_credential_id:
+                    raise AcmeProblem(
+                        UNAUTHORIZED,
+                        "Account is not bound to this EAB credential",
+                    )
+                if cred.effective_max_accounts(reusable_default=self._eab_reusable) != 1:
+                    self._eab_repo.bind_account(cred.kid, existing.id)
         # Always sync EAB→account linkage by account_id so that
         # profiles/identifiers added to the EAB after registration
         # are picked up without requiring a new newAccount call.
@@ -295,6 +304,13 @@ class AccountService:
         contacts = self._contacts.find_by_account(existing.id)
         log.debug("Found existing account %s for thumbprint", existing.id)
         return existing, contacts, False
+
+    def _is_own_eab(self, existing: Account, eab_payload: dict[str, Any]) -> bool:
+        """Tell whether a well-formed EAB names the account's own, unrevoked credential."""
+        protected = eab_payload["protected"]
+        header = json.loads(base64.urlsafe_b64decode(protected + "=" * (-len(protected) % 4)))
+        cred = self._eab_repo.find_by_kid(header["kid"])
+        return cred is not None and not cred.revoked and cred.id == existing.eab_credential_id
 
     def _create_with_eab(
         self,

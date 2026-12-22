@@ -1084,6 +1084,10 @@ def compute_thumbprint(jwk_dict: dict[str, Any]) -> str:
 # --- EAB inner JWS validation (RFC 8555 S7.3.4) --------------------------
 
 
+class EabSignatureError(AcmeProblem):
+    """A well-formed EAB whose HMAC does not match the credential's key."""
+
+
 def validate_eab_jws(
     eab_jws: dict[str, Any],
     outer_jwk: dict[str, Any],
@@ -1227,7 +1231,7 @@ def validate_eab_jws(
             f"EAB HMAC verification failed for kid={eab_kid}",
         )
         msg = "EAB HMAC signature verification failed"
-        raise AcmeProblem(UNAUTHORIZED, msg)
+        raise EabSignatureError(UNAUTHORIZED, msg)
 
     return eab_kid
 
