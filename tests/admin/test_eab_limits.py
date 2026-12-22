@@ -40,6 +40,13 @@ def test_remaining_accounts(max_accounts, registered, remaining):
     assert cred.remaining_accounts(reusable_default=False) == remaining
 
 
+@pytest.mark.parametrize("max_accounts", [None, 0, 3])
+@pytest.mark.parametrize("reusable_default", [True, False])
+def test_revoked_credential_has_no_place_left(max_accounts, reusable_default):
+    cred = _cred(max_accounts=max_accounts, accounts_registered=1, used=True, revoked=True)
+    assert cred.remaining_accounts(reusable_default=reusable_default) == 0
+
+
 def test_used_without_counter_counts_for_one():
     """A node of an older version sets ``used`` but does not know the counter."""
     cred = _cred(used=True, accounts_registered=0)

@@ -538,7 +538,7 @@ Every credential returned by this API also carries:
    * - ``accounts_registered``
      - Accounts ever created with the credential; never decreases
    * - ``remaining_accounts``
-     - Accounts that can still be created; ``null`` means unlimited
+     - Accounts that can still be created; ``null`` means unlimited, ``0`` once revoked
    * - ``active_accounts``
      - Accounts whose status is ``valid``
    * - ``hmac_rotated_at``

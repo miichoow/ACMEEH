@@ -63,6 +63,8 @@ class EabCredential:
 
     def remaining_accounts(self, *, reusable_default: bool) -> int | None:
         """Return how many accounts can still be created, ``None`` when unlimited."""
+        if self.revoked:
+            return 0
         limit = self.effective_max_accounts(reusable_default=reusable_default)
         return None if limit is None else max(limit - self.registered_count, 0)
 
