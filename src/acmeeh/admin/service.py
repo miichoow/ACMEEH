@@ -557,6 +557,46 @@ class AdminUserService:
 
         return account, contacts, eab_kid, profile_id
 
+    def revoke_account(
+        self,
+        account_id: UUID,
+        *,
+        reason: str = "",
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> tuple[Account, str | None]:
+        """Revoke one ACME account (RFC 8555 §7.1.2) and return it with its EAB kid.
+
+        Its certificates stay valid and its place on the EAB stays taken.
+        """
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+        from acmeeh.core.types import AccountStatus  # noqa: PLC0415
+
+        if self._accounts is None or self._account_service is None:
+            msg = "about:blank"
+            raise AcmeProblem(msg, "Account revocation is not available", status=503)
+        if self._accounts.find_by_id(account_id) is None:
+            msg = "about:blank"
+            raise AcmeProblem(msg, "ACME account not found", status=404)
+
+        revoked = self._account_service.revoke(account_id, reason=f"admin:{reason}")
+        if revoked is None:
+            current = self._accounts.find_by_id(account_id)
+            deactivated = current is not None and current.status == AccountStatus.DEACTIVATED
+            msg = "urn:acmeeh:admin:error:conflict"
+            raise AcmeProblem(
+                msg,
+                "Account is deactivated" if deactivated else "Account is already revoked",
+                status=409,
+            )
+
+        eab_kid = self._accounts.find_eab_kids_for_accounts([account_id]).get(account_id)
+        details: dict[str, Any] = {"account_id": str(account_id), "reason": reason}
+        if eab_kid is not None:
+            details["eab_kid"] = eab_kid
+        self._log_action(actor_id, "revoke_account", details=details, ip_address=ip_address)
+        return revoked, eab_kid
+
     # -- Audit log search --
 
     def search_audit_log(

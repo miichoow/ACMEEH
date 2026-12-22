@@ -1392,6 +1392,21 @@ def get_account(account_id: UUID) -> ResponseReturnValue:
     )
 
 
+@admin_bp.route("/accounts/<uuid:account_id>/revoke", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def revoke_account(account_id: UUID) -> ResponseReturnValue:
+    """Revoke one ACME account; its certificates are left alone."""
+    data = _json_body() or {}
+    account, eab_kid = _get_admin_service().revoke_account(
+        account_id,
+        reason=_require_str(data, "reason", max_length=255),
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_account(account, eab_kid=eab_kid))
+
+
 # -------------------------------------------------------------------
 # Certificate search & inventory
 # -------------------------------------------------------------------
