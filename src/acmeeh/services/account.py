@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from psycopg.errors import UniqueViolation
+from pypgkit import RepositoryError
 
 from acmeeh.app.errors import (
     ACCOUNT_DOES_NOT_EXIST,
@@ -338,7 +339,13 @@ class AccountService:
         so it must not be left with a half-registered account (missing contacts,
         ``email.require_contact`` bypassed) that a retry with the same key would find.
         """
-        self._accounts.create(account)
+        try:
+            self._accounts.create(account)
+        except RepositoryError as exc:
+            # PyPGKit wraps the database error; the caller handles a key registered meanwhile.
+            if isinstance(exc.__cause__, UniqueViolation):
+                raise exc.__cause__ from None
+            raise
         if not contacts:
             return
         try:

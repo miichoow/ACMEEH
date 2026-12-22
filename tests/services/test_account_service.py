@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from psycopg.errors import UniqueViolation
+from pypgkit import RepositoryError
 
 from acmeeh.app.errors import (
     ACCOUNT_DOES_NOT_EXIST,
@@ -193,6 +195,30 @@ class TestCreateOrFind:
         svc.create_or_find(self.JWK, contact=["mailto:a@b.com"], tos_agreed=True)
         hooks.dispatch.assert_called_once()
         notifier.notify.assert_called_once()
+
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_test")
+    def test_same_key_registered_meanwhile_returns_that_account(self, mock_tp):
+        """PyPGKit wraps the unique violation in a RepositoryError."""
+        twin = _make_account()
+        repo = MagicMock()
+        repo.find_by_thumbprint.side_effect = [None, twin]
+        error = RepositoryError("Failed to create entity")
+        error.__cause__ = UniqueViolation("idx_accounts_jwk_thumbprint")
+        repo.create.side_effect = error
+        contacts = MagicMock()
+        svc = _make_service(account_repo=repo, contact_repo=contacts)
+        account, _, created = svc.create_or_find(self.JWK, contact=["mailto:a@example.com"])
+        assert (account, created) == (twin, False)
+        contacts.replace_for_account.assert_not_called()
+        repo.delete.assert_not_called()
+
+    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_test")
+    def test_other_database_errors_are_not_hidden(self, mock_tp):
+        repo = MagicMock()
+        repo.find_by_thumbprint.side_effect = [None, _make_account()]
+        repo.create.side_effect = RepositoryError("connection lost")
+        with pytest.raises(RepositoryError, match="connection lost"):
+            _make_service(account_repo=repo).create_or_find(self.JWK)
 
 
 # ---------------------------------------------------------------------------
