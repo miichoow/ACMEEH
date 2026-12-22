@@ -54,6 +54,7 @@ def new_account():
         tos_agreed=tos_agreed,
         eab_payload=eab_payload,
         request_url=g.jws.protected_header.get("url"),
+        ip_address=request.remote_addr,
     )
 
     body = serialize_account(account, contacts, container.urls)

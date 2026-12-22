@@ -53,6 +53,9 @@ def account_created(
     account_id: UUID,
     thumbprint: str,
     contacts: list[str],
+    *,
+    eab_kid: str | None = None,
+    ip_address: str | None = None,
 ) -> None:
     """Log creation of a new ACME account."""
     _emit(
@@ -61,6 +64,8 @@ def account_created(
         account_id,
         thumbprint=thumbprint,
         contacts=contacts,
+        eab_kid=eab_kid,
+        ip_address=ip_address,
     )
 
 

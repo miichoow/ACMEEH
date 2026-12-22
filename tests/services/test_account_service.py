@@ -531,29 +531,3 @@ class TestContactsRefusedBeforeAnyWrite:
             svc.create_or_find(self.JWK, contact=["mailto:a@example.com"])
         created = repo.create.call_args.args[0]
         repo.delete.assert_called_once_with(created.id)
-
-    @patch("acmeeh.services.account.compute_thumbprint", return_value="tp_new")
-    def test_contact_write_failure_releases_the_single_use_eab(self, mock_tp):
-        repo = MagicMock()
-        repo.find_by_thumbprint.return_value = None
-        contact_repo = MagicMock()
-        contact_repo.replace_for_account.side_effect = RuntimeError("db down")
-        eab_repo = MagicMock()
-        svc = AccountService(
-            account_repo=repo,
-            contact_repo=contact_repo,
-            email_settings=_email_settings(),
-            tos_settings=_tos_settings(),
-            eab_repo=eab_repo,
-            eab_required=True,
-            eab_reusable=False,
-        )
-        cred = SimpleNamespace(id=uuid4(), kid="kid-1")
-        with (
-            patch.object(svc, "_parse_and_verify_eab", return_value=cred),
-            pytest.raises(RuntimeError),
-        ):
-            svc.create_or_find(self.JWK, contact=["mailto:a@example.com"], eab_payload={"x": 1})
-        eab_repo.claim.assert_called_once_with("kid-1")
-        eab_repo.release.assert_called_once_with("kid-1")
-        eab_repo.bind_account.assert_not_called()

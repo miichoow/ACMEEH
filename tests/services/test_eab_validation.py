@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from acmeeh.admin.models import EabCredential
 from acmeeh.app.errors import AcmeProblem
 from acmeeh.core.jws import validate_eab_jws
 from acmeeh.core.types import AccountStatus
@@ -79,11 +80,18 @@ class FakeEabCredential:
     revoked: bool = False
     used: bool = False
     account_id: UUID | None = None
+    max_accounts: int | None = None
+    accounts_registered: int = 0
+
+    registered_count = EabCredential.registered_count
+    effective_max_accounts = EabCredential.effective_max_accounts
+    remaining_accounts = EabCredential.remaining_accounts
 
 
 class StubEabRepo:
-    def __init__(self):
+    def __init__(self, accounts=None):
         self._creds: dict[str, FakeEabCredential] = {}
+        self._accounts = accounts
 
     def add(self, cred: FakeEabCredential):
         self._creds[cred.kid] = cred
@@ -91,28 +99,22 @@ class StubEabRepo:
     def find_by_kid(self, kid: str) -> FakeEabCredential | None:
         return self._creds.get(kid)
 
-    def mark_used(self, kid: str, account_id: UUID):
-        cred = self._creds.get(kid)
-        if cred:
-            cred.used = True
-            cred.account_id = account_id
+    def register_account(self, cred, account, contacts, *, reusable_default):
+        current = self._creds[cred.kid]
+        full = current.remaining_accounts(reusable_default=reusable_default) == 0
+        if current.revoked or full:
+            return False
+        if self._accounts is not None:
+            self._accounts.create(account)
+        current.accounts_registered = current.registered_count + 1
+        current.used = True
+        current.account_id = account.id
+        return True
 
     def bind_account(self, kid: str, account_id: UUID):
         cred = self._creds.get(kid)
         if cred:
             cred.account_id = account_id
-
-    def claim(self, kid: str):
-        cred = self._creds.get(kid)
-        if cred is None or cred.used or cred.revoked:
-            return None
-        cred.used = True
-        return cred
-
-    def release(self, kid: str):
-        cred = self._creds.get(kid)
-        if cred:
-            cred.used = False
 
     def copy_to_account_by_kid(self, kid: str, account_id: UUID):
         pass
@@ -503,35 +505,32 @@ class TestEabReusable:
         )
         assert created is True
 
-    def test_mark_used_not_called_when_reusable(self):
-        """Credential should not be marked used when eab_reusable=True."""
-        _, jwk = _make_ec_jwk()
-        hmac_key = _make_hmac_key()
+    def test_used_is_set_in_reusable_mode_and_freezes_the_credential_later(self):
+        """Turning eab_reusable off must not leave one more account to credentials in use."""
+        key = _make_hmac_key()
+        repo = StubEabRepo()
+        repo.add(FakeEabCredential(id=uuid4(), kid="shared", hmac_key=key))
 
-        eab_repo = StubEabRepo()
-        eab_repo.add(
-            FakeEabCredential(
-                id=uuid4(),
-                kid="stay-fresh",
-                hmac_key=hmac_key,
+        def register(reusable):
+            _, jwk = _make_ec_jwk()
+            service = AccountService(
+                account_repo=StubAccountRepo(),
+                contact_repo=StubContactRepo(),
+                email_settings=FakeEmailSettings(),
+                tos_settings=FakeTosSettings(),
+                eab_repo=repo,
+                eab_required=True,
+                eab_reusable=reusable,
             )
-        )
+            return service.create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("shared", key, jwk)
+            )
 
-        service = AccountService(
-            account_repo=StubAccountRepo(),
-            contact_repo=StubContactRepo(),
-            email_settings=FakeEmailSettings(),
-            tos_settings=FakeTosSettings(),
-            eab_repo=eab_repo,
-            eab_required=True,
-            eab_reusable=True,
-        )
-
-        eab_payload = _make_eab_jws("stay-fresh", hmac_key, jwk)
-        service.create_or_find(jwk, tos_agreed=True, eab_payload=eab_payload)
-
-        cred = eab_repo.find_by_kid("stay-fresh")
-        assert cred.used is False
+        register(reusable=True)
+        assert repo.find_by_kid("shared").used is True
+        with pytest.raises(AcmeProblem) as exc_info:
+            register(reusable=False)
+        assert "already been used" in exc_info.value.detail
 
     def test_used_eab_still_rejected_when_not_reusable(self):
         """Default behaviour: used credential is rejected when eab_reusable=False."""
@@ -618,12 +617,12 @@ class TestExistingAccountEab:
         _, jwk = _make_ec_jwk()
         key_a = _make_hmac_key()
         key_b = _make_hmac_key()
-        eab_repo = StubEabRepo()
+        accounts = StubAccountRepo()
+        eab_repo = StubEabRepo(accounts)
         cred_a = FakeEabCredential(id=uuid4(), kid="kid-a", hmac_key=key_a)
         cred_b = FakeEabCredential(id=uuid4(), kid="kid-b", hmac_key=key_b)
         eab_repo.add(cred_a)
         eab_repo.add(cred_b)
-        accounts = StubAccountRepo()
         service = self._service(eab_repo, accounts, reusable=reusable)
         account, _, created = service.create_or_find(
             jwk,
@@ -696,8 +695,13 @@ class TestSingleUseClaim:
         repo = StubEabRepo()
         repo.add(FakeEabCredential(id=uuid4(), kid="race", hmac_key=key))
         accounts = StubAccountRepo()
+
         # Another worker consumes the credential between verification and claim
-        repo.claim = lambda kid: None
+        def lost(cred, account, contacts, *, reusable_default):
+            repo.find_by_kid("race").used = True
+            return False
+
+        repo.register_account = lost
         service = self._service(repo, accounts)
         with pytest.raises(AcmeProblem) as exc_info:
             service.create_or_find(
@@ -706,23 +710,74 @@ class TestSingleUseClaim:
         assert "already been used" in exc_info.value.detail
         assert accounts._accounts == {}
 
-    def test_claim_is_released_when_account_creation_fails(self):
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"revoked": True}, "has been revoked"),
+            ({"hmac_key": "rotated"}, "Invalid EAB credential"),
+            ({"max_accounts": 2, "accounts_registered": 2}, "reached its account limit"),
+        ],
+    )
+    def test_refusal_tells_what_changed_since_the_verification(self, change, message):
+        from dataclasses import replace
+
         _, jwk = _make_ec_jwk()
         key = _make_hmac_key()
         repo = StubEabRepo()
-        repo.add(FakeEabCredential(id=uuid4(), kid="boom", hmac_key=key))
-        accounts = StubAccountRepo()
+        repo.add(FakeEabCredential(id=uuid4(), kid="late", hmac_key=key))
 
-        def _fail(entity):
-            raise RuntimeError("db down")
+        def refused(cred, account, contacts, *, reusable_default):
+            repo.add(replace(cred, **change))
+            return False
 
-        accounts.create = _fail
-        service = self._service(repo, accounts)
-        with pytest.raises(RuntimeError):
-            service.create_or_find(
-                jwk, tos_agreed=True, eab_payload=_make_eab_jws("boom", key, jwk)
+        repo.register_account = refused
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._service(repo).create_or_find(
+                jwk, tos_agreed=True, eab_payload=_make_eab_jws("late", key, jwk)
             )
-        assert repo.find_by_kid("boom").used is False
+        assert message in exc_info.value.detail
+
+    def test_same_key_registered_meanwhile_returns_that_account(self):
+        from psycopg.errors import UniqueViolation
+
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        accounts = StubAccountRepo()
+        repo = StubEabRepo(accounts)
+        repo.add(FakeEabCredential(id=uuid4(), kid="twin", hmac_key=key))
+
+        def twin_wins(cred, account, contacts, *, reusable_default):
+            accounts.create(account)
+            raise UniqueViolation("idx_accounts_jwk_thumbprint")
+
+        repo.register_account = twin_wins
+        account, _, created = self._service(repo, accounts).create_or_find(
+            jwk, tos_agreed=True, eab_payload=_make_eab_jws("twin", key, jwk)
+        )
+        assert created is False
+        assert accounts.find_by_thumbprint(account.jwk_thumbprint) is account
+
+    def test_registration_event_names_the_credential_and_the_address(self):
+        from unittest.mock import MagicMock
+
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        repo = StubEabRepo()
+        cred = FakeEabCredential(id=uuid4(), kid="web-01", hmac_key=key)
+        repo.add(cred)
+        service = self._service(repo)
+        service._hooks = MagicMock()
+        service.create_or_find(
+            jwk,
+            tos_agreed=True,
+            eab_payload=_make_eab_jws("web-01", key, jwk),
+            ip_address="192.0.2.7",
+        )
+        event, ctx = service._hooks.dispatch.call_args.args
+        assert event == "account.registration"
+        assert ctx["eab_kid"] == "web-01"
+        assert ctx["eab_credential_id"] == str(cred.id)
+        assert ctx["ip_address"] == "192.0.2.7"
 
     def test_successful_registration_consumes_credential(self):
         _, jwk = _make_ec_jwk()

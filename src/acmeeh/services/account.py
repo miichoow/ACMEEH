@@ -15,6 +15,8 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from psycopg.errors import UniqueViolation
+
 from acmeeh.app.errors import (
     ACCOUNT_DOES_NOT_EXIST,
     EXTERNAL_ACCOUNT_REQUIRED,
@@ -31,6 +33,7 @@ from acmeeh.logging import security_events
 from acmeeh.models.account import Account, AccountContact
 
 if TYPE_CHECKING:
+    from acmeeh.admin.models import EabCredential
     from acmeeh.config.settings import AccountSettings, EmailSettings, TosSettings
     from acmeeh.hooks.registry import HookRegistry
     from acmeeh.repositories.account import (
@@ -98,6 +101,7 @@ class AccountService:
         tos_agreed: bool = False,  # noqa: FBT001, FBT002
         eab_payload: dict[str, Any] | None = None,
         request_url: str | None = None,
+        ip_address: str | None = None,
     ) -> tuple[Account, list[AccountContact], bool]:
         """Create a new account or return existing one for the same key.
 
@@ -109,6 +113,8 @@ class AccountService:
             Optional list of ``mailto:`` URIs.
         tos_agreed:
             Whether the client agreed to the terms of service.
+        ip_address:
+            Client address, reported with the registration event.
 
         Returns
         -------
@@ -122,42 +128,7 @@ class AccountService:
         # Check for existing account with same key
         existing = self._accounts.find_by_thumbprint(thumbprint)
         if existing is not None:
-            self._require_usable(existing)
-            # Sync EAB-linked permissions on every returning registration
-            # (handles linkage added/changed after initial account creation)
-            if eab_payload is not None and self._eab_repo is not None:
-                # The binding must be cryptographically verified and must
-                # belong to the credential the account was registered
-                # with; otherwise any account could attach itself to
-                # another team's EAB (and inherit its grants).
-                cred = self._parse_and_verify_eab(
-                    eab_payload,
-                    jwk,
-                    allow_used=True,
-                    request_url=request_url,
-                )
-                if cred.id != existing.eab_credential_id:
-                    raise AcmeProblem(
-                        UNAUTHORIZED,
-                        "Account is not bound to this EAB credential",
-                    )
-                if self._eab_reusable:
-                    self._eab_repo.bind_account(cred.kid, existing.id)
-            # Always sync EAB→account linkage by account_id so that
-            # profiles/identifiers added to the EAB after registration
-            # are picked up without requiring a new newAccount call.
-            if self._eab_repo is not None:
-                try:
-                    self._eab_repo.sync_linkage_to_account(existing.id)
-                except Exception:  # noqa: BLE001
-                    log.debug(
-                        "EAB linkage sync skipped for account %s",
-                        existing.id,
-                        exc_info=True,
-                    )
-            contacts = self._contacts.find_by_account(existing.id)
-            log.debug("Found existing account %s for thumbprint", existing.id)
-            return existing, contacts, False
+            return self._return_existing(existing, jwk, eab_payload, request_url)
 
         # Enforce TOS agreement
         if self._tos.require_agreement and not tos_agreed:
@@ -179,12 +150,9 @@ class AccountService:
                 "External account binding is required",
             )
 
-        eab_kid: str | None = None
-        eab_credential_id: UUID | None = None
+        eab_cred: EabCredential | None = None
         if eab_payload is not None and self._eab_repo is not None:
             eab_cred = self._parse_and_verify_eab(eab_payload, jwk, request_url=request_url)
-            eab_kid = eab_cred.kid
-            eab_credential_id = eab_cred.id
         elif eab_payload is not None and self._eab_required:
             raise AcmeProblem(
                 EXTERNAL_ACCOUNT_REQUIRED,
@@ -209,56 +177,31 @@ class AccountService:
                 "At least one contact email is required",
             )
 
-        # Create account. ``eab_credential_id`` is set immutably at
-        # registration time so EAB revocation can later cascade to every
-        # account ever registered with that credential (RFC 8555 §7.1.2),
-        # even when ``acme.eab_reusable`` has rebound the EAB since.
+        # ``eab_credential_id`` is set immutably at registration time so EAB revocation
+        # can later cascade to every account ever registered with that credential
+        # (RFC 8555 §7.1.2).
         account_id = uuid4()
-        # Single-use credentials are claimed atomically *before* the account
-        # is created, so concurrent registrations cannot all succeed.
-        claimed = False
-        if eab_kid is not None and self._eab_repo is not None and not self._eab_reusable:
-            if self._eab_repo.claim(eab_kid) is None:
-                raise AcmeProblem(
-                    UNAUTHORIZED,
-                    "EAB credential has already been used",
-                )
-            claimed = True
+        eab_kid = eab_cred.kid if eab_cred is not None else None
         account = Account(
             id=account_id,
             jwk_thumbprint=thumbprint,
             jwk=jwk,
             status=AccountStatus.VALID,
             tos_agreed=tos_agreed,
-            eab_credential_id=eab_credential_id,
+            eab_credential_id=eab_cred.id if eab_cred is not None else None,
         )
-        try:
-            self._accounts.create(account)
-        except Exception:
-            if claimed:
-                self._eab_repo.release(eab_kid)  # type: ignore[union-attr, arg-type]
-            raise
-
-        # Contacts go in one transaction right after the account. Should that still fail, the
-        # account is removed again: the client got an error, so it must not be left with a
-        # half-registered account (missing contacts, ``email.require_contact`` bypassed) that a
-        # retry with the same key would merely find.
         created_contacts = [replace(entity, account_id=account_id) for entity in contact_entities]
-        if created_contacts:
-            try:
-                self._contacts.replace_for_account(account_id, created_contacts)
-            except Exception:
-                try:
-                    self._accounts.delete(account_id)
-                except Exception:
-                    log.exception("Could not remove account %s after a contact failure", account_id)
-                if claimed:
-                    self._eab_repo.release(eab_kid)  # type: ignore[union-attr, arg-type]
+        try:
+            if eab_cred is not None:
+                self._create_with_eab(eab_cred, account, created_contacts)
+            else:
+                self._create_without_eab(account, created_contacts)
+        except UniqueViolation:
+            # The same key was registered by a concurrent request.
+            twin = self._accounts.find_by_thumbprint(thumbprint)
+            if twin is None:
                 raise
-
-        # Bind the credential to the new account
-        if eab_kid is not None and self._eab_repo is not None:
-            self._eab_repo.bind_account(eab_kid, account_id)
+            return self._return_existing(twin, jwk, eab_payload, request_url)
 
         # Auto-copy EAB-linked identifiers and CSR profile to the new account
         if eab_kid is not None and self._eab_repo is not None:
@@ -281,6 +224,8 @@ class AccountService:
             account_id,
             thumbprint,
             [c.contact_uri for c in created_contacts],
+            eab_kid=eab_kid,
+            ip_address=ip_address,
         )
 
         if self._metrics:
@@ -305,10 +250,99 @@ class AccountService:
                     "contacts": [c.contact_uri for c in created_contacts],
                     "jwk_thumbprint": thumbprint,
                     "tos_agreed": tos_agreed,
+                    "eab_kid": eab_kid,
+                    "eab_credential_id": str(eab_cred.id) if eab_cred is not None else None,
+                    "ip_address": ip_address,
                 },
             )
 
         return account, created_contacts, True
+
+    def _return_existing(
+        self,
+        existing: Account,
+        jwk: dict[str, Any],
+        eab_payload: dict[str, Any] | None,
+        request_url: str | None,
+    ) -> tuple[Account, list[AccountContact], bool]:
+        """Return the account that already holds this key."""
+        self._require_usable(existing)
+        if eab_payload is not None and self._eab_repo is not None:
+            # The binding must be cryptographically verified and must belong to the
+            # credential the account was registered with; otherwise any account could
+            # attach itself to another team's EAB (and inherit its grants).
+            cred = self._parse_and_verify_eab(
+                eab_payload,
+                jwk,
+                allow_used=True,
+                request_url=request_url,
+            )
+            if cred.id != existing.eab_credential_id:
+                raise AcmeProblem(
+                    UNAUTHORIZED,
+                    "Account is not bound to this EAB credential",
+                )
+            if cred.effective_max_accounts(reusable_default=self._eab_reusable) != 1:
+                self._eab_repo.bind_account(cred.kid, existing.id)
+        # Always sync EAB→account linkage by account_id so that
+        # profiles/identifiers added to the EAB after registration
+        # are picked up without requiring a new newAccount call.
+        if self._eab_repo is not None:
+            try:
+                self._eab_repo.sync_linkage_to_account(existing.id)
+            except Exception:  # noqa: BLE001
+                log.debug("EAB linkage sync skipped for account %s", existing.id, exc_info=True)
+        contacts = self._contacts.find_by_account(existing.id)
+        log.debug("Found existing account %s for thumbprint", existing.id)
+        return existing, contacts, False
+
+    def _create_with_eab(
+        self,
+        cred: EabCredential,
+        account: Account,
+        contacts: list[AccountContact],
+    ) -> None:
+        """Create the account on a place of *cred*, or raise ``unauthorized``."""
+        if self._eab_repo.register_account(
+            cred, account, contacts, reusable_default=self._eab_reusable
+        ):
+            return
+        # Revoked, rotated or filled since the verification: read it again to say which.
+        current = self._eab_repo.find_by_kid(cred.kid)
+        if current is None or current.hmac_key != cred.hmac_key:
+            raise AcmeProblem(UNAUTHORIZED, "Invalid EAB credential")
+        if current.revoked:
+            raise AcmeProblem(UNAUTHORIZED, "EAB credential has been revoked")
+        raise self._eab_full(current)
+
+    def _create_without_eab(self, account: Account, contacts: list[AccountContact]) -> None:
+        """Create the account and its contacts.
+
+        Should the contacts fail, the account is removed again: the client got an error,
+        so it must not be left with a half-registered account (missing contacts,
+        ``email.require_contact`` bypassed) that a retry with the same key would find.
+        """
+        self._accounts.create(account)
+        if not contacts:
+            return
+        try:
+            self._contacts.replace_for_account(account.id, contacts)
+        except Exception:
+            try:
+                self._accounts.delete(account.id)
+            except Exception:
+                log.exception("Could not remove account %s after a contact failure", account.id)
+            raise
+
+    def _eab_full(self, cred: EabCredential) -> AcmeProblem:
+        """Return the refusal for a credential without a free place."""
+        single = cred.effective_max_accounts(reusable_default=self._eab_reusable) == 1
+        return AcmeProblem(
+            UNAUTHORIZED,
+            "EAB credential has already been used"
+            if single
+            else "EAB credential has reached its account limit",
+        )
 
     def _parse_and_verify_eab(
         self,
@@ -317,7 +351,7 @@ class AccountService:
         *,
         allow_used: bool = False,
         request_url: str | None = None,
-    ) -> Any:  # noqa: ANN401
+    ) -> EabCredential:
         """Parse the EAB protected header and verify the HMAC binding.
 
         With *allow_used* an already-consumed single-use credential is
@@ -375,11 +409,8 @@ class AccountService:
                 UNAUTHORIZED,
                 "EAB credential has been revoked",
             )
-        if cred.used and not self._eab_reusable and not allow_used:
-            raise AcmeProblem(
-                UNAUTHORIZED,
-                "EAB credential has already been used",
-            )
+        if not allow_used and cred.remaining_accounts(reusable_default=self._eab_reusable) == 0:
+            raise self._eab_full(cred)
         return cred
 
     def _notify_registration_failure(

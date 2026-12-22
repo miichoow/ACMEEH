@@ -104,16 +104,6 @@ class StubEabRepo:
     def find_all_ordered(self) -> list[EabCredential]:
         return sorted(self._creds.values(), key=lambda c: c.created_at, reverse=True)
 
-    def mark_used(self, kid: str, account_id: UUID) -> EabCredential | None:
-        for c in self._creds.values():
-            if c.kid == kid and not c.used and not c.revoked:
-                from dataclasses import replace
-
-                updated = replace(c, used=True, account_id=account_id)
-                self._creds[c.id] = updated
-                return updated
-        return None
-
     def revoke(self, cred_id: UUID) -> EabCredential | None:
         cred = self._creds.get(cred_id)
         if cred is None:
