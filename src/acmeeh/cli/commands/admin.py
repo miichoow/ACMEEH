@@ -47,8 +47,12 @@ def _create_user(config, args) -> None:
         if container.admin_service is None:
             sys.exit(1)
 
-        _user, _password = container.admin_service.create_user(
+        user, password = container.admin_service.create_user(
             username,
             email,
             admin_role,
         )
+
+    # The only time the password is available. Logs go to stderr, so stdout holds nothing else.
+    print(f"Username: {user.username}")
+    print(f"Password: {password}")
