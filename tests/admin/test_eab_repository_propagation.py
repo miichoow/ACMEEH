@@ -28,15 +28,21 @@ def _squash(sql: str) -> str:
 
 @pytest.fixture()
 def db():
-    with patch("acmeeh.admin.repository.Database") as database:
+    with (
+        patch("acmeeh.admin.repository.Database") as database,
+        patch("acmeeh.admin.repository.UnitOfWork") as uow,
+    ):
         instance = MagicMock()
         database.get_instance.return_value = instance
+        uow.return_value.__enter__.return_value = instance
+        uow.return_value.__exit__.return_value = False
         yield instance
 
 
 def _executed(db) -> tuple[str, tuple]:
-    db.execute.assert_called_once()
-    sql, params = db.execute.call_args.args
+    """Return the statement that changes the accounts, after the optional row lock."""
+    *locks, (sql, params) = (call.args for call in db.execute.call_args_list)
+    assert all("FOR UPDATE" in lock for lock, _ in locks)
     return _squash(sql), params
 
 
@@ -68,6 +74,23 @@ class TestAccountScope:
         # Regression: the single-valued pointer must not be the only join.
         assert "ec.account_id = aai.account_id" not in sql
         assert "ec.account_id = acp.account_id" not in sql
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "propagate_identifier_remove",
+        "propagate_csr_profile_assign",
+        "propagate_csr_profile_unassign",
+    ],
+)
+def test_change_waits_for_the_copies_in_progress(db, method):
+    """See ``tests/pg/test_eab_linkage_race.py`` for the behaviour on a real PostgreSQL."""
+    eab_id = uuid4()
+    getattr(_repo(), method)(eab_id, uuid4())
+    sql, params = db.execute.call_args_list[0].args
+    assert "FROM admin.eab_credentials WHERE id = %s FOR UPDATE" in sql
+    assert params == (eab_id,)
 
 
 class TestIdentifierAdd:

@@ -48,6 +48,13 @@ def db():
         yield instance
 
 
+@pytest.fixture()
+def uow(db):
+    with patch("acmeeh.admin.repository.UnitOfWork") as uow_class:
+        uow_class.return_value.__exit__.return_value = False
+        yield uow_class.return_value.__enter__.return_value
+
+
 def _user_row(**kw):
     row = {
         "id": uuid4(),
@@ -367,23 +374,26 @@ class TestEabCredentialRepository:
         assert "revoked = false" in sql
         assert params == (acct, "kid-1")
 
-    def test_copy_to_account_by_kid(self, db):
+    def test_copy_to_account_by_kid(self, uow):
         acct = uuid4()
         self.repo.copy_to_account_by_kid("kid-1", acct)
-        assert db.execute.call_count == 2
-        (ident_sql, ident_params), (prof_sql, prof_params) = (
-            c.args for c in db.execute.call_args_list
+        (lock_sql, lock_params), (ident_sql, ident_params), (prof_sql, prof_params) = (
+            c.args for c in uow.execute.call_args_list
         )
+        assert "FOR SHARE" in lock_sql
+        assert lock_params == ("kid-1",)
         assert "account_allowed_identifiers" in ident_sql
         assert "account_csr_profiles" in prof_sql
         assert ident_params == prof_params == (acct, "kid-1")
 
-    def test_sync_linkage_to_account(self, db):
+    def test_sync_linkage_to_account(self, uow):
         acct = uuid4()
         self.repo.sync_linkage_to_account(acct)
-        assert db.execute.call_count == 2
-        for call in db.execute.call_args_list:
-            sql, params = call.args
+        lock, *copies = (c.args for c in uow.execute.call_args_list)
+        assert "FOR SHARE" in lock[0]
+        assert lock[1] == (acct,)
+        assert len(copies) == 2
+        for sql, params in copies:
             assert "a.eab_credential_id" in sql
             assert params == (acct, acct)
 

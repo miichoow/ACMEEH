@@ -240,6 +240,17 @@ _EAB_ACCOUNTS_PREDICATE = (
 _OTHER_EAB_GRANTS_ACCOUNT = "(ec2.id = a.eab_credential_id OR ec2.account_id = a.id)"
 
 
+# Copying the links of an EAB to an account and changing them on the accounts exclude each
+# other. Otherwise a copy that has read a domain (or profile) but not written it yet would give
+# it back to the account right after its removal. Changes wait for the copies in progress; a
+# later copy reads the new links.
+_LOCK_LINKS_FOR_CHANGE_SQL = "SELECT 1 FROM admin.eab_credentials WHERE id = %s FOR UPDATE"
+_LOCK_LINKS_BY_KID_SQL = "SELECT 1 FROM admin.eab_credentials WHERE kid = %s FOR SHARE"
+_LOCK_LINKS_BY_ACCOUNT_SQL = (
+    "SELECT 1 FROM admin.eab_credentials "
+    "WHERE id = (SELECT eab_credential_id FROM accounts WHERE id = %s) FOR SHARE"
+)
+
 # Takes a place on an EAB credential.  Parameters: id, HMAC key that verified the signature,
 # ``acme.eab_reusable``.  No row: revoked, rotated since the verification, or full.
 # ``used`` counts for one account: older nodes set it without knowing the counter.
@@ -471,23 +482,24 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         distinguished from EAB-derived ones; removing the EAB link revokes them
         too.
         """
-        db = Database.get_instance()
-        db.execute(
-            "DELETE FROM admin.account_allowed_identifiers aai "
-            "USING accounts a "
-            "WHERE aai.allowed_identifier_id = %s "
-            "  AND aai.account_id = a.id "
-            f"  AND {_EAB_ACCOUNTS_PREDICATE} "
-            "  AND NOT EXISTS ("
-            "    SELECT 1 FROM admin.eab_allowed_identifiers eai2 "
-            "    JOIN admin.eab_credentials ec2 "
-            "      ON ec2.id = eai2.eab_credential_id "
-            "    WHERE eai2.allowed_identifier_id = aai.allowed_identifier_id "
-            "      AND ec2.id <> %s "
-            f"      AND {_OTHER_EAB_GRANTS_ACCOUNT}"
-            "  )",
-            (identifier_id, eab_id, eab_id, eab_id),
-        )
+        with UnitOfWork(Database.get_instance()) as uow:
+            uow.execute(_LOCK_LINKS_FOR_CHANGE_SQL, (eab_id,))
+            uow.execute(
+                "DELETE FROM admin.account_allowed_identifiers aai "
+                "USING accounts a "
+                "WHERE aai.allowed_identifier_id = %s "
+                "  AND aai.account_id = a.id "
+                f"  AND {_EAB_ACCOUNTS_PREDICATE} "
+                "  AND NOT EXISTS ("
+                "    SELECT 1 FROM admin.eab_allowed_identifiers eai2 "
+                "    JOIN admin.eab_credentials ec2 "
+                "      ON ec2.id = eai2.eab_credential_id "
+                "    WHERE eai2.allowed_identifier_id = aai.allowed_identifier_id "
+                "      AND ec2.id <> %s "
+                f"      AND {_OTHER_EAB_GRANTS_ACCOUNT}"
+                "  )",
+                (identifier_id, eab_id, eab_id, eab_id),
+            )
 
     def find_identifiers_for_eab(self, eab_id: UUID) -> list[AllowedIdentifier]:
         """Return all allowed identifiers linked to an EAB credential."""
@@ -552,17 +564,18 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
 
         No-op when no account uses the EAB.
         """
-        db = Database.get_instance()
-        db.execute(
-            "INSERT INTO admin.account_csr_profiles "
-            "(account_id, csr_profile_id, assigned_by) "
-            "SELECT a.id, %s, %s FROM accounts a "
-            f"WHERE {_EAB_ACCOUNTS_PREDICATE} "
-            "ON CONFLICT (account_id) DO UPDATE "
-            "SET csr_profile_id = EXCLUDED.csr_profile_id, "
-            "    assigned_by = EXCLUDED.assigned_by",
-            (profile_id, assigned_by, eab_id, eab_id),
-        )
+        with UnitOfWork(Database.get_instance()) as uow:
+            uow.execute(_LOCK_LINKS_FOR_CHANGE_SQL, (eab_id,))
+            uow.execute(
+                "INSERT INTO admin.account_csr_profiles "
+                "(account_id, csr_profile_id, assigned_by) "
+                "SELECT a.id, %s, %s FROM accounts a "
+                f"WHERE {_EAB_ACCOUNTS_PREDICATE} "
+                "ON CONFLICT (account_id) DO UPDATE "
+                "SET csr_profile_id = EXCLUDED.csr_profile_id, "
+                "    assigned_by = EXCLUDED.assigned_by",
+                (profile_id, assigned_by, eab_id, eab_id),
+            )
 
     def propagate_csr_profile_unassign(self, eab_id: UUID, profile_id: UUID) -> None:
         """Remove the CSR profile from every account that holds this EAB.
@@ -571,23 +584,24 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         removed profile *and* no other EAB held by the same account still
         assigns it.
         """
-        db = Database.get_instance()
-        db.execute(
-            "DELETE FROM admin.account_csr_profiles acp "
-            "USING accounts a "
-            "WHERE acp.csr_profile_id = %s "
-            "  AND acp.account_id = a.id "
-            f"  AND {_EAB_ACCOUNTS_PREDICATE} "
-            "  AND NOT EXISTS ("
-            "    SELECT 1 FROM admin.eab_csr_profiles ecp2 "
-            "    JOIN admin.eab_credentials ec2 "
-            "      ON ec2.id = ecp2.eab_credential_id "
-            "    WHERE ecp2.csr_profile_id = acp.csr_profile_id "
-            "      AND ec2.id <> %s "
-            f"      AND {_OTHER_EAB_GRANTS_ACCOUNT}"
-            "  )",
-            (profile_id, eab_id, eab_id, eab_id),
-        )
+        with UnitOfWork(Database.get_instance()) as uow:
+            uow.execute(_LOCK_LINKS_FOR_CHANGE_SQL, (eab_id,))
+            uow.execute(
+                "DELETE FROM admin.account_csr_profiles acp "
+                "USING accounts a "
+                "WHERE acp.csr_profile_id = %s "
+                "  AND acp.account_id = a.id "
+                f"  AND {_EAB_ACCOUNTS_PREDICATE} "
+                "  AND NOT EXISTS ("
+                "    SELECT 1 FROM admin.eab_csr_profiles ecp2 "
+                "    JOIN admin.eab_credentials ec2 "
+                "      ON ec2.id = ecp2.eab_credential_id "
+                "    WHERE ecp2.csr_profile_id = acp.csr_profile_id "
+                "      AND ec2.id <> %s "
+                f"      AND {_OTHER_EAB_GRANTS_ACCOUNT}"
+                "  )",
+                (profile_id, eab_id, eab_id, eab_id),
+            )
 
     def find_csr_profile_for_eab(self, eab_id: UUID) -> CsrProfile | None:
         """Return the CSR profile assigned to an EAB credential, or None."""
@@ -625,31 +639,32 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
 
     def copy_to_account_by_kid(self, kid: str, account_id: UUID) -> None:
         """Copy EAB-linked identifiers and CSR profile to the account."""
-        db = Database.get_instance()
-        # Copy allowed identifiers
-        db.execute(
-            "INSERT INTO admin.account_allowed_identifiers "
-            "(allowed_identifier_id, account_id) "
-            "SELECT eai.allowed_identifier_id, %s "
-            "FROM admin.eab_allowed_identifiers eai "
-            "JOIN admin.eab_credentials ec ON ec.id = eai.eab_credential_id "
-            "WHERE ec.kid = %s "
-            "ON CONFLICT DO NOTHING",
-            (account_id, kid),
-        )
-        # Copy CSR profile
-        db.execute(
-            "INSERT INTO admin.account_csr_profiles "
-            "(account_id, csr_profile_id, assigned_by) "
-            "SELECT %s, ecp.csr_profile_id, ecp.assigned_by "
-            "FROM admin.eab_csr_profiles ecp "
-            "JOIN admin.eab_credentials ec ON ec.id = ecp.eab_credential_id "
-            "WHERE ec.kid = %s "
-            "ON CONFLICT (account_id) DO UPDATE "
-            "SET csr_profile_id = EXCLUDED.csr_profile_id, "
-            "    assigned_by = EXCLUDED.assigned_by",
-            (account_id, kid),
-        )
+        with UnitOfWork(Database.get_instance()) as uow:
+            uow.execute(_LOCK_LINKS_BY_KID_SQL, (kid,))
+            # Copy allowed identifiers
+            uow.execute(
+                "INSERT INTO admin.account_allowed_identifiers "
+                "(allowed_identifier_id, account_id) "
+                "SELECT eai.allowed_identifier_id, %s "
+                "FROM admin.eab_allowed_identifiers eai "
+                "JOIN admin.eab_credentials ec ON ec.id = eai.eab_credential_id "
+                "WHERE ec.kid = %s "
+                "ON CONFLICT DO NOTHING",
+                (account_id, kid),
+            )
+            # Copy CSR profile
+            uow.execute(
+                "INSERT INTO admin.account_csr_profiles "
+                "(account_id, csr_profile_id, assigned_by) "
+                "SELECT %s, ecp.csr_profile_id, ecp.assigned_by "
+                "FROM admin.eab_csr_profiles ecp "
+                "JOIN admin.eab_credentials ec ON ec.id = ecp.eab_credential_id "
+                "WHERE ec.kid = %s "
+                "ON CONFLICT (account_id) DO UPDATE "
+                "SET csr_profile_id = EXCLUDED.csr_profile_id, "
+                "    assigned_by = EXCLUDED.assigned_by",
+                (account_id, kid),
+            )
 
     def sync_linkage_to_account(self, account_id: UUID) -> None:
         """Sync EAB-linked identifiers and CSR profile to an account.
@@ -661,32 +676,33 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         last account to call bind_account() could see the EAB's identifiers
         via this sync; all earlier accounts got zero rows.
         """
-        db = Database.get_instance()
-        # Copy allowed identifiers via the immutable accounts.eab_credential_id
-        db.execute(
-            "INSERT INTO admin.account_allowed_identifiers "
-            "(allowed_identifier_id, account_id) "
-            "SELECT eai.allowed_identifier_id, %s "
-            "FROM admin.eab_allowed_identifiers eai "
-            "JOIN accounts a ON a.eab_credential_id = eai.eab_credential_id "
-            "WHERE a.id = %s "
-            "ON CONFLICT DO NOTHING",
-            (account_id, account_id),
-        )
-        # Copy CSR profile via the immutable accounts.eab_credential_id
-        db.execute(
-            "INSERT INTO admin.account_csr_profiles "
-            "(account_id, csr_profile_id, assigned_by) "
-            "SELECT %s, ecp.csr_profile_id, ecp.assigned_by "
-            "FROM admin.eab_csr_profiles ecp "
-            "JOIN accounts a ON a.eab_credential_id = ecp.eab_credential_id "
-            "WHERE a.id = %s "
-            "LIMIT 1 "
-            "ON CONFLICT (account_id) DO UPDATE "
-            "SET csr_profile_id = EXCLUDED.csr_profile_id, "
-            "    assigned_by = EXCLUDED.assigned_by",
-            (account_id, account_id),
-        )
+        with UnitOfWork(Database.get_instance()) as uow:
+            uow.execute(_LOCK_LINKS_BY_ACCOUNT_SQL, (account_id,))
+            # Copy allowed identifiers via the immutable accounts.eab_credential_id
+            uow.execute(
+                "INSERT INTO admin.account_allowed_identifiers "
+                "(allowed_identifier_id, account_id) "
+                "SELECT eai.allowed_identifier_id, %s "
+                "FROM admin.eab_allowed_identifiers eai "
+                "JOIN accounts a ON a.eab_credential_id = eai.eab_credential_id "
+                "WHERE a.id = %s "
+                "ON CONFLICT DO NOTHING",
+                (account_id, account_id),
+            )
+            # Copy CSR profile via the immutable accounts.eab_credential_id
+            uow.execute(
+                "INSERT INTO admin.account_csr_profiles "
+                "(account_id, csr_profile_id, assigned_by) "
+                "SELECT %s, ecp.csr_profile_id, ecp.assigned_by "
+                "FROM admin.eab_csr_profiles ecp "
+                "JOIN accounts a ON a.eab_credential_id = ecp.eab_credential_id "
+                "WHERE a.id = %s "
+                "LIMIT 1 "
+                "ON CONFLICT (account_id) DO UPDATE "
+                "SET csr_profile_id = EXCLUDED.csr_profile_id, "
+                "    assigned_by = EXCLUDED.assigned_by",
+                (account_id, account_id),
+            )
 
 
 class AllowedIdentifierRepository(BaseRepository[AllowedIdentifier]):
