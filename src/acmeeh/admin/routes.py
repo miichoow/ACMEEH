@@ -648,6 +648,19 @@ def update_eab(cred_id: UUID) -> ResponseReturnValue:
     return jsonify(_eab_response(cred))
 
 
+@admin_bp.route("/eab/<uuid:cred_id>/rotate-hmac", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def rotate_eab_hmac(cred_id: UUID) -> ResponseReturnValue:
+    """Replace the HMAC key; the new one is only shown in this response."""
+    cred = _get_admin_service().rotate_eab_hmac(
+        cred_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(_eab_response(cred, include_hmac=True))
+
+
 @admin_bp.route("/eab/<uuid:cred_id>/revoke", methods=["POST"])
 @require_admin_auth
 @require_role("admin")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -54,6 +55,14 @@ class EabRepo:
         self.creds[cred_id] = new
         self.audit.append(entry)
         return new, entry
+
+    def rotate_hmac(self, cred_id, hmac_key, audit):
+        old = self.creds[cred_id]
+        if old.revoked:
+            return None
+        self.creds[cred_id] = replace(old, hmac_key=hmac_key, hmac_rotated_at=datetime.now(UTC))
+        self.audit.append(audit)
+        return self.creds[cred_id]
 
 
 @pytest.fixture()
@@ -179,3 +188,29 @@ def test_list_shows_usage(api, eab):
     eab.active[cred.id] = 1
     (row,) = api("GET", "/eab").get_json()
     assert (row["remaining_accounts"], row["active_accounts"]) == (1, 1)
+
+
+@pytest.mark.parametrize("used", [False, True])
+def test_rotation_changes_only_the_key(api, eab, hooks, used):
+    cred = _add(eab, used=used, accounts_registered=int(used), max_accounts=2, label="web")
+    resp = api("POST", f"/eab/{cred.id}/rotate-hmac")
+    assert resp.status_code == 200
+    body, after = resp.get_json(), eab.creds[cred.id]
+    assert body["hmac_key"] == after.hmac_key != cred.hmac_key
+    assert len(after.hmac_key) == 43
+    assert body["hmac_rotated_at"]
+    assert replace(after, hmac_key=cred.hmac_key, hmac_rotated_at=None) == cred
+    (entry,) = eab.audit
+    assert (entry.action, entry.details) == ("rotate_eab_hmac", {"kid": cred.kid})
+    for secret in (cred.hmac_key, after.hmac_key):
+        assert secret not in repr(entry)
+        assert secret not in repr(hooks.dispatch.call_args)
+
+
+def test_rotation_refusals(api, eab):
+    revoked = _add(eab, revoked=True)
+    assert api("POST", f"/eab/{revoked.id}/rotate-hmac").status_code == 409
+    assert api("POST", f"/eab/{uuid4()}/rotate-hmac").status_code == 404
+    denied = api("POST", f"/eab/{revoked.id}/rotate-hmac", role=AdminRole.AUDITOR)
+    assert denied.status_code == 403
+    assert eab.audit == []

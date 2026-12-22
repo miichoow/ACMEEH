@@ -392,6 +392,25 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         )
         return {r["eab_credential_id"]: r["n"] for r in rows}
 
+    def rotate_hmac(
+        self, cred_id: UUID, hmac_key: str, audit: AuditLogEntry
+    ) -> EabCredential | None:
+        """Replace the HMAC key and store *audit* in one transaction.
+
+        Should the audit entry fail, the former key stays valid: the admin would never
+        have seen the new one.  Returns ``None`` when the credential is absent or revoked.
+        """
+        with UnitOfWork(Database.get_instance()) as uow:
+            row = uow.fetch_one(
+                "UPDATE admin.eab_credentials SET hmac_key = %s, hmac_rotated_at = now() "
+                "WHERE id = %s AND revoked = false RETURNING *",
+                (hmac_key, cred_id),
+            )
+            if row is None:
+                return None
+            uow.insert("admin.audit_log", audit_row(audit))
+        return self._row_to_entity(row)
+
     def revoke(self, cred_id: UUID) -> EabCredential | None:
         """Revoke an EAB credential."""
         db = Database.get_instance()

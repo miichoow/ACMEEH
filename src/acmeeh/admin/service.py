@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
+import secrets
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -75,6 +77,11 @@ _KEY_TYPE_LABELS = (
     "ML-DSA-65",
     "ML-DSA-87",
 )
+
+
+def _generate_hmac_key() -> str:
+    """Return a 256-bit HMAC key, base64url-encoded without padding."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
 
 
 def _limit_for_display(max_accounts: int | None) -> int | str | None:
@@ -625,9 +632,6 @@ class AdminUserService:
         Return the credential with the plaintext HMAC key
         (base64url-encoded).
         """
-        import base64  # noqa: PLC0415
-        import secrets  # noqa: PLC0415
-
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
 
         if self._eab is None:
@@ -655,14 +659,10 @@ class AdminUserService:
                 status=409,
             )
 
-        # Generate 256-bit HMAC key, base64url-encoded (no padding)
-        hmac_raw = secrets.token_bytes(32)
-        hmac_key = base64.urlsafe_b64encode(hmac_raw).rstrip(b"=").decode("ascii")
-
         cred = EabCredential(
             id=uuid4(),
             kid=kid.strip(),
-            hmac_key=hmac_key,
+            hmac_key=_generate_hmac_key(),
             label=label,
             created_by=actor_id,
             max_accounts=max_accounts,
@@ -763,6 +763,28 @@ class AdminUserService:
             }
             for c in creds
         }
+
+    def rotate_eab_hmac(
+        self,
+        cred_id: UUID,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> EabCredential:
+        """Give the credential a new HMAC key; its accounts keep working."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        cred = self.get_eab(cred_id)
+        assert self._eab is not None  # noqa: S101 - checked by get_eab
+        entry = self._new_audit_entry(
+            actor_id, "rotate_eab_hmac", details={"kid": cred.kid}, ip_address=ip_address
+        )
+        updated = self._eab.rotate_hmac(cred_id, _generate_hmac_key(), entry)
+        if updated is None:
+            msg = "urn:acmeeh:admin:error:conflict"
+            raise AcmeProblem(msg, "EAB credential is revoked", status=409)
+        self._dispatch_audit(entry)
+        return updated
 
     def revoke_eab(
         self,

@@ -202,3 +202,23 @@ def test_frozen_credential_opens_above_the_registered_count(pg):
     for limit, accepted in ((2, False), (5, False), (6, True)):
         repo.update_max_accounts(cred.id, limit, lambda *_: _audit(cred.kid))
         assert _register(pg, cred) is accepted
+
+
+def test_rotation_refuses_a_registration_verified_with_the_former_key(pg):
+    repo = EabCredentialRepository(pg)
+    verified = _new_eab(pg, max_accounts=0)
+    rotated = repo.rotate_hmac(verified.id, "key-2", _audit(verified.kid))
+    assert (rotated.hmac_key, rotated.hmac_rotated_at is not None) == ("key-2", True)
+    assert _register(pg, verified) is False
+    assert _count_accounts(pg, verified) == 0
+    assert _register(pg, rotated) is True
+
+
+def test_failed_audit_undoes_the_rotation(pg):
+    repo = EabCredentialRepository(pg)
+    cred = _new_eab(pg)
+    entry = _audit(cred.kid)
+    repo.rotate_hmac(cred.id, "key-2", entry)
+    with pytest.raises(Exception, match="duplicate key"):
+        repo.rotate_hmac(cred.id, "key-3", entry)  # same audit id: the insert fails
+    assert repo.find_by_id(cred.id).hmac_key == "key-2"
