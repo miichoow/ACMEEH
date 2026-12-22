@@ -161,11 +161,18 @@ class SchemaOutOfDateError(RuntimeError):
 
 
 def find_missing_columns(db: Any) -> list[str]:
-    """Return the :data:`REQUIRED_COLUMNS` that the database does not have yet."""
+    """Return the :data:`REQUIRED_COLUMNS` that the database does not have yet.
+
+    Reads ``pg_catalog``: ``information_schema`` hides the columns on which the role has no
+    right, which is legitimate when the admin API is disabled.
+    """
     present = db.fetch_value(
-        "SELECT array_agg(table_schema || '.' || table_name || '.' || column_name) "
-        "FROM information_schema.columns "
-        "WHERE table_schema = 'admin' AND table_name = 'eab_credentials'",
+        "SELECT array_agg(n.nspname || '.' || c.relname || '.' || a.attname) "
+        "FROM pg_catalog.pg_attribute a "
+        "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'admin' AND c.relname = 'eab_credentials' "
+        "AND a.attnum > 0 AND NOT a.attisdropped",
     )
     if present is not None and not isinstance(present, list):
         msg = "unexpected answer to the column query"

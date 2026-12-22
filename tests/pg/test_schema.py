@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import psycopg
 import pytest
 from pypgkit.setup import init_schema
 from tests.pg.conftest import SCHEMA_PATH
 
 from acmeeh.admin.routes import ADMIN_USERNAME_MAX_LENGTH, EAB_LABEL_MAX_LENGTH
-from acmeeh.db.init import expected_tables, find_missing_tables
+from acmeeh.db.init import expected_tables, find_missing_columns, find_missing_tables
 from acmeeh.services.account import MAX_CONTACT_URI_LENGTH
 
 pytestmark = pytest.mark.postgres
@@ -25,6 +27,22 @@ def _column_size(pg, table: str, column: str) -> int:
 
 def test_applied_schema_has_every_expected_table(pg):
     assert find_missing_tables(pg) == []
+
+
+def test_columns_are_found_by_a_role_without_rights_on_the_admin_schema(pg, pg_config):
+    """``information_schema`` hides them from such a role, and the server refused to start."""
+    kwargs = pg_config.get_connection_kwargs()
+    kwargs.pop("conninfo", None)
+    with psycopg.connect(**kwargs) as conn:  # rolled back: the role does not outlive the test
+        conn.execute("CREATE ROLE acmeeh_restricted")
+        conn.execute("SET LOCAL ROLE acmeeh_restricted")
+        restricted = SimpleNamespace(fetch_value=lambda query: conn.execute(query).fetchone()[0])
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'admin'"
+        ).fetchone() == (0,)
+        missing = find_missing_columns(restricted)
+        conn.rollback()
+    assert missing == []
 
 
 def test_missing_table_is_reported_then_restored(pg, pg_config):

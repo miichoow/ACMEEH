@@ -459,7 +459,7 @@ class TestRunDb:
 
         mock_db = MagicMock()
         mock_db.fetch_value.side_effect = lambda sql, *a: (
-            list(REQUIRED_COLUMNS) if "information_schema.columns" in sql else expected_tables()
+            list(REQUIRED_COLUMNS) if "pg_attribute" in sql else expected_tables()
         )
 
         with patch("acmeeh.db.init_database", return_value=mock_db):
@@ -473,7 +473,7 @@ class TestRunDb:
 
         mock_db = MagicMock()
         mock_db.fetch_value.side_effect = lambda sql, *a: (
-            [] if "information_schema.columns" in sql else expected_tables()
+            [] if "pg_attribute" in sql else expected_tables()
         )
         with (
             patch("acmeeh.db.init_database", return_value=mock_db),
