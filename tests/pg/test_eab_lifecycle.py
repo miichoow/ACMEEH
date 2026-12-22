@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -76,3 +78,86 @@ def test_migration_backfills_the_counter_once(pg, pg_config):
     )
     init_schema(pg_config, schema_path=SCHEMA_PATH)
     assert repo.find_by_id(reused.id).accounts_registered == 7
+
+
+def _register(pg, cred, contacts=(), *, reusable_default=False) -> bool:
+    return EabCredentialRepository(pg).register_account(
+        cred, _account(cred.id), contacts, reusable_default=reusable_default
+    )
+
+
+def _count_accounts(pg, cred) -> int:
+    return pg.fetch_value("SELECT count(*) FROM accounts WHERE eab_credential_id = %s", (cred.id,))
+
+
+@pytest.mark.parametrize(
+    ("max_accounts", "reusable_default", "accepted"),
+    [(None, False, 1), (2, False, 2), (2, True, 2), (0, False, 12), (None, True, 12)],
+)
+def test_concurrent_registrations_respect_the_limit(pg, max_accounts, reusable_default, accepted):
+    """Each thread has its own connection, like the workers of several nodes."""
+    cred = _new_eab(pg, max_accounts=max_accounts)
+    barrier = threading.Barrier(12)
+
+    def attempt(_):
+        barrier.wait(10)
+        return _register(pg, cred, reusable_default=reusable_default)
+
+    with ThreadPoolExecutor(12) as pool:
+        results = list(pool.map(attempt, range(12)))
+    assert results.count(True) == accepted
+    assert _count_accounts(pg, cred) == accepted
+    assert EabCredentialRepository(pg).find_by_id(cred.id).accounts_registered == accepted
+
+
+def test_failure_gives_the_place_back(pg):
+    cred = _new_eab(pg)
+
+    def failing():
+        raise RuntimeError("contact write failed")
+        yield
+
+    with pytest.raises(RuntimeError):
+        _register(pg, cred, failing())
+    after = EabCredentialRepository(pg).find_by_id(cred.id)
+    assert (after.used, after.accounts_registered, _count_accounts(pg, cred)) == (False, 0, 0)
+    assert _register(pg, cred) is True
+
+
+def test_frozen_credential_after_the_global_setting_is_turned_off(pg):
+    """An EAB used while reusable takes no further account once it is not."""
+    cred = _new_eab(pg)
+    assert _register(pg, cred, reusable_default=True)
+    assert _register(pg, cred, reusable_default=True)
+    assert _register(pg, cred, reusable_default=False) is False
+
+
+def test_credential_consumed_by_an_older_node_is_full(pg):
+    cred = _new_eab(pg)
+    pg.execute("UPDATE admin.eab_credentials SET used = true WHERE id = %s", (cred.id,))
+    assert _register(pg, cred) is False
+
+
+def test_revocation_waits_for_a_registration_and_sees_its_account(pg):
+    cred = _new_eab(pg)
+    repo = EabCredentialRepository(pg)
+    inside, finish = threading.Event(), threading.Event()
+
+    def blocking_contacts():
+        inside.set()
+        assert finish.wait(10)
+        yield from ()
+
+    with ThreadPoolExecutor(2) as pool:
+        registration = pool.submit(_register, pg, cred, blocking_contacts())
+        assert inside.wait(10)
+        revocation = pool.submit(repo.revoke, cred.id)
+        try:
+            with pytest.raises(TimeoutError):
+                revocation.result(timeout=0.5)
+        finally:
+            finish.set()
+        assert registration.result(10) is True
+        assert revocation.result(10).revoked is True
+    assert len(AccountRepository(pg).find_valid_by_eab_credential(cred.id)) == 1
+    assert _register(pg, cred, reusable_default=True) is False

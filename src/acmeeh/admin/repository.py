@@ -15,9 +15,14 @@ from acmeeh.admin.models import (
     EabCredential,
 )
 from acmeeh.core.types import AdminRole
+from acmeeh.db.unit_of_work import UnitOfWork
+from acmeeh.repositories.account import account_row, contact_row
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from uuid import UUID
+
+    from acmeeh.models.account import Account, AccountContact
 
 
 class AdminUserRepository(BaseRepository[AdminUser]):
@@ -230,6 +235,26 @@ _EAB_ACCOUNTS_PREDICATE = (
 _OTHER_EAB_GRANTS_ACCOUNT = "(ec2.id = a.eab_credential_id OR ec2.account_id = a.id)"
 
 
+# Takes a place on an EAB credential.  Parameters: id, HMAC key that verified the signature,
+# ``acme.eab_reusable``.  No row: revoked, rotated since the verification, or full.
+# ``used`` counts for one account: older nodes set it without knowing the counter.
+_RESERVE_ACCOUNT_SQL = """
+UPDATE admin.eab_credentials
+   SET accounts_registered = GREATEST(accounts_registered, used::int) + 1,
+       used = true,
+       used_at = COALESCE(used_at, now())
+ WHERE id = %s
+   AND revoked = false
+   AND hmac_key = %s
+   AND (CASE
+          WHEN max_accounts = 0 THEN true
+          WHEN max_accounts IS NULL AND %s THEN true
+          ELSE GREATEST(accounts_registered, used::int) < COALESCE(max_accounts, 1)
+        END)
+RETURNING id
+"""
+
+
 class EabCredentialRepository(BaseRepository[EabCredential]):
     schema = "admin"
     table_name = "eab_credentials"
@@ -281,6 +306,38 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
             as_dict=True,
         )
         return [self._row_to_entity(r) for r in rows]
+
+    def register_account(
+        self,
+        cred: EabCredential,
+        account: Account,
+        contacts: Iterable[AccountContact],
+        *,
+        reusable_default: bool,
+    ) -> bool:
+        """Create *account* and its contacts on a place of *cred*, all or nothing.
+
+        ``cred.hmac_key`` must be the key that verified the registration: a rotation
+        made since then refuses it.  The row lock is held until the commit, so a
+        concurrent revocation of the credential either comes first (nothing is
+        written) or waits, and its cascade then sees the account.
+
+        Returns ``False``, with nothing written, when no place could be taken.
+        """
+        with UnitOfWork(Database.get_instance()) as uow:
+            reserved = uow.fetch_one(
+                _RESERVE_ACCOUNT_SQL, (cred.id, cred.hmac_key, reusable_default)
+            )
+            if reserved is None:
+                return False
+            uow.insert("accounts", account_row(account))
+            for contact in contacts:
+                uow.insert("account_contacts", contact_row(contact))
+            uow.execute(
+                "UPDATE admin.eab_credentials SET account_id = %s WHERE id = %s",
+                (account.id, cred.id),
+            )
+        return True
 
     def mark_used(self, kid: str, account_id: UUID) -> EabCredential | None:
         """Mark an EAB credential as used and bind it to an account."""

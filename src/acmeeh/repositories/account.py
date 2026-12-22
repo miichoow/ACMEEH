@@ -18,6 +18,27 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def account_row(entity: Account) -> dict:
+    """Return the ``accounts`` columns of *entity*."""
+    return {
+        "id": entity.id,
+        "jwk_thumbprint": entity.jwk_thumbprint,
+        "jwk": Jsonb(entity.jwk),
+        "status": entity.status.value,
+        "tos_agreed": entity.tos_agreed,
+        "eab_credential_id": entity.eab_credential_id,
+    }
+
+
+def contact_row(entity: AccountContact) -> dict:
+    """Return the ``account_contacts`` columns of *entity*."""
+    return {
+        "id": entity.id,
+        "account_id": entity.account_id,
+        "contact_uri": entity.contact_uri,
+    }
+
+
 class AccountRepository(BaseRepository[Account]):
     table_name = "accounts"
     primary_key = "id"
@@ -35,14 +56,7 @@ class AccountRepository(BaseRepository[Account]):
         )
 
     def _entity_to_row(self, entity: Account) -> dict:
-        return {
-            "id": entity.id,
-            "jwk_thumbprint": entity.jwk_thumbprint,
-            "jwk": Jsonb(entity.jwk),
-            "status": entity.status.value,
-            "tos_agreed": entity.tos_agreed,
-            "eab_credential_id": entity.eab_credential_id,
-        }
+        return account_row(entity)
 
     def find_by_thumbprint(self, thumbprint: str) -> Account | None:
         """Find an account by its JWK thumbprint."""
@@ -230,11 +244,7 @@ class AccountContactRepository(BaseRepository[AccountContact]):
         )
 
     def _entity_to_row(self, entity: AccountContact) -> dict:
-        return {
-            "id": entity.id,
-            "account_id": entity.account_id,
-            "contact_uri": entity.contact_uri,
-        }
+        return contact_row(entity)
 
     def find_by_account(self, account_id: UUID) -> list[AccountContact]:
         """Return all contacts for a given account."""

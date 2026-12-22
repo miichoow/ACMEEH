@@ -30,7 +30,8 @@ from acmeeh.admin.repository import (
     CsrProfileRepository,
     EabCredentialRepository,
 )
-from acmeeh.core.types import AdminRole
+from acmeeh.core.types import AccountStatus, AdminRole
+from acmeeh.models.account import Account, AccountContact
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
@@ -552,3 +553,40 @@ class TestCsrProfileRepository:
         a, b = uuid4(), uuid4()
         db.fetch_all.return_value = [{"account_id": a}, {"account_id": b}]
         assert self.repo.find_accounts_for_profile(uuid4()) == [a, b]
+
+
+class TestRegisterAccount:
+    repo = EabCredentialRepository(MagicMock())
+
+    def _call(self, reserved):
+        cred = EabCredential(id=uuid4(), kid="k", hmac_key="verified")
+        account = Account(
+            id=uuid4(),
+            jwk_thumbprint="tp",
+            jwk={},
+            status=AccountStatus.VALID,
+            eab_credential_id=cred.id,
+        )
+        contact = AccountContact(id=uuid4(), account_id=account.id, contact_uri="mailto:a@b.lu")
+        with (
+            patch("acmeeh.admin.repository.Database"),
+            patch("acmeeh.admin.repository.UnitOfWork") as uow_class,
+        ):
+            uow = uow_class.return_value.__enter__.return_value
+            uow_class.return_value.__exit__.return_value = None
+            uow.fetch_one.return_value = reserved
+            done = self.repo.register_account(cred, account, [contact], reusable_default=False)
+        return done, uow, cred, account
+
+    def test_writes_everything_in_one_unit_of_work(self):
+        done, uow, cred, account = self._call({"id": 1})
+        assert done is True
+        assert uow.fetch_one.call_args.args[1] == (cred.id, "verified", False)
+        assert [c.args[0] for c in uow.insert.call_args_list] == ["accounts", "account_contacts"]
+        assert uow.execute.call_args.args[1] == (account.id, cred.id)
+
+    def test_writes_nothing_without_a_reservation(self):
+        done, uow, _, _ = self._call(None)
+        assert done is False
+        uow.insert.assert_not_called()
+        uow.execute.assert_not_called()
