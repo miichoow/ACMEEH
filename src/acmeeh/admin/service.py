@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from acmeeh.admin.auth import create_token
+from acmeeh.admin.description import current_description
 from acmeeh.admin.models import (
     AdminUser,
     AllowedIdentifier,
@@ -2074,7 +2075,10 @@ class AdminUserService:
         details: dict[str, Any] | None = None,
         ip_address: str | None = None,
     ) -> AuditLogEntry:
-        """Build an audit entry (not stored yet)."""
+        """Build an audit entry (not stored yet), with the description of the request."""
+        description = current_description()
+        if description is not None:
+            details = {**(details or {}), "description": description}
         return AuditLogEntry(
             id=uuid4(),
             user_id=user_id,

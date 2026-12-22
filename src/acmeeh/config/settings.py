@@ -1099,6 +1099,7 @@ class AdminApiSettings:
     password_length: int
     default_page_size: int
     max_page_size: int
+    require_description: bool = False
 
 
 def _build_admin_api(data: dict | None) -> AdminApiSettings:
@@ -1112,6 +1113,7 @@ def _build_admin_api(data: dict | None) -> AdminApiSettings:
         password_length=d.get("password_length", 20),
         default_page_size=d.get("default_page_size", 50),
         max_page_size=d.get("max_page_size", 1000),
+        require_description=d.get("require_description", False),
     )
 
 

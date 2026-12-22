@@ -19,6 +19,7 @@ from acmeeh.admin.auth import (
     require_admin_auth,
     require_role,
 )
+from acmeeh.admin.description import with_description
 from acmeeh.admin.pagination import (
     build_link_header,
     build_offset_link_header,
@@ -217,7 +218,9 @@ def _reject_nul_characters() -> None:
     """
     values: list[Any] = [*request.args.keys(), *request.args.values()]
     values += [v for v in (request.view_args or {}).values() if isinstance(v, str)]
-    if request.method in ("POST", "PATCH", "PUT") and "json" in (request.content_type or ""):
+    if request.method in ("POST", "PATCH", "PUT", "DELETE") and "json" in (
+        request.content_type or ""
+    ):
         values.append(request.get_json(silent=True))
     if contains_invalid_text(values):
         raise AcmeProblem(
@@ -581,6 +584,7 @@ def list_eab() -> ResponseReturnValue:
 @admin_bp.route("/eab", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def create_eab() -> ResponseReturnValue:
     """Create an EAB credential.
 
@@ -634,6 +638,7 @@ def get_eab(cred_id: UUID) -> ResponseReturnValue:
 @admin_bp.route("/eab/<uuid:cred_id>", methods=["PATCH"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def update_eab(cred_id: UUID) -> ResponseReturnValue:
     """Change the account limit of an EAB credential."""
     data = _json_body() or {}
@@ -651,6 +656,7 @@ def update_eab(cred_id: UUID) -> ResponseReturnValue:
 @admin_bp.route("/eab/<uuid:cred_id>/rotate-hmac", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def rotate_eab_hmac(cred_id: UUID) -> ResponseReturnValue:
     """Replace the HMAC key; the new one is only shown in this response."""
     cred = _get_admin_service().rotate_eab_hmac(
@@ -664,6 +670,7 @@ def rotate_eab_hmac(cred_id: UUID) -> ResponseReturnValue:
 @admin_bp.route("/eab/<uuid:cred_id>/revoke", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def revoke_eab(cred_id: UUID) -> ResponseReturnValue:
     """Revoke an EAB credential."""
     container = get_container()
@@ -700,6 +707,7 @@ def list_eab_identifiers(
 )
 @require_admin_auth
 @require_role("admin")
+@with_description
 def add_eab_identifier(
     cred_id: UUID,
     identifier_id: UUID,
@@ -720,6 +728,7 @@ def add_eab_identifier(
 )
 @require_admin_auth
 @require_role("admin")
+@with_description
 def remove_eab_identifier(
     cred_id: UUID,
     identifier_id: UUID,
@@ -813,6 +822,7 @@ def list_allowed_identifiers() -> ResponseReturnValue:
 @admin_bp.route("/allowed-identifiers", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def create_allowed_identifier() -> ResponseReturnValue:
     """Create a new allowed identifier."""
     data = _json_body()
@@ -865,6 +875,7 @@ def get_allowed_identifier(
 )
 @require_admin_auth
 @require_role("admin")
+@with_description
 def delete_allowed_identifier(
     identifier_id: UUID,
 ) -> ResponseReturnValue:
@@ -884,6 +895,7 @@ def delete_allowed_identifier(
 )
 @require_admin_auth
 @require_role("admin")
+@with_description
 def add_identifier_account(
     identifier_id: UUID,
     account_id: UUID,
@@ -905,6 +917,7 @@ def add_identifier_account(
 )
 @require_admin_auth
 @require_role("admin")
+@with_description
 def remove_identifier_account(
     identifier_id: UUID,
     account_id: UUID,
@@ -1408,6 +1421,7 @@ def get_account(account_id: UUID) -> ResponseReturnValue:
 @admin_bp.route("/accounts/<uuid:account_id>/revoke", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
+@with_description
 def revoke_account(account_id: UUID) -> ResponseReturnValue:
     """Revoke one ACME account; its certificates are left alone."""
     data = _json_body() or {}

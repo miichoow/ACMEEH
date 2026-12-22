@@ -99,3 +99,10 @@ class TestAdminApiValidation:
         assert config.settings.admin_api.base_path == "/mgmt"
         assert config.settings.admin_api.token_expiry_seconds == 7200
         assert config.settings.admin_api.password_length == 32
+
+
+def test_require_description_setting():
+    from acmeeh.config.settings import _build_admin_api
+
+    assert _build_admin_api({}).require_description is False
+    assert _build_admin_api({"require_description": True}).require_description is True
