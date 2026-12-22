@@ -467,7 +467,8 @@ Available Events
      - Context Keys
    * - ``account.registration``
      - ``on_account_registration``
-     - ``account_id``, ``contacts``, ``jwk_thumbprint``, ``tos_agreed``
+     - ``account_id``, ``contacts``, ``jwk_thumbprint``, ``tos_agreed``, ``eab_kid``,
+       ``eab_credential_id`` (both ``None`` without an EAB), ``ip_address``
    * - ``order.creation``
      - ``on_order_creation``
      - ``order_id``, ``account_id``, ``identifiers``, ``authz_ids``

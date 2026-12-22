@@ -62,10 +62,10 @@ Subcommands
    * - ``serve [--dev]``
      - Start the server (default action when no subcommand is given)
    * - ``db status``
-     - Check database connectivity and schema; exits 1 and lists the tables that are missing
-       after an upgrade
+     - Check database connectivity and schema; exits 1 and lists the tables and columns
+       that are missing after an upgrade
    * - ``db migrate``
-     - Run database schema migration
+     - Run database schema migration; needs ``database.auto_setup: true``, exits 1 otherwise
    * - ``ca test-sign``
      - Test CA backend with an ephemeral CSR
    * - ``crl rebuild``
@@ -86,6 +86,8 @@ Subcommands
    between workers). All statements use ``IF NOT EXISTS``, so with ``database.auto_setup: true``
    they are created at startup. With ``auto_setup: false`` run ``acmeeh db migrate`` once with a
    configuration that enables it; ``acmeeh db status`` and a startup warning list any missing table.
+   ACMEEH does not start while a column added by ``013_eab_lifecycle`` is missing: stop every
+   node before this migration, a rolling upgrade is not supported.
 
 .. tip::
 

@@ -362,7 +362,8 @@ ACME protocol settings including URL paths and policy.
    * - ``eab_reusable``
      - boolean
      - ``false``
-     - Allow EAB credentials to be reused across multiple accounts
+     - Default for EAB credentials without a ``max_accounts`` of their own: ``true`` allows any
+       number of accounts, ``false`` only one
    * - ``caa_enforce``
      - boolean
      - ``true``
@@ -1570,6 +1571,10 @@ See :doc:`admin` for endpoint documentation.
      - integer
      - ``1000``
      - Maximum pagination size
+   * - ``require_description``
+     - boolean
+     - ``false``
+     - Refuse EAB, identifier and account operations sent without a ``description``
 
 crl
 ---

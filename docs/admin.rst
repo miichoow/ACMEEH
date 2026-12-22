@@ -488,7 +488,7 @@ External Account Binding (EAB)
 ------------------------------
 
 When ``acme.eab_required`` is ``true``, ACME clients must present a valid
-EAB credential during account registration. Use these endpoints to create, list, and revoke EAB credentials.
+EAB credential during account registration. Use these endpoints to create, list, limit, rotate and revoke EAB credentials.
 
 **GET** ``/api/eab``
 
@@ -523,9 +523,31 @@ List all EAB credentials. *admin*
      }
    ]
 
+Every credential returned by this API also carries:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Field
+     - Description
+   * - ``max_accounts``
+     - Limit set on the credential: a number, ``"unlimited"``, or ``null`` to follow
+       ``acme.eab_reusable``
+   * - ``effective_max_accounts``
+     - Limit in force; ``null`` means unlimited
+   * - ``accounts_registered``
+     - Accounts ever created with the credential; never decreases
+   * - ``remaining_accounts``
+     - Accounts that can still be created; ``null`` means unlimited
+   * - ``active_accounts``
+     - Accounts whose status is ``valid``
+   * - ``hmac_rotated_at``
+     - Last rotation of the HMAC key, or ``null``
+
 **POST** ``/api/eab``
 
 Create a new EAB credential. The ``hmac_key`` is only returned in this response.
+``max_accounts`` and ``description`` are optional.
 *admin*
 
 **Request body:**
@@ -534,7 +556,9 @@ Create a new EAB credential. The ``hmac_key`` is only returned in this response.
 
    {
      "kid": "eab-key-003",
-     "label": "Team Gamma"
+     "label": "Team Gamma",
+     "max_accounts": 3,
+     "description": "INC-1234"
    }
 
 **Response 201:**
@@ -557,7 +581,8 @@ Create a new EAB credential. The ``hmac_key`` is only returned in this response.
 .. danger::
    **Important**
 
-   The ``hmac_key`` is base64url-encoded and is only shown at creation time.
+   The ``hmac_key`` is base64url-encoded and is only shown at creation time
+   (and after a rotation, for the new key).
    Provide the ``kid`` and ``hmac_key`` to the ACME client for use
    during account registration with External Account Binding.
 
@@ -617,6 +642,68 @@ this call). *admin*
    }
 
 **Error 404:** EAB credential not found.
+
+**PATCH** ``/api/eab/{cred_id}``
+
+Change how many ACME accounts may be created with the credential. *admin*
+
+.. code-block:: json
+
+   {"max_accounts": 3, "description": "INC-1234: three-node cluster"}
+
+``max_accounts`` is a positive integer, ``"unlimited"``, or ``null`` to follow
+``acme.eab_reusable``. Every account ever created counts, including revoked and
+deactivated ones. Lowering the limit blocks new accounts and never revokes existing
+ones. To open *n* places, set ``accounts_registered`` + *n*: a credential with 5
+accounts takes no new one until its limit is 6.
+
+Opening places gives value again to every copy of the HMAC key in circulation. When a
+machine is replaced, revoke its account, rotate the key, then raise the limit.
+
+**Error 409:** the credential is revoked.
+
+**POST** ``/api/eab/{cred_id}/rotate-hmac``
+
+Replace the HMAC key. The new ``hmac_key`` is only returned in this response. The kid,
+the identifiers and the existing accounts do not change. *admin*
+
+**Error 409:** the credential is revoked.
+
+.. warning::
+
+   Rotating the key is not enough after a leak. An account created by an intruder stays
+   active and receives the identifiers added later.
+
+   1. Rotate the key.
+   2. List the accounts of the credential (``GET /api/accounts?eab_kid=...``) and have
+      their owner confirm each one. Accounts that predate ``010_account_eab_link`` may
+      have no kid: check those too.
+   3. Revoke the unknown accounts (``POST /api/accounts/{id}/revoke``).
+   4. Revoke their certificates (``POST /api/certificates/bulk-revoke`` with
+      ``account_id``, first with ``dry_run``): they stay valid otherwise.
+
+Operation descriptions
+^^^^^^^^^^^^^^^^^^^^^^
+
+Operations that change an EAB credential, an allowed identifier or an account accept a
+``description`` in their JSON body (1024 characters at most), ``DELETE`` included. It is
+stored in the ``details`` of the audit entry and passed to the ``audit.entry`` hook. Never
+put a secret in it. A reverse proxy in front of the admin API must forward the body of
+``DELETE`` requests; with ``admin_api.require_description`` a lost body is answered by 400.
+
+What to tell ACME client owners
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- The HMAC key only serves to create an ACME account, never to order or renew.
+- Rotating it does not interrupt a client that is already registered.
+- Quote the kid, which is not secret, in every request. Never send the HMAC key.
+
+.. important::
+
+   Migration ``013_eab_lifecycle`` does not support a rolling upgrade: a node of an older
+   version creates accounts without counting them. Stop every node, run
+   ``acmeeh db migrate`` with ``database.auto_setup: true``, then start the new version.
+   ACMEEH refuses to start while the columns are missing.
 
 
 EAB Allowed Identifiers
@@ -1532,7 +1619,7 @@ List ACME accounts with filtering and offset-based pagination.
        Accepts ``true``/``false``/``1``/``0``.
    * - ``eab_kid``
      - string
-     - Return only the account bound to this EAB ``kid``. Implies ``eab_only=true``.
+     - Return only the accounts registered with this EAB ``kid``. Implies ``eab_only=true``.
    * - ``contact``
      - string
      - Case-insensitive substring match against registered contact URIs
@@ -1627,6 +1714,15 @@ registered via External Account Binding.
 * **401** — missing or invalid bearer token.
 * **403** — caller lacks the ``admin`` or ``auditor`` role.
 * **404** — no ACME account with that ID.
+
+**POST** ``/api/accounts/{account_id}/revoke``
+
+Revoke one ACME account. Body (optional): ``reason`` (255 characters) and
+``description``. Certificates already issued stay valid, an order already being issued
+by the CA may still complete, and the place on the EAB stays taken. *admin*
+
+**Error 404:** account not found. **Error 409:** the account is already revoked, or was
+deactivated by its client.
 
 
 Certificates
