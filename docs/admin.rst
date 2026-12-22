@@ -1718,8 +1718,9 @@ registered via External Account Binding.
 **POST** ``/api/accounts/{account_id}/revoke``
 
 Revoke one ACME account. Body (optional): ``reason`` (255 characters, on one line) and
-``description``. Certificates already issued stay valid, an order already being issued
-by the CA may still complete, and the place on the EAB stays taken. *admin*
+``description``. Both are internal: ``reason`` goes to the logs and the audit entry,
+``description`` to the audit entry, and the e-mail to the account owner contains neither.
+Certificates already issued stay valid, an order already being issued by the CA may still complete, and the place on the EAB stays taken. *admin*
 
 **Error 404:** account not found. **Error 409:** the account is already revoked, or was
 deactivated by its client.

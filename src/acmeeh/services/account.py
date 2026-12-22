@@ -626,7 +626,13 @@ class AccountService:
 
         return result
 
-    def revoke(self, account_id: UUID, *, reason: str = "") -> Account | None:
+    def revoke(
+        self,
+        account_id: UUID,
+        *,
+        reason: str = "",
+        public_reason: str | None = None,
+    ) -> Account | None:
         """Server-initiated account revocation (RFC 8555 §7.1.2).
 
         Transitions a valid account to ``revoked`` and cascades to its
@@ -634,6 +640,9 @@ class AccountService:
         not subject to the ``allow_deactivation`` client-policy flag —
         it is triggered by operators (e.g. when the account's EAB
         credential is revoked).
+
+        *reason* goes to the logs. The account owner is notified with
+        *public_reason* when it is given, with *reason* otherwise.
 
         Returns the updated account, or ``None`` when the account was
         not in ``valid`` status (already deactivated or revoked).
@@ -670,7 +679,7 @@ class AccountService:
                     account_id,
                     {
                         "account_id": str(account_id),
-                        "reason": reason or "unspecified",
+                        "reason": public_reason or reason or "unspecified",
                         "deactivated_authorizations": deactivated_count,
                     },
                 )

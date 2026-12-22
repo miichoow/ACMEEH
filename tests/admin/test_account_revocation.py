@@ -18,6 +18,7 @@ from acmeeh.app.errors import AcmeProblem, register_error_handlers
 from acmeeh.config.settings import AdminApiSettings
 from acmeeh.core.types import AccountStatus, AdminRole
 from acmeeh.models.account import Account
+from acmeeh.services.account import AccountService
 
 
 def _setup(status=AccountStatus.VALID, kid="web-01"):
@@ -42,11 +43,34 @@ def test_revokes_and_audits(kid):
     revoked, found_kid = service.revoke_account(account.id, reason="retired host")
     assert revoked.status == AccountStatus.REVOKED
     assert found_kid == kid
-    acme.revoke.assert_called_once_with(account.id, reason="admin:retired host")
+    acme.revoke.assert_called_once_with(
+        account.id, reason="admin:retired host", public_reason="revoked by an administrator"
+    )
     entry = audit.create.call_args.args[0]
     assert entry.action == "revoke_account"
     expected = {"account_id": str(account.id), "reason": "retired host"}
     assert entry.details == (expected | {"eab_kid": kid} if kid else expected)
+
+
+def test_reason_is_not_sent_to_the_account_owner():
+    """The owner may be the intruder: the e-mail must not tell what the admin wrote."""
+    _, account, _, audit = _setup()
+    revoked = replace(account, status=AccountStatus.REVOKED)
+    accounts, notifier = MagicMock(), MagicMock()
+    accounts.find_by_id.return_value = account
+    accounts.revoke.return_value = revoked
+    accounts.find_eab_kids_for_accounts.return_value = {}
+    acme = AccountService(
+        accounts, MagicMock(), MagicMock(), MagicMock(), notification_service=notifier
+    )
+    service = AdminUserService(
+        MagicMock(), audit, MagicMock(), account_repo=accounts, account_service=acme
+    )
+    service.revoke_account(account.id, reason="suspected compromise")
+    context = notifier.notify.call_args.args[2]
+    assert context["reason"] == "revoked by an administrator"
+    assert "suspected" not in str(notifier.mock_calls)
+    assert audit.create.call_args.args[0].details["reason"] == "suspected compromise"
 
 
 @pytest.mark.parametrize(

@@ -587,7 +587,11 @@ class AdminUserService:
             msg = "about:blank"
             raise AcmeProblem(msg, "ACME account not found", status=404)
 
-        revoked = self._account_service.revoke(account_id, reason=f"admin:{reason}")
+        revoked = self._account_service.revoke(
+            account_id,
+            reason=f"admin:{reason}",
+            public_reason="revoked by an administrator",
+        )
         if revoked is None:
             current = self._accounts.find_by_id(account_id)
             deactivated = current is not None and current.status == AccountStatus.DEACTIVATED
