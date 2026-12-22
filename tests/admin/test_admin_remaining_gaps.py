@@ -224,6 +224,9 @@ class StubAdminService:
         )
         return cred
 
+    def eab_usage(self, creds):
+        return {c.id: {} for c in creds}
+
     def list_eab(self):
         return []
 

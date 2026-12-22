@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
     from flask.typing import ResponseReturnValue
 
+    from acmeeh.admin.models import EabCredential
     from acmeeh.admin.service import AdminUserService
 
 log = logging.getLogger(__name__)
@@ -149,6 +150,7 @@ EAB_LABEL_MAX_LENGTH = 255  # admin.eab_credentials.label
 
 # Upper bound for ``offset`` (PostgreSQL OFFSET is a bigint; anything near it is nonsense anyway).
 _MAX_OFFSET = 2_147_483_647
+_MAX_INTEGER = 2_147_483_647  # PostgreSQL integer
 # Upper bound for the notification purge age (100 years); ``make_interval`` overflows long before int max.
 _MAX_PURGE_DAYS = 36_500
 
@@ -545,14 +547,35 @@ def get_audit_log() -> ResponseReturnValue:
 # -------------------------------------------------------------------
 
 
+def _parse_max_accounts(value: Any) -> int | None:  # noqa: ANN401
+    """Return the stored form of an account limit: ``None`` inherits, ``0`` is unlimited."""
+    if value is None:
+        return None
+    if value == "unlimited":
+        return 0
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_INTEGER:
+        return value
+    raise AcmeProblem(
+        "about:blank",
+        "'max_accounts' must be a positive integer, \"unlimited\" or null",
+        status=400,
+    )
+
+
+def _eab_response(cred: EabCredential, *, include_hmac: bool = False) -> dict[str, Any]:
+    """Serialize one credential with its account limit and usage."""
+    usage = _get_admin_service().eab_usage([cred]).get(cred.id)
+    return serialize_eab_credential(cred, include_hmac=include_hmac, usage=usage)
+
+
 @admin_bp.route("/eab", methods=["GET"])
 @require_admin_auth
 @require_role("admin")
 def list_eab() -> ResponseReturnValue:
     """List all EAB credentials."""
-    container = get_container()
     creds = _get_admin_service().list_eab()
-    return jsonify([serialize_eab_credential(c) for c in creds])
+    usage = _get_admin_service().eab_usage(creds)
+    return jsonify([serialize_eab_credential(c, usage=usage.get(c.id)) for c in creds])
 
 
 @admin_bp.route("/eab", methods=["POST"])
@@ -583,17 +606,19 @@ def create_eab() -> ResponseReturnValue:
 
     label = _require_str(data, "label", max_length=EAB_LABEL_MAX_LENGTH) if "label" in data else ""
 
-    container = get_container()
+    limit = {}
+    if "max_accounts" in data:
+        limit["max_accounts"] = _parse_max_accounts(data["max_accounts"])
+
     cred = _get_admin_service().create_eab(
         kid,
         label=label,
+        **limit,
         actor_id=g.admin_user.id,
         ip_address=request.remote_addr,
     )
 
-    return jsonify(
-        serialize_eab_credential(cred, include_hmac=True),
-    ), 201
+    return jsonify(_eab_response(cred, include_hmac=True)), 201
 
 
 @admin_bp.route("/eab/<uuid:cred_id>", methods=["GET"])
@@ -603,7 +628,24 @@ def get_eab(cred_id: UUID) -> ResponseReturnValue:
     """Get a specific EAB credential."""
     container = get_container()
     cred = _get_admin_service().get_eab(cred_id)
-    return jsonify(serialize_eab_credential(cred))
+    return jsonify(_eab_response(cred))
+
+
+@admin_bp.route("/eab/<uuid:cred_id>", methods=["PATCH"])
+@require_admin_auth
+@require_role("admin")
+def update_eab(cred_id: UUID) -> ResponseReturnValue:
+    """Change the account limit of an EAB credential."""
+    data = _json_body() or {}
+    if "max_accounts" not in data:
+        raise AcmeProblem("about:blank", "'max_accounts' is required", status=400)
+    cred = _get_admin_service().set_eab_max_accounts(
+        cred_id,
+        _parse_max_accounts(data["max_accounts"]),
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(_eab_response(cred))
 
 
 @admin_bp.route("/eab/<uuid:cred_id>/revoke", methods=["POST"])
@@ -617,7 +659,7 @@ def revoke_eab(cred_id: UUID) -> ResponseReturnValue:
         actor_id=g.admin_user.id,
         ip_address=request.remote_addr,
     )
-    return jsonify(serialize_eab_credential(cred))
+    return jsonify(_eab_response(cred))
 
 
 # -------------------------------------------------------------------

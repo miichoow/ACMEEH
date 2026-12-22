@@ -104,6 +104,9 @@ class StubAdminUserService:
         self._eab_creds[cred.id] = cred
         return cred
 
+    def eab_usage(self, creds):
+        return {c.id: {} for c in creds}
+
     def list_eab(self):
         self.__init_eab()
         return list(self._eab_creds.values())

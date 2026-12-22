@@ -44,13 +44,19 @@ def serialize_audit_log(entry: AuditLogEntry) -> dict:
     }
 
 
-def serialize_eab_credential(cred: EabCredential, *, include_hmac: bool = False) -> dict:
+def serialize_eab_credential(
+    cred: EabCredential,
+    *,
+    include_hmac: bool = False,
+    usage: dict[str, Any] | None = None,
+) -> dict:
     """Serialize an EAB credential.
 
     The HMAC key is only included when ``include_hmac=True``
-    (i.e. at creation time — the only time the admin sees it).
+    (at creation and rotation, the only times the admin sees it).
+    *usage* holds the account limit and counters.
     """
-    result = {
+    result: dict[str, Any] = {
         "id": str(cred.id),
         "kid": cred.kid,
         "label": cred.label,
@@ -60,7 +66,10 @@ def serialize_eab_credential(cred: EabCredential, *, include_hmac: bool = False)
         "used_at": cred.used_at.isoformat() if cred.used_at else None,
         "revoked": cred.revoked,
         "created_at": cred.created_at.isoformat(),
+        "hmac_rotated_at": cred.hmac_rotated_at.isoformat() if cred.hmac_rotated_at else None,
     }
+    if usage:
+        result.update(usage)
     if include_hmac:
         result["hmac_key"] = cred.hmac_key
     return result

@@ -19,7 +19,7 @@ from acmeeh.db.unit_of_work import UnitOfWork
 from acmeeh.repositories.account import account_row, contact_row
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from uuid import UUID
 
     from acmeeh.models.account import Account, AccountContact
@@ -114,6 +114,23 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         return db.fetch_value("SELECT count(*) FROM admin.users")
 
 
+def audit_row(entity: AuditLogEntry) -> dict:
+    """Return the ``admin.audit_log`` columns of *entity*."""
+    row: dict = {
+        "id": entity.id,
+        "action": entity.action,
+    }
+    if entity.user_id is not None:
+        row["user_id"] = entity.user_id
+    if entity.target_user_id is not None:
+        row["target_user_id"] = entity.target_user_id
+    if entity.details is not None:
+        row["details"] = Jsonb(entity.details)
+    if entity.ip_address is not None:
+        row["ip_address"] = entity.ip_address
+    return row
+
+
 class AuditLogRepository(BaseRepository[AuditLogEntry]):
     schema = "admin"
     table_name = "audit_log"
@@ -131,19 +148,7 @@ class AuditLogRepository(BaseRepository[AuditLogEntry]):
         )
 
     def _entity_to_row(self, entity: AuditLogEntry) -> dict:
-        row: dict = {
-            "id": entity.id,
-            "action": entity.action,
-        }
-        if entity.user_id is not None:
-            row["user_id"] = entity.user_id
-        if entity.target_user_id is not None:
-            row["target_user_id"] = entity.target_user_id
-        if entity.details is not None:
-            row["details"] = Jsonb(entity.details)
-        if entity.ip_address is not None:
-            row["ip_address"] = entity.ip_address
-        return row
+        return audit_row(entity)
 
     def find_by_user(self, user_id: UUID, limit: int = 100) -> list[AuditLogEntry]:
         """Return recent audit log entries for a specific user."""
@@ -338,6 +343,54 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
                 (account.id, cred.id),
             )
         return True
+
+    def update_max_accounts(
+        self,
+        cred_id: UUID,
+        max_accounts: int | None,
+        build_audit: Callable[[EabCredential, EabCredential, int], AuditLogEntry],
+    ) -> tuple[EabCredential, AuditLogEntry] | None:
+        """Change the account limit and write its audit entry in one transaction.
+
+        *build_audit* receives the credential before and after, and the number of its
+        valid accounts.  Returns ``None`` when the credential is absent or revoked.
+        """
+        with UnitOfWork(Database.get_instance()) as uow:
+            row = uow.fetch_one(
+                "SELECT * FROM admin.eab_credentials WHERE id = %s AND revoked = false FOR UPDATE",
+                (cred_id,),
+            )
+            if row is None:
+                return None
+            old = self._row_to_entity(row)
+            updated = uow.fetch_one(
+                "UPDATE admin.eab_credentials SET max_accounts = %s WHERE id = %s RETURNING *",
+                (max_accounts, cred_id),
+            )
+            active = uow.fetch_one(
+                "SELECT count(*) AS n FROM accounts "
+                "WHERE eab_credential_id = %s AND status = 'valid'",
+                (cred_id,),
+            )
+            assert updated is not None  # noqa: S101 - the row is locked
+            assert active is not None  # noqa: S101 - count(*) always returns a row
+            new = self._row_to_entity(updated)
+            entry = build_audit(old, new, active["n"])
+            uow.insert("admin.audit_log", audit_row(entry))
+        return new, entry
+
+    def count_active_accounts(self, cred_ids: list[UUID]) -> dict[UUID, int]:
+        """Return the number of valid accounts per credential (absent means none)."""
+        if not cred_ids:
+            return {}
+        rows = Database.get_instance().fetch_all(
+            "SELECT eab_credential_id, count(*) AS n FROM accounts "
+            "WHERE eab_credential_id = ANY(%s) AND status = 'valid' "
+            "GROUP BY eab_credential_id",
+            (cred_ids,),
+            as_dict=True,
+        )
+        return {r["eab_credential_id"]: r["n"] for r in rows}
 
     def revoke(self, cred_id: UUID) -> EabCredential | None:
         """Revoke an EAB credential."""

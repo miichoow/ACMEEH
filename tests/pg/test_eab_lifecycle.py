@@ -10,7 +10,7 @@ import pytest
 from pypgkit.setup import init_schema
 from tests.pg.conftest import SCHEMA_PATH
 
-from acmeeh.admin.models import EabCredential
+from acmeeh.admin.models import AuditLogEntry, EabCredential
 from acmeeh.admin.repository import EabCredentialRepository
 from acmeeh.core.types import AccountStatus
 from acmeeh.db.init import find_missing_columns
@@ -161,3 +161,44 @@ def test_revocation_waits_for_a_registration_and_sees_its_account(pg):
         assert revocation.result(10).revoked is True
     assert len(AccountRepository(pg).find_valid_by_eab_credential(cred.id)) == 1
     assert _register(pg, cred, reusable_default=True) is False
+
+
+def _audit(kid):
+    return AuditLogEntry(id=uuid4(), action="test", details={"kid": kid})
+
+
+def test_limit_change_and_audit_are_one_transaction(pg):
+    repo = EabCredentialRepository(pg)
+    cred = _new_eab(pg)
+    assert _register(pg, cred)
+    seen = []
+
+    def build(old, new, active):
+        seen.append((old.max_accounts, new.max_accounts, active))
+        return _audit(cred.kid)
+
+    updated, entry = repo.update_max_accounts(cred.id, 2, build)
+    assert (updated.max_accounts, seen) == (2, [(None, 2, 1)])
+    stored = "SELECT count(*) FROM admin.audit_log WHERE id = %s"
+    assert pg.fetch_value(stored, (entry.id,)) == 1
+
+    def failing(old, new, active):
+        raise RuntimeError("audit failed")
+
+    with pytest.raises(RuntimeError):
+        repo.update_max_accounts(cred.id, 9, failing)
+    assert repo.find_by_id(cred.id).max_accounts == 2
+    assert repo.count_active_accounts([cred.id, uuid4()]) == {cred.id: 1}
+
+    repo.revoke(cred.id)
+    assert repo.update_max_accounts(cred.id, 9, build) is None
+
+
+def test_frozen_credential_opens_above_the_registered_count(pg):
+    repo = EabCredentialRepository(pg)
+    cred = _new_eab(pg, max_accounts=0)
+    for _ in range(5):
+        assert _register(pg, cred)
+    for limit, accepted in ((2, False), (5, False), (6, True)):
+        repo.update_max_accounts(cred.id, limit, lambda *_: _audit(cred.kid))
+        assert _register(pg, cred) is accepted

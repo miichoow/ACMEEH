@@ -77,6 +77,11 @@ _KEY_TYPE_LABELS = (
 )
 
 
+def _limit_for_display(max_accounts: int | None) -> int | str | None:
+    """Return a stored account limit as the API shows it."""
+    return "unlimited" if max_accounts == 0 else max_accounts
+
+
 class AdminUserService:
     """Manage admin user CRUD, authentication, and auditing."""
 
@@ -96,9 +101,11 @@ class AdminUserService:
         account_service: AccountService | None = None,
         security_settings: Any = None,  # noqa: ANN401
         hook_registry: Any = None,  # noqa: ANN401
+        eab_reusable: bool = False,  # noqa: FBT001, FBT002
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
         self._hooks = hook_registry
+        self._eab_reusable = eab_reusable
         self._security = security_settings
         self._users = user_repo
         self._audit = audit_repo
@@ -568,6 +575,7 @@ class AdminUserService:
         kid: str,
         *,
         label: str = "",
+        max_accounts: int | None = None,
         actor_id: UUID | None = None,
         ip_address: str | None = None,
     ) -> EabCredential:
@@ -617,13 +625,17 @@ class AdminUserService:
             hmac_key=hmac_key,
             label=label,
             created_by=actor_id,
+            max_accounts=max_accounts,
         )
         cred = self._eab.create(cred)
 
+        details: dict[str, Any] = {"kid": kid, "label": label}
+        if max_accounts is not None:
+            details["max_accounts"] = _limit_for_display(max_accounts)
         self._log_action(
             actor_id,
             "create_eab",
-            details={"kid": kid, "label": label},
+            details=details,
             ip_address=ip_address,
         )
 
@@ -655,6 +667,62 @@ class AdminUserService:
                 status=404,
             )
         return cred
+
+    def set_eab_max_accounts(
+        self,
+        cred_id: UUID,
+        max_accounts: int | None,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> EabCredential:
+        """Change the account limit (``None`` inherits, ``0`` is unlimited).
+
+        Existing accounts are never revoked.
+        """
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        self.get_eab(cred_id)
+        assert self._eab is not None  # noqa: S101 - checked by get_eab
+
+        def build(old: EabCredential, new: EabCredential, active: int) -> AuditLogEntry:
+            return self._new_audit_entry(
+                actor_id,
+                "update_eab_policy",
+                details={
+                    "kid": new.kid,
+                    "old_max_accounts": _limit_for_display(old.max_accounts),
+                    "new_max_accounts": _limit_for_display(new.max_accounts),
+                    "accounts_registered": new.registered_count,
+                    "active_accounts": active,
+                },
+                ip_address=ip_address,
+            )
+
+        result = self._eab.update_max_accounts(cred_id, max_accounts, build)
+        if result is None:
+            msg = "urn:acmeeh:admin:error:conflict"
+            raise AcmeProblem(msg, "EAB credential is revoked", status=409)
+        updated, entry = result
+        self._dispatch_audit(entry)
+        return updated
+
+    def eab_usage(self, creds: list[EabCredential]) -> dict[UUID, dict[str, Any]]:
+        """Return the account limit and usage of each credential, as shown by the API."""
+        if self._eab is None or not creds:
+            return {}
+        active = self._eab.count_active_accounts([c.id for c in creds])
+        default = self._eab_reusable
+        return {
+            c.id: {
+                "max_accounts": _limit_for_display(c.max_accounts),
+                "effective_max_accounts": c.effective_max_accounts(reusable_default=default),
+                "accounts_registered": c.registered_count,
+                "remaining_accounts": c.remaining_accounts(reusable_default=default),
+                "active_accounts": active.get(c.id, 0),
+            }
+            for c in creds
+        }
 
     def revoke_eab(
         self,
@@ -1935,6 +2003,41 @@ class AdminUserService:
                     status=400,
                 )
 
+    def _new_audit_entry(
+        self,
+        user_id: UUID | None,
+        action: str,
+        *,
+        target_user_id: UUID | None = None,
+        details: dict[str, Any] | None = None,
+        ip_address: str | None = None,
+    ) -> AuditLogEntry:
+        """Build an audit entry (not stored yet)."""
+        return AuditLogEntry(
+            id=uuid4(),
+            user_id=user_id,
+            action=action,
+            target_user_id=target_user_id,
+            details=details,
+            ip_address=ip_address,
+        )
+
+    def _dispatch_audit(self, entry: AuditLogEntry) -> None:
+        """Tell the hooks about a stored audit entry."""
+        if self._hooks is None:
+            return
+        self._hooks.dispatch(
+            "audit.entry",
+            {
+                "audit_id": str(entry.id),
+                "action": entry.action,
+                "user_id": str(entry.user_id) if entry.user_id else None,
+                "target_user_id": str(entry.target_user_id) if entry.target_user_id else None,
+                "details": entry.details,
+                "ip_address": entry.ip_address,
+            },
+        )
+
     def _log_action(
         self,
         user_id: UUID | None,
@@ -1945,27 +2048,15 @@ class AdminUserService:
         ip_address: str | None = None,
     ) -> None:
         """Record an action in the audit log."""
-        entry = AuditLogEntry(
-            id=uuid4(),
-            user_id=user_id,
-            action=action,
+        entry = self._new_audit_entry(
+            user_id,
+            action,
             target_user_id=target_user_id,
             details=details,
             ip_address=ip_address,
         )
         self._audit.create(entry)
-        if self._hooks is not None:
-            self._hooks.dispatch(
-                "audit.entry",
-                {
-                    "audit_id": str(entry.id),
-                    "action": action,
-                    "user_id": str(user_id) if user_id else None,
-                    "target_user_id": str(target_user_id) if target_user_id else None,
-                    "details": details,
-                    "ip_address": ip_address,
-                },
-            )
+        self._dispatch_audit(entry)
 
     def _send_password_email(
         self,
