@@ -2,6 +2,10 @@
 -- PostgreSQL 14+
 -- =========================================================================
 
+-- Nodes started together apply this file one after the other: concurrent DDL fails with
+-- "tuple concurrently updated".  The file runs as one transaction, whose end frees the lock.
+SELECT pg_advisory_xact_lock(712005);
+
 -- ---------------------------------------------------------------------------
 -- Schema version tracking
 -- ---------------------------------------------------------------------------

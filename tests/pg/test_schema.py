@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import psycopg
@@ -43,6 +45,20 @@ def test_columns_are_found_by_a_role_without_rights_on_the_admin_schema(pg, pg_c
         missing = find_missing_columns(restricted)
         conn.rollback()
     assert missing == []
+
+
+def test_nodes_started_together_all_apply_the_schema(pg, pg_config):
+    """Without a lock, all but one failed with "tuple concurrently updated"."""
+    nodes = 4
+    barrier = threading.Barrier(nodes)
+
+    def start(_):
+        barrier.wait(10)
+        init_schema(pg_config, schema_path=SCHEMA_PATH)
+
+    with ThreadPoolExecutor(nodes) as pool:
+        for _ in range(3):
+            list(pool.map(start, range(nodes)))
 
 
 def test_missing_table_is_reported_then_restored(pg, pg_config):
