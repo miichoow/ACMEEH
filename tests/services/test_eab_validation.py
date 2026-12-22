@@ -826,6 +826,14 @@ class TestSingleUseClaim:
         assert (account, created) == (twin[0], False)
         assert repo.find_by_kid("twin").accounts_registered == 1
 
+    def test_deeply_nested_header_is_malformed_not_500(self):
+        _, jwk = _make_ec_jwk()
+        payload = _make_eab_jws("web-01", _make_hmac_key(), jwk)
+        payload["protected"] = _b64url(b'{"kid":' + b"[" * 20000 + b"]" * 20000 + b"}")
+        with pytest.raises(AcmeProblem) as exc_info:
+            self._service(StubEabRepo()).create_or_find(jwk, tos_agreed=True, eab_payload=payload)
+        assert exc_info.value.status == 400
+
     def test_registration_event_names_the_credential_and_the_address(self):
         from unittest.mock import MagicMock
 

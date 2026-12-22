@@ -411,7 +411,7 @@ class AccountService:
                 msg = "the header must be an object with a string 'kid'"
                 raise ValueError(msg)  # noqa: TRY301
             eab_kid: str = inner_header.get("kid", "")
-        except (ValueError, json.JSONDecodeError) as err:
+        except (ValueError, RecursionError) as err:
             raise AcmeProblem(
                 MALFORMED,
                 "Cannot parse EAB protected header",

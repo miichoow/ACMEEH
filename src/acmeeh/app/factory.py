@@ -15,9 +15,10 @@ from __future__ import annotations
 import atexit
 import logging
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from flask import Flask, jsonify
+from flask.json.provider import DefaultJSONProvider
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
@@ -26,6 +27,17 @@ if TYPE_CHECKING:
     from acmeeh.config.acmeeh_config import AcmeehConfig
 
 log = logging.getLogger(__name__)
+
+
+class _JSONProvider(DefaultJSONProvider):
+    """Treat absurdly nested JSON as invalid JSON (HTTP 400) instead of failing (HTTP 500)."""
+
+    def loads(self, s: str | bytes, **kwargs: Any) -> Any:  # noqa: ANN401
+        try:
+            return super().loads(s, **kwargs)
+        except RecursionError as exc:
+            msg = "JSON is nested too deeply"
+            raise ValueError(msg) from exc
 
 
 def create_app(  # noqa: C901, PLR0915
@@ -59,6 +71,7 @@ def create_app(  # noqa: C901, PLR0915
     settings = config.settings
 
     app = Flask("acmeeh")
+    app.json = _JSONProvider(app)
     app.config["ACMEEH_SETTINGS"] = settings
     app.config["ACMEEH_CONFIG"] = config
     app.config["MAX_CONTENT_LENGTH"] = settings.security.max_request_body_bytes

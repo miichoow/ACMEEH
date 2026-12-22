@@ -452,3 +452,22 @@ class TestConfigHotReload:
 
         assert resp.status_code == 200
         reload_cfg.assert_not_called()
+
+
+def test_deeply_nested_json_body_is_invalid_json_not_500():
+    """``json.loads`` raises RecursionError, which Flask does not treat as invalid JSON."""
+    from flask import request
+
+    app, _, _ = _create_app_simple()
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    app.add_url_rule(
+        "/silent", "silent", lambda: {"r": request.get_json(silent=True)}, methods=["POST"]
+    )
+    app.add_url_rule("/strict", "strict", lambda: {"r": request.get_json()}, methods=["POST"])
+    deep = b'{"a":' + b"[" * 20000 + b"]" * 20000 + b"}"
+    client = app.test_client()
+
+    silent = client.post("/silent", data=deep, content_type="application/json")
+    assert (silent.status_code, silent.get_json()) == (200, {"r": None})
+    assert client.post("/strict", data=deep, content_type="application/json").status_code == 400
+    assert client.post("/strict", json={"a": [1]}).get_json() == {"r": {"a": [1]}}
