@@ -61,6 +61,10 @@ MAX_CONTACT_URI_LENGTH = 512
 _MAILTO_PREFIX = "mailto:"
 
 
+class EabFullError(AcmeProblem):
+    """The EAB credential has no free place for a new account."""
+
+
 class AccountService:
     """Manage ACME account lifecycle."""
 
@@ -153,7 +157,14 @@ class AccountService:
 
         eab_cred: EabCredential | None = None
         if eab_payload is not None and self._eab_repo is not None:
-            eab_cred = self._parse_and_verify_eab(eab_payload, jwk, request_url=request_url)
+            try:
+                eab_cred = self._parse_and_verify_eab(eab_payload, jwk, request_url=request_url)
+            except EabFullError:
+                # The place may have gone to a concurrent request with the same key.
+                twin = self._accounts.find_by_thumbprint(thumbprint)
+                if twin is None:
+                    raise
+                return self._return_existing(twin, jwk, eab_payload, request_url)
         elif eab_payload is not None and self._eab_required:
             raise AcmeProblem(
                 EXTERNAL_ACCOUNT_REQUIRED,
@@ -197,8 +208,8 @@ class AccountService:
                 self._create_with_eab(eab_cred, account, created_contacts)
             else:
                 self._create_without_eab(account, created_contacts)
-        except UniqueViolation:
-            # The same key was registered by a concurrent request.
+        except (UniqueViolation, EabFullError):
+            # The same key may have been registered by a concurrent request.
             twin = self._accounts.find_by_thumbprint(thumbprint)
             if twin is None:
                 raise
@@ -357,10 +368,10 @@ class AccountService:
                 log.exception("Could not remove account %s after a contact failure", account.id)
             raise
 
-    def _eab_full(self, cred: EabCredential) -> AcmeProblem:
+    def _eab_full(self, cred: EabCredential) -> EabFullError:
         """Return the refusal for a credential without a free place."""
         single = cred.effective_max_accounts(reusable_default=self._eab_reusable) == 1
-        return AcmeProblem(
+        return EabFullError(
             UNAUTHORIZED,
             "EAB credential has already been used"
             if single

@@ -5,9 +5,13 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from tests.services.test_eab_validation import _make_eab_jws, _make_ec_jwk, _make_hmac_key
 
+from acmeeh.admin.models import EabCredential
+from acmeeh.admin.repository import EabCredentialRepository
 from acmeeh.repositories.account import AccountContactRepository, AccountRepository
 from acmeeh.services.account import AccountService
 
@@ -58,3 +62,18 @@ def _assert_one_account(pg, results) -> None:
 def test_same_key_without_eab(pg):
     jwk = {"kty": "EC", "crv": "P-256", "x": "AQ", "y": "Ag"}
     _assert_one_account(pg, _register_together(pg, jwk))
+
+
+@pytest.mark.parametrize("max_accounts", [None, 1, 2, 0])
+def test_same_key_with_an_eab_takes_one_place(pg, max_accounts):
+    """A client that repeats its request gets its account, even on a single-use EAB."""
+    _, jwk = _make_ec_jwk()
+    repo = EabCredentialRepository(pg)
+    cred = repo.create(
+        EabCredential(
+            id=uuid4(), kid=f"kid-{uuid4()}", hmac_key=_make_hmac_key(), max_accounts=max_accounts
+        )
+    )
+    payload = _make_eab_jws(cred.kid, cred.hmac_key, jwk)
+    _assert_one_account(pg, _register_together(pg, jwk, eab_repo=repo, eab_payload=payload))
+    assert repo.find_by_id(cred.id).accounts_registered == 1

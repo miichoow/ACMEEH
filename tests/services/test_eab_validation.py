@@ -795,6 +795,37 @@ class TestSingleUseClaim:
         assert created is False
         assert accounts.find_by_thumbprint(account.jwk_thumbprint) is account
 
+    @pytest.mark.parametrize("when", ["before_verification", "before_reservation"])
+    def test_single_use_eab_taken_by_the_same_key_returns_that_account(self, when):
+        _, jwk = _make_ec_jwk()
+        key = _make_hmac_key()
+        accounts = StubAccountRepo()
+        repo = StubEabRepo(accounts)
+        repo.add(FakeEabCredential(id=uuid4(), kid="twin", hmac_key=key))
+        payload = _make_eab_jws("twin", key, jwk)
+        twin = []
+
+        def register_twin():
+            if not twin:
+                twin.append(None)
+                twin[0] = self._service(repo, accounts).create_or_find(
+                    jwk, tos_agreed=True, eab_payload=payload
+                )[0]
+
+        name = "find_by_kid" if when == "before_verification" else "register_account"
+        original = getattr(repo, name)
+
+        def after_twin(*args, **kwargs):
+            register_twin()
+            return original(*args, **kwargs)
+
+        setattr(repo, name, after_twin)
+        account, _, created = self._service(repo, accounts).create_or_find(
+            jwk, tos_agreed=True, eab_payload=payload
+        )
+        assert (account, created) == (twin[0], False)
+        assert repo.find_by_kid("twin").accounts_registered == 1
+
     def test_registration_event_names_the_credential_and_the_address(self):
         from unittest.mock import MagicMock
 
