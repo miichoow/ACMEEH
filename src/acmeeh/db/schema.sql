@@ -741,3 +741,41 @@ UPDATE notifications
 INSERT INTO schema_migrations (version)
 VALUES ('012_purge_admin_password_notifications')
 ON CONFLICT (version) DO NOTHING;
+
+-- =========================================================================
+-- EAB lifecycle: account limit per credential and HMAC key rotation
+-- =========================================================================
+-- ``max_accounts``: NULL follows ``acme.eab_reusable``, 0 is unlimited, N allows
+-- N accounts.  ``accounts_registered`` counts every account ever created with
+-- the credential and never decreases.  The backfill runs once, when the counter
+-- is created; for EABs reused before 010_account_eab_link it is a minimum.
+-- =========================================================================
+ALTER TABLE admin.eab_credentials ADD COLUMN IF NOT EXISTS hmac_rotated_at TIMESTAMPTZ;
+ALTER TABLE admin.eab_credentials ADD COLUMN IF NOT EXISTS max_accounts INTEGER
+    CONSTRAINT eab_credentials_max_accounts_check
+    CHECK (max_accounts IS NULL OR max_accounts >= 0);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'admin'
+          AND table_name = 'eab_credentials'
+          AND column_name = 'accounts_registered'
+    ) THEN
+        ALTER TABLE admin.eab_credentials
+            ADD COLUMN accounts_registered INTEGER NOT NULL DEFAULT 0;
+
+        UPDATE admin.eab_credentials e
+           SET accounts_registered = GREATEST(
+                 (SELECT COUNT(*) FROM accounts a WHERE a.eab_credential_id = e.id),
+                 CASE WHEN e.used OR e.account_id IS NOT NULL THEN 1 ELSE 0 END),
+               used = (e.used OR e.account_id IS NOT NULL
+                       OR EXISTS (SELECT 1 FROM accounts a WHERE a.eab_credential_id = e.id));
+    END IF;
+END;
+$$;
+
+INSERT INTO schema_migrations (version)
+VALUES ('013_eab_lifecycle')
+ON CONFLICT (version) DO NOTHING;

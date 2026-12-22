@@ -147,6 +147,53 @@ def find_missing_tables(db: Any) -> list[str]:
     return [t for t in expected_tables() if t not in have]
 
 
+# Columns added to existing tables by an upgrade and used on every EAB registration.
+# Sorted, "schema.table.column".
+REQUIRED_COLUMNS = (
+    "admin.eab_credentials.accounts_registered",
+    "admin.eab_credentials.hmac_rotated_at",
+    "admin.eab_credentials.max_accounts",
+)
+
+
+class SchemaOutOfDateError(RuntimeError):
+    """The database lacks columns that this version needs."""
+
+
+def find_missing_columns(db: Any) -> list[str]:
+    """Return the :data:`REQUIRED_COLUMNS` that the database does not have yet."""
+    present = db.fetch_value(
+        "SELECT array_agg(table_schema || '.' || table_name || '.' || column_name) "
+        "FROM information_schema.columns "
+        "WHERE table_schema = 'admin' AND table_name = 'eab_credentials'",
+    )
+    if present is not None and not isinstance(present, list):
+        msg = "unexpected answer to the column query"
+        raise TypeError(msg)
+    have = set(present or [])
+    return [c for c in REQUIRED_COLUMNS if c not in have]
+
+
+def require_current_schema(db: Any) -> None:
+    """Refuse to start the server on a schema that lacks required columns.
+
+    Without them every registration with an EAB would fail.  When the check itself
+    cannot be made (database unreachable), startup goes on as before.
+    """
+    try:
+        missing = find_missing_columns(db)
+    except Exception:  # noqa: BLE001
+        log.debug("Could not check the database columns", exc_info=True)
+        return
+    if missing:
+        msg = (
+            f"Database schema is out of date, missing columns: {', '.join(missing)}. "
+            "Stop every ACMEEH node, then run 'acmeeh db migrate' "
+            "with database.auto_setup enabled."
+        )
+        raise SchemaOutOfDateError(msg)
+
+
 def probe_database(db: Any, timeout: float = PROBE_TIMEOUT_SECONDS) -> None:
     """Check that a writable connection can be obtained, failing fast.
 

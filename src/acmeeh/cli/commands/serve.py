@@ -12,9 +12,10 @@ def run_serve(config, args) -> None:
     """Start the ACMEEH server."""
     from acmeeh.app import create_app
     from acmeeh.app.factory import start_workers
-    from acmeeh.db import init_database
+    from acmeeh.db import init_database, require_current_schema
 
     db = init_database(config.settings.database)
+    require_current_schema(db)
     app = create_app(config=config, database=db)
 
     if args.dev:

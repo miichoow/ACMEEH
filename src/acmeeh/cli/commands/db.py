@@ -21,7 +21,7 @@ def run_db(config, args) -> None:
 def _db_status(config) -> None:
     """Check database connectivity and schema status."""
     from acmeeh.db import init_database
-    from acmeeh.db.init import find_missing_tables
+    from acmeeh.db.init import find_missing_columns, find_missing_tables
 
     try:
         db = init_database(config.settings.database)
@@ -40,11 +40,15 @@ def _db_status(config) -> None:
         )
 
         missing = find_missing_tables(db)
+        missing_columns = find_missing_columns(db)
     except Exception:
         sys.exit(1)
 
     if missing:
         log.error("Database schema is out of date, missing tables: %s", ", ".join(missing))
+        sys.exit(1)
+    if missing_columns:
+        log.error("Database schema is out of date, missing columns: %s", ", ".join(missing_columns))
         sys.exit(1)
 
 
@@ -52,12 +56,12 @@ def _db_migrate(config) -> None:
     """Run database schema migration."""
     from acmeeh.db import init_database
 
+    if not config.settings.database.auto_setup:
+        log.error("Nothing was migrated: set database.auto_setup to true, then run this again")
+        sys.exit(1)
+
     try:
         init_database(config.settings.database)
-
-        if config.settings.database.auto_setup:
-            pass
-        else:
-            pass
     except Exception:
+        log.exception("Database migration failed")
         sys.exit(1)

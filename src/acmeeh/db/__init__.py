@@ -13,6 +13,7 @@ from acmeeh.db.init import (
     is_pool_healthy,
     log_pool_stats,
     reinit_pool_after_fork,
+    require_current_schema,
 )
 from acmeeh.db.unit_of_work import UnitOfWork
 
@@ -25,4 +26,5 @@ __all__ = [
     "is_pool_healthy",
     "log_pool_stats",
     "reinit_pool_after_fork",
+    "require_current_schema",
 ]

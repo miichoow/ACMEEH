@@ -40,6 +40,31 @@ class EabCredential:
     used_at: datetime | None = None
     revoked: bool = False
     created_at: datetime = _EPOCH
+    # None: follow ``acme.eab_reusable``; 0: unlimited; N: at most N accounts.
+    max_accounts: int | None = None
+    # Accounts ever created with the credential; never decreases.
+    accounts_registered: int = 0
+    hmac_rotated_at: datetime | None = None
+
+    @property
+    def registered_count(self) -> int:
+        """Accounts created so far.
+
+        ``used`` counts for one: a node of an older version sets it without
+        touching the counter.
+        """
+        return max(self.accounts_registered, int(self.used))
+
+    def effective_max_accounts(self, *, reusable_default: bool) -> int | None:
+        """Return the limit in force, ``None`` when there is none."""
+        if self.max_accounts is None:
+            return None if reusable_default else 1
+        return self.max_accounts or None
+
+    def remaining_accounts(self, *, reusable_default: bool) -> int | None:
+        """Return how many accounts can still be created, ``None`` when unlimited."""
+        limit = self.effective_max_accounts(reusable_default=reusable_default)
+        return None if limit is None else max(limit - self.registered_count, 0)
 
 
 @dataclass(frozen=True)

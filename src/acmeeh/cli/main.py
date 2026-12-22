@@ -212,9 +212,10 @@ def _run_serve(config, args) -> None:
         monkey.patch_all()
 
     try:
-        from acmeeh.db import init_database
+        from acmeeh.db import init_database, require_current_schema
 
         db = init_database(config.settings.database)
+        require_current_schema(db)
     except Exception as exc:
         if args.debug:
             raise

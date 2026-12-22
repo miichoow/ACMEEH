@@ -304,3 +304,41 @@ class TestSchemaTables:
         init_database(_make_db_settings(auto_setup=True))
 
         assert "schema is out of date" not in caplog.text
+
+
+class TestRequiredColumns:
+    ALL = [
+        "admin.eab_credentials.accounts_registered",
+        "admin.eab_credentials.hmac_rotated_at",
+        "admin.eab_credentials.max_accounts",
+    ]
+
+    def _db(self, present):
+        from unittest.mock import MagicMock
+
+        db = MagicMock()
+        db.fetch_value.return_value = present
+        return db
+
+    def test_reports_only_absent_columns(self):
+        from acmeeh.db.init import find_missing_columns
+
+        assert find_missing_columns(self._db(self.ALL)) == []
+        assert find_missing_columns(self._db(self.ALL[:2])) == [self.ALL[2]]
+        assert find_missing_columns(self._db(None)) == self.ALL
+
+    def test_startup_is_refused_when_columns_are_missing(self):
+        import pytest
+
+        from acmeeh.db.init import SchemaOutOfDateError, require_current_schema
+
+        with pytest.raises(SchemaOutOfDateError, match="acmeeh db migrate"):
+            require_current_schema(self._db(None))
+        require_current_schema(self._db(self.ALL))
+
+    def test_startup_goes_on_when_the_check_itself_fails(self):
+        from acmeeh.db.init import require_current_schema
+
+        db = self._db(None)
+        db.fetch_value.side_effect = ConnectionError("down")
+        require_current_schema(db)

@@ -39,9 +39,10 @@ from acmeeh.logging import configure_logging  # noqa: E402
 
 configure_logging(_config.settings.logging)
 
-from acmeeh.db import init_database  # noqa: E402
+from acmeeh.db import init_database, require_current_schema  # noqa: E402
 
 _db = init_database(_config.settings.database)
+require_current_schema(_db)
 
 from acmeeh.app import create_app  # noqa: E402
 

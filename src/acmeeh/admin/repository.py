@@ -247,6 +247,9 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
             used_at=row.get("used_at"),
             revoked=row.get("revoked", False),
             created_at=row["created_at"],
+            max_accounts=row.get("max_accounts"),
+            accounts_registered=row.get("accounts_registered", 0),
+            hmac_rotated_at=row.get("hmac_rotated_at"),
         )
 
     def _entity_to_row(self, entity: EabCredential) -> dict:
@@ -262,6 +265,8 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
             row["created_by"] = entity.created_by
         if entity.account_id is not None:
             row["account_id"] = entity.account_id
+        if entity.max_accounts is not None:
+            row["max_accounts"] = entity.max_accounts
         return row
 
     def find_by_kid(self, kid: str) -> EabCredential | None:

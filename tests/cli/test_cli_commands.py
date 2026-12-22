@@ -455,15 +455,32 @@ class TestRunDb:
         config = _mock_config()
         args = _mock_args(db_command="status")
 
-        from acmeeh.db.init import expected_tables
+        from acmeeh.db.init import REQUIRED_COLUMNS, expected_tables
 
         mock_db = MagicMock()
-        mock_db.fetch_value.return_value = expected_tables()
+        mock_db.fetch_value.side_effect = lambda sql, *a: (
+            list(REQUIRED_COLUMNS) if "information_schema.columns" in sql else expected_tables()
+        )
 
         with patch("acmeeh.db.init_database", return_value=mock_db):
             run_db(config, args)
 
         assert mock_db.fetch_value.call_count >= 1
+
+    def test_status_missing_columns_exits(self):
+        from acmeeh.cli.commands.db import run_db
+        from acmeeh.db.init import expected_tables
+
+        mock_db = MagicMock()
+        mock_db.fetch_value.side_effect = lambda sql, *a: (
+            [] if "information_schema.columns" in sql else expected_tables()
+        )
+        with (
+            patch("acmeeh.db.init_database", return_value=mock_db),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            run_db(_mock_config(), _mock_args(db_command="status"))
+        assert exc_info.value.code == 1
 
     def test_status_missing_tables_exits(self):
         """status exits 1 when the schema lacks tables added by an upgrade."""
@@ -511,23 +528,23 @@ class TestRunDb:
         with patch("acmeeh.db.init_database", return_value=mock_db):
             run_db(config, args)
 
-    def test_migrate_without_auto_setup(self):
-        """migrate with auto_setup=false still completes."""
+    def test_migrate_without_auto_setup_fails(self):
+        """migrate cannot do anything with auto_setup=false: it must say so."""
         from acmeeh.cli.commands.db import run_db
 
-        config = _mock_config(auto_setup=False)
-        args = _mock_args(db_command="migrate")
-
-        mock_db = MagicMock()
-
-        with patch("acmeeh.db.init_database", return_value=mock_db):
-            run_db(config, args)
+        with (
+            patch("acmeeh.db.init_database") as init,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            run_db(_mock_config(auto_setup=False), _mock_args(db_command="migrate"))
+        assert exc_info.value.code == 1
+        init.assert_not_called()
 
     def test_migrate_db_init_fails_exits(self):
         """migrate exits 1 when init_database raises."""
         from acmeeh.cli.commands.db import run_db
 
-        config = _mock_config()
+        config = _mock_config(auto_setup=True)
         args = _mock_args(db_command="migrate")
 
         with (
