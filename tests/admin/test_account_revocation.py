@@ -79,6 +79,11 @@ def test_unknown_account():
         (AdminRole.ADMIN, {"json": {"reason": "retired"}}, 200),
         (AdminRole.ADMIN, {"json": {"reason": 5}}, 400),
         (AdminRole.ADMIN, {"json": {"reason": "x" * 256}}, 400),
+        (AdminRole.ADMIN, {"json": {"reason": "retir\u00e9 du parc"}}, 200),
+        (AdminRole.ADMIN, {"json": {"reason": "x\nforged log line"}}, 400),
+        (AdminRole.ADMIN, {"json": {"reason": "x\rforged log line"}}, 400),
+        (AdminRole.ADMIN, {"json": {"reason": "x\x1b[31m"}}, 400),
+        (AdminRole.ADMIN, {"json": {"reason": "x\u2028forged log line"}}, 400),
         (AdminRole.AUDITOR, {}, 403),
     ],
 )

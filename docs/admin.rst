@@ -1717,7 +1717,7 @@ registered via External Account Binding.
 
 **POST** ``/api/accounts/{account_id}/revoke``
 
-Revoke one ACME account. Body (optional): ``reason`` (255 characters) and
+Revoke one ACME account. Body (optional): ``reason`` (255 characters, on one line) and
 ``description``. Certificates already issued stay valid, an order already being issued
 by the CA may still complete, and the place on the EAB stays taken. *admin*
 

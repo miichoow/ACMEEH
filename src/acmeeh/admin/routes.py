@@ -1425,9 +1425,17 @@ def get_account(account_id: UUID) -> ResponseReturnValue:
 def revoke_account(account_id: UUID) -> ResponseReturnValue:
     """Revoke one ACME account; its certificates are left alone."""
     data = _json_body() or {}
+    reason = _require_str(data, "reason", max_length=255)
+    if any(_unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in reason):
+        # It is written to the logs: a line break would forge an entry.
+        raise AcmeProblem(
+            "about:blank",
+            "'reason' must not contain line breaks or control characters",
+            status=400,
+        )
     account, eab_kid = _get_admin_service().revoke_account(
         account_id,
-        reason=_require_str(data, "reason", max_length=255),
+        reason=reason,
         actor_id=g.admin_user.id,
         ip_address=request.remote_addr,
     )
