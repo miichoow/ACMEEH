@@ -70,6 +70,19 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         )
         return self._row_to_entity(row) if row else None
 
+    def invalidate_tokens(self, user_id: UUID) -> AdminUser | None:
+        """Refuse every token issued to a user so far.
+
+        ``password_changed_at`` is the date before which tokens are refused; it has no
+        other use.  Moving it also works on nodes that run an older version.
+        """
+        row = Database.get_instance().fetch_one(
+            "UPDATE admin.users SET password_changed_at = now() WHERE id = %s RETURNING *",
+            (user_id,),
+            as_dict=True,
+        )
+        return self._row_to_entity(row) if row else None
+
     def count_enabled_admins(self) -> int:
         """Return the number of enabled users holding the ``admin`` role."""
         db = Database.get_instance()

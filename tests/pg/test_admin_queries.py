@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from psycopg.types.json import Jsonb
 from tests.pg.helpers import insert_account, insert_certificate, insert_order, now
 
+from acmeeh.admin.models import AdminUser
+from acmeeh.admin.repository import AdminUserRepository
+from acmeeh.core.types import AdminRole
 from acmeeh.repositories.account import AccountRepository
 from acmeeh.repositories.certificate import CertificateRepository
 from acmeeh.repositories.order import OrderRepository
@@ -75,3 +79,19 @@ def test_certificate_summary(pg):
         "expiring_7_days": 1,
         "expiring_30_days": 2,
     }
+
+
+def test_invalidate_tokens_moves_the_cutoff_and_nothing_else(pg):
+    repo = AdminUserRepository(pg)
+    name = f"user-{uuid4().hex}"
+    user = repo.create(
+        AdminUser(uuid4(), name, "u@example.com", "hash", AdminRole.AUDITOR, enabled=True)
+    )
+    try:
+        before = repo.find_by_id(user.id)
+        after = repo.invalidate_tokens(user.id)
+        assert after.password_changed_at > before.password_changed_at
+        assert (after.password_hash, after.enabled) == ("hash", True)
+        assert repo.invalidate_tokens(uuid4()) is None
+    finally:
+        repo.delete(user.id)

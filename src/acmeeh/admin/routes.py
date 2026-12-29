@@ -457,6 +457,19 @@ def delete_user(user_id: UUID) -> ResponseReturnValue:
     return "", 204
 
 
+@admin_bp.route("/users/<uuid:user_id>/revoke-sessions", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def revoke_user_sessions(user_id: UUID) -> ResponseReturnValue:
+    """Invalidate every token of an admin user."""
+    user = _get_admin_service().revoke_sessions(
+        user_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_admin_user(user))
+
+
 @admin_bp.route("/me", methods=["GET"])
 @require_admin_auth
 @require_role("admin", "auditor")

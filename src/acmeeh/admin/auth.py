@@ -416,7 +416,7 @@ def require_admin_auth(
         if issued_at < changed_at_ts:
             raise AcmeProblem(
                 ADMIN_UNAUTHORIZED,
-                "Token invalidated by password change",
+                "Token invalidated by password change or session revocation",
                 status=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )

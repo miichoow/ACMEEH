@@ -296,6 +296,28 @@ class AdminUserService:
 
         return user
 
+    def revoke_sessions(
+        self,
+        user_id: UUID,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> AdminUser:
+        """Invalidate every token of a user, who stays enabled and can log in again."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        user = self._users.invalidate_tokens(user_id)
+        if user is None:
+            raise AcmeProblem("about:blank", "User not found", status=404)
+        self._log_action(
+            actor_id,
+            "revoke_sessions",
+            target_user_id=user_id,
+            details={"username": user.username},
+            ip_address=ip_address,
+        )
+        return user
+
     def delete_user(
         self,
         user_id: UUID,

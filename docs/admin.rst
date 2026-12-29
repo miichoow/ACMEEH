@@ -365,6 +365,16 @@ Delete a user permanently. *admin*
 
 **Error 404:** User not found.
 
+**POST** ``/api/users/{user_id}/revoke-sessions``
+
+Invalidate every token the user holds, for example after a laptop is lost. The account stays
+enabled and the password does not change, so reset the password too if it may have leaked. You can
+use it on your own account; the token that made the request stops working as well. *admin*
+
+**Response 200:** the user, as returned by ``GET /api/users/{user_id}``.
+
+**Error 404:** User not found.
+
 **GET** ``/api/me``
 
 Get the current authenticated user's profile. *admin, auditor*
