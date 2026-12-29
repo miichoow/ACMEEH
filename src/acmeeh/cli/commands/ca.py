@@ -29,7 +29,7 @@ def _ca_test_sign(config) -> None:
         sys.exit(1)
 
     try:
-        issued = sign_probe_certificate(backend)
+        issued = sign_probe_certificate(backend, config.settings.ca.profiles["default"])
     except Exception as exc:
         print(f"Error: CA test signing failed: {exc}", file=sys.stderr)
         sys.exit(1)

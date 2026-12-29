@@ -2360,8 +2360,8 @@ free and requests waiting). A worker is ``running``, ``stopped``, ``not_started`
 
 **POST** ``/api/ca/test-sign``
 
-Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day, to check that
-issuance works. Same test as ``acmeeh ca test-sign``. *admin*
+Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day and with the
+``default`` profile of ``ca.profiles``, to check that issuance works. Same test as ``acmeeh ca test-sign``. *admin*
 
 .. code-block:: json
 

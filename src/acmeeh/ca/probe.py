@@ -9,17 +9,19 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from acmeeh.config.settings import _DEFAULT_PROFILE
-
 if TYPE_CHECKING:
     from acmeeh.ca.base import CABackend, IssuedCertificate
+    from acmeeh.config.settings import CAProfileSettings
 
 PROBE_HOSTNAME = "test.acmeeh.internal"
 PROBE_VALIDITY_DAYS = 1
 
 
-def sign_probe_certificate(backend: CABackend) -> IssuedCertificate:
+def sign_probe_certificate(backend: CABackend, profile: CAProfileSettings) -> IssuedCertificate:
     """Have *backend* sign a one-day certificate for a name nobody uses.
+
+    *profile* is the one that orders get by default, so that the CA is asked for
+    the same kind of certificate.
 
     The private key is discarded, so the certificate cannot be used.  It is a
     real certificate for the CA though, and ACMEEH keeps no record of it.
@@ -34,4 +36,4 @@ def sign_probe_certificate(backend: CABackend) -> IssuedCertificate:
         )
         .sign(key, hashes.SHA256())
     )
-    return backend.sign(csr, profile=_DEFAULT_PROFILE, validity_days=PROBE_VALIDITY_DAYS)
+    return backend.sign(csr, profile=profile, validity_days=PROBE_VALIDITY_DAYS)

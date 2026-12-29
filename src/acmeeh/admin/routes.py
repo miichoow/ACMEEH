@@ -1812,7 +1812,7 @@ def test_sign() -> ResponseReturnValue:
     error: str | None = None
     try:
         backend.startup_check()
-        issued = sign_probe_certificate(backend)
+        issued = sign_probe_certificate(backend, container.settings.ca.profiles["default"])
     except Exception as exc:  # noqa: BLE001
         log.warning("CA test signing failed", exc_info=True)
         # It may quote the answer of the CA: any text at all.

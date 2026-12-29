@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, sentinel
 
 import pytest
 
@@ -19,7 +19,9 @@ CONFIRM = {"confirm": True}
 def ca(api):
     backend = MagicMock(deferred=False)
     backend.sign.return_value = IssuedCertificate("pem", NOW, NOW, "0abc", "ff")
-    api.container.settings.ca = SimpleNamespace(backend="internal")
+    api.container.settings.ca = SimpleNamespace(
+        backend="internal", profiles={"default": sentinel.default_profile}
+    )
     api.container.ca_backend = CircuitBreakerCABackend(backend, MagicMock(), failure_threshold=1)
     return backend
 
@@ -35,6 +37,8 @@ def test_success(api, ca):
     csr = ca.sign.call_args.args[0]
     assert "test.acmeeh.internal" in csr.subject.rfc4514_string()
     assert ca.sign.call_args.kwargs["validity_days"] == 1
+    # The profile that orders get by default, not a built-in one.
+    assert ca.sign.call_args.kwargs["profile"] is sentinel.default_profile
     (entry,) = api.audit_entries()
     assert entry.action == "ca_test_sign"
     assert entry.user_id == api.admin.id

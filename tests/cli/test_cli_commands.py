@@ -286,6 +286,8 @@ class TestRunCa:
 
         mock_backend.startup_check.assert_called_once()
         mock_backend.sign.assert_called_once()
+        profiles = config.settings.ca.profiles
+        assert mock_backend.sign.call_args.kwargs["profile"] is profiles["default"]
         out = capsys.readouterr().out
         assert "succeeded" in out
         assert "Serial number: 0abc" in out
