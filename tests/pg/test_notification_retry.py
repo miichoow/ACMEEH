@@ -114,3 +114,13 @@ def test_two_requests_do_not_send_a_notification_twice(pg, service):
     )
     assert result is None
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize("batch", ["retry_failed", "retry_all_failed"])
+def test_a_batch_skips_what_was_sent_since_it_started(pg, service, batch):
+    first, second = _failed(pg), _failed(pg)
+    result, sent = _while_sending(
+        service, getattr(service, batch), lambda: service.retry_one(second)
+    )
+    assert result.status.value == "sent"
+    assert sorted(sent) == sorted(f"{n}@example.com" for n in (first, second))

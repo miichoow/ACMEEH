@@ -226,19 +226,10 @@ class NotificationService:
 
         retried = 0
         for notification in pending:
-            success = self._send_email(
-                notification.recipient,
-                notification.subject,
-                notification.body,
-            )
-            if success:
-                self._notifications.mark_sent(notification.id)
+            # Someone else may have sent it since the list was read.
+            result = self.retry_one(notification.id)
+            if result is not None and result.status is NotificationStatus.SENT:
                 retried += 1
-            else:
-                self._notifications.mark_failed(
-                    notification.id,
-                    "SMTP retry failed",
-                )
 
         if retried:
             log.info("Retried %d/%d failed notifications", retried, len(pending))
@@ -259,19 +250,10 @@ class NotificationService:
 
         retried = 0
         for notification in failed:
-            success = self._send_email(
-                notification.recipient,
-                notification.subject,
-                notification.body,
-            )
-            if success:
-                self._notifications.mark_sent(notification.id)
+            # Someone else may have sent it since the list was read.
+            result = self.retry_one(notification.id)
+            if result is not None and result.status is NotificationStatus.SENT:
                 retried += 1
-            else:
-                self._notifications.mark_failed(
-                    notification.id,
-                    "SMTP retry failed",
-                )
 
         if failed:
             log.info("Admin retry sent %d/%d failed notifications", retried, len(failed))

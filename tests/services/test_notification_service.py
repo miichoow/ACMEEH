@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -292,6 +293,18 @@ class TestNotifyExplicitRecipients:
 # ---------------------------------------------------------------------------
 
 
+def _resend(*notifications):
+    """Behave as ``NotificationRepository.resend`` for these failed notifications."""
+    by_id = {n.id: n for n in notifications}
+
+    def resend(notification_id, send):
+        sent = send(by_id[notification_id])
+        status = NotificationStatus.SENT if sent else NotificationStatus.FAILED
+        return replace(by_id[notification_id], status=status)
+
+    return resend
+
+
 class TestRetryFailed:
     def test_retry_failed_when_disabled_returns_zero(self):
         svc = _make_service(notification_settings=_notification_settings(enabled=False))
@@ -309,6 +322,7 @@ class TestRetryFailed:
         n1 = _make_notification(recipient="a@b.com", subject="S1", body="B1")
         n2 = _make_notification(recipient="c@d.com", subject="S2", body="B2")
         notif_repo.find_pending_retry.return_value = [n1, n2]
+        notif_repo.resend.side_effect = _resend(n1, n2)
 
         svc = _make_service(
             notification_repo=notif_repo,
@@ -322,8 +336,7 @@ class TestRetryFailed:
 
         assert retried == 1
         assert mock_send.call_count == 2
-        notif_repo.mark_sent.assert_called_once_with(n1.id)
-        notif_repo.mark_failed.assert_called_once_with(n2.id, "SMTP retry failed")
+        assert [c.args[0] for c in notif_repo.resend.call_args_list] == [n1.id, n2.id]
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +361,7 @@ class TestRetryAllFailed:
         n1 = _make_notification(recipient="a@b.com", subject="S1", body="B1")
         n2 = _make_notification(recipient="c@d.com", subject="S2", body="B2")
         notif_repo.find_all_failed.return_value = [n1, n2]
+        notif_repo.resend.side_effect = _resend(n1, n2)
 
         svc = _make_service(
             notification_repo=notif_repo,
@@ -362,8 +376,7 @@ class TestRetryAllFailed:
         assert mock_send.call_count == 2
         notif_repo.find_all_failed.assert_called_once_with()
         notif_repo.find_pending_retry.assert_not_called()
-        notif_repo.mark_sent.assert_called_once_with(n1.id)
-        notif_repo.mark_failed.assert_called_once_with(n2.id, "SMTP retry failed")
+        assert [c.args[0] for c in notif_repo.resend.call_args_list] == [n1.id, n2.id]
 
 
 # ---------------------------------------------------------------------------
