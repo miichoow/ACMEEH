@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     )
     from acmeeh.config.settings import AdminApiSettings
     from acmeeh.models.account import Account, AccountContact
+    from acmeeh.models.authorization import Authorization
+    from acmeeh.models.challenge import Challenge
     from acmeeh.models.order import Order
     from acmeeh.repositories.account import AccountContactRepository, AccountRepository
     from acmeeh.repositories.authorization import AuthorizationRepository
@@ -536,6 +538,25 @@ class AdminUserService:
         if self._orders is None:
             return []
         return self._orders.search(filters, limit, offset)
+
+    def get_order(
+        self,
+        order_id: UUID,
+    ) -> tuple[Order, list[tuple[Authorization, list[Challenge]]]]:
+        """Return an order with its authorizations and their challenges."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._orders is None or self._authorizations is None or self._challenges is None:
+            raise AcmeProblem("about:blank", "Order lookup is not available", status=503)
+        order = self._orders.find_by_id(order_id)
+        if order is None:
+            raise AcmeProblem("about:blank", "ACME order not found", status=404)
+        challenges = self._challenges
+        authorizations = [
+            (authz, challenges.find_by_authorization(authz.id))
+            for authz in self._authorizations.find_by_order(order_id)
+        ]
+        return order, authorizations
 
     # -- ACME account inspection --
 

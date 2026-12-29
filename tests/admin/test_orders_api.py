@@ -7,7 +7,15 @@ from uuid import uuid4
 
 import pytest
 
-from acmeeh.core.types import IdentifierType, OrderStatus
+from acmeeh.core.types import (
+    AuthorizationStatus,
+    ChallengeStatus,
+    ChallengeType,
+    IdentifierType,
+    OrderStatus,
+)
+from acmeeh.models.authorization import Authorization
+from acmeeh.models.challenge import Challenge
 from acmeeh.models.order import Identifier, Order
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -87,3 +95,52 @@ def test_list_orders_links_to_the_next_page(api):
 def test_list_orders_refuses_invalid_filters(api, query):
     assert api.get(f"/orders?{query}").status_code == 400
     api.orders.search.assert_not_called()
+
+
+@pytest.mark.parametrize("role", ["admin", "auditor"])
+def test_get_order_shows_why_validation_failed(api, role):
+    order = make_order()
+    authz = Authorization(
+        uuid4(),
+        order.account_id,
+        IdentifierType.DNS,
+        "www.example.com",
+        AuthorizationStatus.INVALID,
+    )
+    challenge = Challenge(
+        uuid4(),
+        authz.id,
+        ChallengeType.HTTP_01,
+        "secret-looking-token",
+        ChallengeStatus.INVALID,
+        error={"detail": "connection refused"},
+        retry_count=3,
+        next_retry_at=NOW,
+    )
+    api.orders.find_by_id.return_value = order
+    api.authorizations.find_by_order.return_value = [authz]
+    api.challenges.find_by_authorization.return_value = [challenge]
+
+    resp = api.get(f"/orders/{order.id}", role=role)
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["id"] == str(order.id)
+    (shown_authz,) = body["authorizations"]
+    assert shown_authz["identifier"] == {"type": "dns", "value": "www.example.com"}
+    (shown,) = shown_authz["challenges"]
+    assert shown["type"] == "http-01"
+    assert shown["error"] == {"detail": "connection refused"}
+    assert shown["retry_count"] == 3
+    assert shown["next_retry_at"] == NOW.isoformat()
+    assert "secret-looking-token" not in resp.get_data(as_text=True)
+    api.authorizations.find_by_order.assert_called_once_with(order.id)
+
+
+def test_get_unknown_order(api):
+    api.orders.find_by_id.return_value = None
+    assert api.get(f"/orders/{uuid4()}").status_code == 404
+
+
+def test_get_order_requires_a_token(api):
+    assert api.get(f"/orders/{uuid4()}", role=None).status_code == 401

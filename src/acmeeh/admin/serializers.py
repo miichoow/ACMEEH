@@ -15,6 +15,8 @@ if TYPE_CHECKING:
         EabCredential,
     )
     from acmeeh.models.account import Account, AccountContact
+    from acmeeh.models.authorization import Authorization
+    from acmeeh.models.challenge import Challenge
     from acmeeh.models.order import Order
 
 
@@ -183,6 +185,30 @@ def serialize_order(order: Order) -> dict[str, Any]:
         "profile": order.profile,
         "created_at": order.created_at.isoformat(),
         "updated_at": order.updated_at.isoformat(),
+    }
+
+
+def serialize_authorization(authz: Authorization, challenges: list[Challenge]) -> dict[str, Any]:
+    """Serialize an authorization with its challenges (the tokens are left out)."""
+    return {
+        "id": str(authz.id),
+        "identifier": {"type": authz.identifier_type.value, "value": authz.identifier_value},
+        "status": authz.status.value,
+        "wildcard": authz.wildcard,
+        "expires": authz.expires.isoformat() if authz.expires else None,
+        "challenges": [
+            {
+                "id": str(c.id),
+                "type": c.type.value,
+                "status": c.status.value,
+                "error": c.error,
+                "retry_count": c.retry_count,
+                "next_retry_at": c.next_retry_at.isoformat() if c.next_retry_at else None,
+                "validated_at": c.validated_at.isoformat() if c.validated_at else None,
+                "updated_at": c.updated_at.isoformat(),
+            }
+            for c in challenges
+        ],
     }
 
 

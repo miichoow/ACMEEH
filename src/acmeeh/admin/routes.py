@@ -31,6 +31,7 @@ from acmeeh.admin.serializers import (
     serialize_admin_user,
     serialize_allowed_identifier,
     serialize_audit_log,
+    serialize_authorization,
     serialize_certificate,
     serialize_csr_profile,
     serialize_eab_credential,
@@ -1493,6 +1494,19 @@ def list_orders() -> ResponseReturnValue:
             _listing_url(), request.args, offset, limit
         )
     return response
+
+
+@admin_bp.route("/orders/<uuid:order_id>", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_order(order_id: UUID) -> ResponseReturnValue:
+    """Get an ACME order with its authorizations, challenges and validation errors."""
+    order, authorizations = _get_admin_service().get_order(order_id)
+    result = serialize_order(order)
+    result["authorizations"] = [
+        serialize_authorization(authz, challenges) for authz, challenges in authorizations
+    ]
+    return jsonify(result)
 
 
 # -------------------------------------------------------------------

@@ -1802,6 +1802,50 @@ A ``Link`` header points to the next page when there is one.
 
 **Error 400:** a filter, ``limit`` or ``offset`` is invalid.
 
+**GET** ``/api/orders/{order_id}``
+
+Get one order with its authorizations and challenges. The ``error`` of a challenge is the
+reason of the last failed validation, and ``retry_count`` tells how many times the server has
+tried again. *admin, auditor*
+
+**Response 200:** the fields of the list above, plus ``authorizations``:
+
+.. code-block:: json
+
+   {
+     "id": "220e8400-e29b-41d4-a716-446655440070",
+     "status": "invalid",
+     "authorizations": [
+       {
+         "id": "440e8400-e29b-41d4-a716-446655440100",
+         "identifier": {"type": "dns", "value": "www.example.com"},
+         "status": "invalid",
+         "wildcard": false,
+         "expires": "2027-01-04T09:00:00+00:00",
+         "challenges": [
+           {
+             "id": "550e8400-e29b-41d4-a716-446655440110",
+             "type": "http-01",
+             "status": "invalid",
+             "error": {
+               "type": "urn:ietf:params:acme:error:connection",
+               "detail": "Connection refused"
+             },
+             "retry_count": 3,
+             "next_retry_at": null,
+             "validated_at": null,
+             "updated_at": "2026-12-28T09:01:12+00:00"
+           }
+         ]
+       }
+     ]
+   }
+
+Challenge tokens are not returned. An ``invalid`` order is final (RFC 8555 §7.1.6): once the
+cause is fixed, the client has to create a new one.
+
+**Error 404:** no order with that ID.
+
 
 Certificates
 ------------
