@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from acmeeh.ca.base import CAError
 from acmeeh.ca.verify import verify_issued_certificate
 
 if TYPE_CHECKING:
@@ -43,5 +44,10 @@ def sign_probe_certificate(backend: CABackend, profile: CAProfileSettings) -> Is
     )
     issued = backend.sign(csr, profile=profile, validity_days=PROBE_VALIDITY_DAYS)
     # As for an order: a CA that answers with another certificate does not work.
-    verify_issued_certificate(csr, {("dns", PROBE_HOSTNAME)}, issued)
+    try:
+        verify_issued_certificate(csr, {("dns", PROBE_HOSTNAME)}, issued)
+    except CAError as exc:
+        # The CA did issue it: without its serial number nobody could revoke it.
+        msg = f"{exc.detail} (serial number {issued.serial_number})"
+        raise CAError(msg) from exc
     return issued

@@ -41,3 +41,8 @@ def test_an_unreadable_certificate_is_a_failure():
     now = datetime.now(UTC)
     with pytest.raises(CAError, match="unparseable"):
         _probe(lambda csr: IssuedCertificate("junk", now, now, "1", "ff"))
+
+
+def test_the_failure_names_the_certificate_to_revoke():
+    with pytest.raises(CAError, match="serial number abc"):
+        _probe(lambda csr: issue_for(csr, name="other.example"))
