@@ -270,7 +270,7 @@ class TestRunCa:
             run_ca(config, args)
         assert exc_info.value.code == 1
 
-    def test_test_sign_calls_backend_sign(self):
+    def test_test_sign_calls_backend_sign(self, capsys):
         """test-sign loads the CA backend and calls sign()."""
         from acmeeh.cli.commands.ca import run_ca
 
@@ -279,15 +279,18 @@ class TestRunCa:
 
         mock_backend = MagicMock()
         mock_backend.startup_check.return_value = None
-        mock_backend.sign.return_value = MagicMock()
+        mock_backend.sign.return_value = MagicMock(serial_number="0abc")
 
         with patch("acmeeh.ca.registry.load_ca_backend", return_value=mock_backend):
             run_ca(config, args)
 
         mock_backend.startup_check.assert_called_once()
         mock_backend.sign.assert_called_once()
+        out = capsys.readouterr().out
+        assert "succeeded" in out
+        assert "Serial number: 0abc" in out
 
-    def test_test_sign_backend_startup_fails_exits(self):
+    def test_test_sign_backend_startup_fails_exits(self, capsys):
         """test-sign exits 1 when backend.startup_check raises."""
         from acmeeh.cli.commands.ca import run_ca
 
@@ -303,8 +306,9 @@ class TestRunCa:
         ):
             run_ca(config, args)
         assert exc_info.value.code == 1
+        assert "CA unavailable" in capsys.readouterr().err
 
-    def test_test_sign_sign_fails_exits(self):
+    def test_test_sign_sign_fails_exits(self, capsys):
         """test-sign exits 1 when backend.sign raises."""
         from acmeeh.cli.commands.ca import run_ca
 
@@ -321,6 +325,7 @@ class TestRunCa:
         ):
             run_ca(config, args)
         assert exc_info.value.code == 1
+        assert "sign failed" in capsys.readouterr().err
 
 
 # ===========================================================================
