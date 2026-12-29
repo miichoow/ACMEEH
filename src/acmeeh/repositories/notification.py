@@ -8,9 +8,11 @@ from typing import TYPE_CHECKING
 from pypgkit import BaseRepository, Database
 
 from acmeeh.core.types import NotificationStatus, NotificationType
+from acmeeh.db.unit_of_work import UnitOfWork
 from acmeeh.models.notification import Notification
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from uuid import UUID
 
 log = logging.getLogger(__name__)
@@ -119,6 +121,42 @@ class NotificationRepository(BaseRepository[Notification]):
             as_dict=True,
         )
         return self._row_to_entity(row) if row else None
+
+    def resend(
+        self,
+        notification_id: UUID,
+        send: Callable[[Notification], bool],
+    ) -> Notification | None:
+        """Pass a failed notification to *send* and record whether that worked.
+
+        The row stays locked meanwhile, so nobody else sends it.  It is still
+        failed, and can be retried, if this process dies before the end.
+
+        Returns the notification with its new status, or ``None`` when it is not
+        failed or when someone else is sending it.
+        """
+        with UnitOfWork(Database.get_instance()) as uow:
+            row = uow.fetch_one(
+                "SELECT * FROM notifications WHERE id = %s AND status = %s FOR UPDATE SKIP LOCKED",
+                (notification_id, NotificationStatus.FAILED.value),
+            )
+            if row is None:
+                return None
+            # now() would be the date of the lock: sending can take a while.
+            if send(self._row_to_entity(row)):
+                updated = uow.fetch_one(
+                    "UPDATE notifications SET status = %s, sent_at = clock_timestamp() "
+                    "WHERE id = %s RETURNING *",
+                    (NotificationStatus.SENT.value, notification_id),
+                )
+            else:
+                updated = uow.fetch_one(
+                    "UPDATE notifications SET error_detail = %s, retry_count = retry_count + 1, "
+                    "updated_at = clock_timestamp() WHERE id = %s RETURNING *",
+                    ("SMTP retry failed", notification_id),
+                )
+        assert updated is not None  # noqa: S101 - the row is locked
+        return self._row_to_entity(updated)
 
     def find_all_paginated(
         self,

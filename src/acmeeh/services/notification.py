@@ -287,15 +287,12 @@ class NotificationService:
         """Resend one failed notification now, whatever its retry count.
 
         Returns it with its new status, or ``None`` when it is not in the
-        failed state.  It leaves that state first, so that two requests (or
-        the retry worker) do not send it twice.
+        failed state or when someone else is sending it.
         """
-        notification = self._notifications.reset_for_retry(notification_id)
-        if notification is None:
-            return None
-        if self._send_email(notification.recipient, notification.subject, notification.body):
-            return self._notifications.mark_sent(notification.id)
-        return self._notifications.mark_failed(notification.id, "SMTP retry failed")
+        return self._notifications.resend(
+            notification_id,
+            lambda n: self._send_email(n.recipient, n.subject, n.body),
+        )
 
     def _tls_context(self) -> ssl.SSLContext:
         """Build the TLS context used for STARTTLS / implicit TLS.

@@ -31,18 +31,16 @@ def failed(api):
         store[nid] = replace(store[nid], status=status, **changes)
         return store[nid]
 
-    def reset(nid):
+    def resend(nid, send):
         if store[nid].status is not NotificationStatus.FAILED:
             return None
-        return move(nid, NotificationStatus.PENDING)
+        if send(store[nid]):
+            return move(nid, NotificationStatus.SENT)
+        return move(nid, NotificationStatus.FAILED, retry_count=10)
 
     repo = api.notifications
     repo.find_by_id.side_effect = store.get
-    repo.reset_for_retry.side_effect = reset
-    repo.mark_sent.side_effect = lambda nid: move(nid, NotificationStatus.SENT)
-    repo.mark_failed.side_effect = lambda nid, detail: move(
-        nid, NotificationStatus.FAILED, error_detail=detail, retry_count=10
-    )
+    repo.resend.side_effect = resend
     api.smtp = MagicMock(enabled=True)
     service = NotificationService(
         repo, MagicMock(), api.smtp, MagicMock(enabled=True), MagicMock(), "https://acme.test"

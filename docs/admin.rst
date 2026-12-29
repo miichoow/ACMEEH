@@ -2217,7 +2217,7 @@ mail server took the message, ``failed`` when it did not. The reason is then in 
 
 **Error 404:** no notification with that ID.
 
-**Error 409:** the notification is not in the ``failed`` state.
+**Error 409:** the notification is not in the ``failed`` state, or it is being sent right now.
 
 **Error 503:** notifications or SMTP are disabled in the server configuration.
 

@@ -530,7 +530,7 @@ class AdminUserService:
         if result is None:
             raise AcmeProblem(
                 "urn:acmeeh:admin:error:conflict",
-                "Only a failed notification can be sent again",
+                "Only a failed notification that is not being sent can be sent again",
                 status=409,
             )
         self._log_action(
