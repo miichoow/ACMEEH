@@ -264,15 +264,19 @@ class LoginRateLimiter:
 
     def record_success(self, key: str) -> None:
         """Clear attempts on successful login."""
-        if self._db is not None:
-            try:
-                self._db.execute("DELETE FROM admin.login_failures WHERE rate_key = %s", (key,))
-                self._db.execute("DELETE FROM admin.login_lockouts WHERE rate_key = %s", (key,))
-            except Exception:  # noqa: BLE001
-                log.exception("Login lockout reset failed")
+        try:
+            self._forget(key)
+        except Exception:  # noqa: BLE001
+            log.exception("Login lockout reset failed")
+
+    def _forget(self, key: str) -> None:
+        """Remove the failures and the lockout of *key*."""
         with self._lock:
             self._attempts.pop(key, None)
             self._lockouts.pop(key, None)
+        if self._db is not None:
+            self._db.execute("DELETE FROM admin.login_failures WHERE rate_key = %s", (key,))
+            self._db.execute("DELETE FROM admin.login_lockouts WHERE rate_key = %s", (key,))
 
     def list_lockouts(self) -> list[tuple[str, int]]:
         """Return ``(key, remaining seconds)`` of the lockouts in force, by key."""
@@ -292,10 +296,13 @@ class LoginRateLimiter:
             )
 
     def clear_lockout(self, key: str) -> bool:
-        """Lift the lockout of *key* and forget its failures; ``False`` if it had none."""
+        """Lift the lockout of *key* and forget its failures; ``False`` if it had none.
+
+        A database error is raised: the lockout would still be in force.
+        """
         locked = key in {k for k, _ in self.list_lockouts()}
         if locked:
-            self.record_success(key)
+            self._forget(key)
         return locked
 
 
