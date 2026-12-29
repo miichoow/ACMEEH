@@ -1801,7 +1801,8 @@ List ACME orders, newest first. *admin, auditor*
    * - ``domain``
      - string
      - Orders that contain this identifier. The match is exact: ``example.com`` finds neither
-       ``www.example.com`` nor ``*.example.com``. An IP address works too.
+       ``www.example.com`` nor ``*.example.com``. An IP address or a Unicode name
+       (``bücher.example``) works too.
    * - ``created_before``
      - ISO 8601
      - Orders created before this date (UTC when it has no offset)

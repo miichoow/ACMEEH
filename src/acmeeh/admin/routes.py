@@ -9,6 +9,7 @@ import time as _time
 import unicodedata as _unicodedata
 from datetime import UTC as _UTC
 from datetime import datetime as _datetime
+from ipaddress import ip_address as _ip_address
 from typing import TYPE_CHECKING, Any
 from uuid import UUID as _UUID
 
@@ -49,6 +50,7 @@ from acmeeh.core.jws import contains_invalid_text
 from acmeeh.core.types import AdminRole, OrderStatus, RevocationReason
 from acmeeh.logging import security_events
 from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
+from acmeeh.services.order import _normalize_idn
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -141,6 +143,28 @@ def _parse_iso_datetime(val: str, field: str) -> _datetime:
             f"'{field}' must be a valid ISO 8601 datetime",
             status=400,
         )
+
+
+def _parse_identifier_param(name: str) -> str | None:
+    """Return an identifier query parameter in the form orders store it.
+
+    That is the RFC 5952 form of an IPv6 address, and lower case A-labels for a
+    domain.  A name that has no such form is only lowercased: it matches nothing,
+    or an order created before the syntax was checked.
+    """
+    raw = request.args.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        return str(_ip_address(raw))
+    except ValueError:
+        value = raw.lower().removesuffix(".")
+    if not value:
+        raise AcmeProblem("about:blank", f"'{name}' is not a valid identifier", status=400)
+    try:
+        return _normalize_idn(value)
+    except AcmeProblem:
+        return value
 
 
 def _parse_int_param(name: str) -> int | None:
@@ -1554,8 +1578,8 @@ def list_orders() -> ResponseReturnValue:
         except ValueError:
             raise AcmeProblem("about:blank", "'account_id' must be a UUID", status=400) from None
 
-    domain = request.args.get("domain", "").strip().lower().rstrip(".")
-    if domain:
+    domain = _parse_identifier_param("domain")
+    if domain is not None:
         filters["domain"] = domain
 
     for key in ("created_before", "created_after"):

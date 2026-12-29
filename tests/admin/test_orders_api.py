@@ -144,3 +144,28 @@ def test_get_unknown_order(api):
 
 def test_get_order_requires_a_token(api):
     assert api.get(f"/orders/{uuid4()}", role=None).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("WWW.Example.com.", "www.example.com"),
+        ("*.example.com", "*.example.com"),
+        ("bücher.example", "xn--bcher-kva.example"),
+        ("*.BÜCHER.example", "*.xn--bcher-kva.example"),
+        ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ("192.0.2.1", "192.0.2.1"),
+        ("2001:0DB8:0:0::1", "2001:db8::1"),
+        ("bad_name..example", "bad_name..example"),
+        ("a\u0378.example", "a\u0378.example"),
+    ],
+)
+def test_the_domain_filter_uses_the_stored_form(api, typed, stored):
+    api.orders.search.return_value = []
+    assert api.get("/orders", query_string={"domain": typed}).status_code == 200
+    assert api.orders.search.call_args.args[0] == {"domain": stored}
+
+
+def test_a_domain_without_a_name_is_refused_and_does_not_list_everything(api):
+    assert api.get("/orders", query_string={"domain": "."}).status_code == 400
+    api.orders.search.assert_not_called()
