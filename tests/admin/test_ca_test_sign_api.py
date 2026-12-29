@@ -76,3 +76,12 @@ def test_admins_only(api, ca):
     assert api.post("/ca/test-sign", json=CONFIRM, role="auditor").status_code == 403
     assert api.post("/ca/test-sign", json=CONFIRM, role=None).status_code == 401
     ca.sign.assert_not_called()
+
+
+def test_a_failure_with_text_postgresql_refuses_is_still_audited(api, ca):
+    # The external backend quotes the body of the CA's answer in its error.
+    ca.sign.side_effect = CAError("HTTP 500: boom \x00 \udc80 end")
+    resp = api.post("/ca/test-sign", json=CONFIRM)
+    assert resp.status_code == 502
+    (entry,) = api.audit_entries()
+    assert entry.details["error"] == "HTTP 500: boom \ufffd \ufffd end"

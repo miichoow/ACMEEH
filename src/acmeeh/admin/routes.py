@@ -94,6 +94,11 @@ def _require_str(data: dict, field: str, *, max_length: int = 0) -> str:
     return val
 
 
+def _storable_text(text: str) -> str:
+    """Replace the NUL characters and unpaired surrogates, which PostgreSQL refuses."""
+    return "".join("\ufffd" if ch == "\x00" or "\ud800" <= ch <= "\udfff" else ch for ch in text)
+
+
 def _require_strict_bool(data: dict, field: str) -> bool:
     """Validate that a field is strictly a boolean (not int/str)."""
     val = data[field]
@@ -1810,7 +1815,8 @@ def test_sign() -> ResponseReturnValue:
         issued = sign_probe_certificate(backend)
     except Exception as exc:  # noqa: BLE001
         log.warning("CA test signing failed", exc_info=True)
-        error = str(exc)
+        # It may quote the answer of the CA: any text at all.
+        error = _storable_text(str(exc))
         details.update(success=False, error=error)
     else:
         details.update(success=True, serial_number=issued.serial_number)
