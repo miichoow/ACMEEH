@@ -144,7 +144,7 @@ The Admin API uses role-based access control. Each endpoint requires one or more
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
        list and view CSR profiles, list and view ACME accounts (with redacted JWK),
-       view current user profile
+       list and view ACME orders, view current user profile
 
 
 Pagination
@@ -1724,6 +1724,83 @@ Certificates already issued stay valid, an order already being issued by the CA 
 
 **Error 404:** account not found. **Error 409:** the account is already revoked, or was
 deactivated by its client.
+
+
+ACME Orders
+-----------
+
+Start here when a client fails to get its certificate.
+
+**GET** ``/api/orders``
+
+List ACME orders, newest first. *admin, auditor*
+
+**Query parameters:**
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``status``
+     - string
+     - ``pending``, ``ready``, ``processing``, ``valid`` or ``invalid``
+   * - ``account_id``
+     - UUID
+     - Orders of this ACME account
+   * - ``domain``
+     - string
+     - Orders that contain this identifier. The match is exact: ``example.com`` finds neither
+       ``www.example.com`` nor ``*.example.com``. An IP address works too.
+   * - ``created_before``
+     - ISO 8601
+     - Orders created before this date (UTC when it has no offset)
+   * - ``created_after``
+     - ISO 8601
+     - Orders created after this date (UTC when it has no offset)
+   * - ``limit``
+     - integer
+     - Maximum results to return (default: 50)
+   * - ``offset``
+     - integer
+     - Offset for pagination
+
+To list the orders that failed since yesterday:
+
+.. code-block:: bash
+
+   curl -H "Authorization: Bearer $TOKEN" \
+     "https://acme.example.com/api/orders?status=invalid&created_after=2026-12-28T00:00:00Z"
+
+**Response 200:**
+
+.. code-block:: json
+
+   [
+     {
+       "id": "220e8400-e29b-41d4-a716-446655440070",
+       "account_id": "dd0e8400-e29b-41d4-a716-446655440030",
+       "status": "invalid",
+       "identifiers": [{"type": "dns", "value": "www.example.com"}],
+       "expires": "2027-01-04T09:00:00+00:00",
+       "not_before": null,
+       "not_after": null,
+       "error": {
+         "type": "urn:ietf:params:acme:error:unauthorized",
+         "detail": "Challenge validation failed"
+       },
+       "certificate_id": null,
+       "replaces": null,
+       "profile": null,
+       "created_at": "2026-12-28T09:00:00+00:00",
+       "updated_at": "2026-12-28T09:01:12+00:00"
+     }
+   ]
+
+A ``Link`` header points to the next page when there is one.
+
+**Error 400:** a filter, ``limit`` or ``offset`` is invalid.
 
 
 Certificates

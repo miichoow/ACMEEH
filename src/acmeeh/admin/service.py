@@ -31,9 +31,13 @@ if TYPE_CHECKING:
     )
     from acmeeh.config.settings import AdminApiSettings
     from acmeeh.models.account import Account, AccountContact
+    from acmeeh.models.order import Order
     from acmeeh.repositories.account import AccountContactRepository, AccountRepository
+    from acmeeh.repositories.authorization import AuthorizationRepository
     from acmeeh.repositories.certificate import CertificateRepository
+    from acmeeh.repositories.challenge import ChallengeRepository
     from acmeeh.repositories.notification import NotificationRepository
+    from acmeeh.repositories.order import OrderRepository
     from acmeeh.services.account import AccountService
     from acmeeh.services.notification import NotificationService
 
@@ -110,6 +114,9 @@ class AdminUserService:
         security_settings: Any = None,  # noqa: ANN401
         hook_registry: Any = None,  # noqa: ANN401
         eab_reusable: bool = False,  # noqa: FBT001, FBT002
+        order_repo: OrderRepository | None = None,
+        authorization_repo: AuthorizationRepository | None = None,
+        challenge_repo: ChallengeRepository | None = None,
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
         self._hooks = hook_registry
@@ -127,6 +134,9 @@ class AdminUserService:
         self._accounts = account_repo
         self._account_contacts = account_contact_repo
         self._account_service = account_service
+        self._orders = order_repo
+        self._authorizations = authorization_repo
+        self._challenges = challenge_repo
 
     def authenticate(
         self,
@@ -513,6 +523,19 @@ class AdminUserService:
                 status=404,
             )
         return cert
+
+    # -- ACME order inspection --
+
+    def search_orders(
+        self,
+        filters: dict[str, Any],
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Order]:
+        """Search ACME orders with filters, newest first."""
+        if self._orders is None:
+            return []
+        return self._orders.search(filters, limit, offset)
 
     # -- ACME account inspection --
 

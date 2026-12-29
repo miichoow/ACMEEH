@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 from pypgkit import BaseRepository, Database
@@ -108,6 +108,40 @@ class OrderRepository(BaseRepository[Order]):
         orders = [self._row_to_entity(r) for r in rows[:limit]]
         next_cursor = orders[-1].id if len(rows) > limit else None
         return orders, next_cursor
+
+    def search(
+        self,
+        filters: dict[str, Any],
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Order]:
+        """Search orders with dynamic filters, newest first.
+
+        Supported filter keys: status, account_id, domain (an identifier of the
+        order, exact match), created_before, created_after.
+        """
+        conditions: list[str] = []
+        params: list[Any] = []
+        for key, condition in (
+            ("status", "status = %s"),
+            ("account_id", "account_id = %s"),
+            ("created_before", "created_at < %s"),
+            ("created_after", "created_at > %s"),
+        ):
+            if key in filters:
+                conditions.append(condition)
+                params.append(filters[key])
+        if "domain" in filters:
+            conditions.append("identifiers @> %s")
+            params.append(Jsonb([{"value": filters["domain"]}]))
+        where = " AND ".join(conditions) if conditions else "TRUE"
+        rows = Database.get_instance().fetch_all(
+            f"SELECT * FROM orders WHERE {where} "
+            "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            (*params, limit, offset),
+            as_dict=True,
+        )
+        return [self._row_to_entity(r) for r in rows]
 
     def find_pending_for_dedup(
         self,

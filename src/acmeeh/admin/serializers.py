@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         EabCredential,
     )
     from acmeeh.models.account import Account, AccountContact
+    from acmeeh.models.order import Order
 
 
 def serialize_admin_user(user: AdminUser) -> dict:
@@ -164,6 +165,25 @@ def serialize_account(
     if csr_profile_id is not None:
         result["csr_profile_id"] = str(csr_profile_id)
     return result
+
+
+def serialize_order(order: Order) -> dict[str, Any]:
+    """Serialize an ACME order."""
+    return {
+        "id": str(order.id),
+        "account_id": str(order.account_id),
+        "status": order.status.value,
+        "identifiers": [{"type": i.type.value, "value": i.value} for i in order.identifiers],
+        "expires": order.expires.isoformat() if order.expires else None,
+        "not_before": order.not_before.isoformat() if order.not_before else None,
+        "not_after": order.not_after.isoformat() if order.not_after else None,
+        "error": order.error,
+        "certificate_id": str(order.certificate_id) if order.certificate_id else None,
+        "replaces": order.replaces,
+        "profile": order.profile,
+        "created_at": order.created_at.isoformat(),
+        "updated_at": order.updated_at.isoformat(),
+    }
 
 
 def serialize_certificate(cert) -> dict:

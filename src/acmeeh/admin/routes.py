@@ -36,11 +36,12 @@ from acmeeh.admin.serializers import (
     serialize_eab_credential,
     serialize_login_response,
     serialize_notification,
+    serialize_order,
 )
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import AcmeProblem
 from acmeeh.core.jws import contains_invalid_text
-from acmeeh.core.types import AdminRole, RevocationReason
+from acmeeh.core.types import AdminRole, OrderStatus, RevocationReason
 from acmeeh.logging import security_events
 from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
 
@@ -1440,6 +1441,58 @@ def revoke_account(account_id: UUID) -> ResponseReturnValue:
         ip_address=request.remote_addr,
     )
     return jsonify(serialize_account(account, eab_kid=eab_kid))
+
+
+# -------------------------------------------------------------------
+# ACME order inspection
+# -------------------------------------------------------------------
+
+
+@admin_bp.route("/orders", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def list_orders() -> ResponseReturnValue:
+    """List ACME orders with optional filters, newest first."""
+    filters: dict[str, Any] = {}
+
+    status_val = request.args.get("status")
+    if status_val is not None:
+        valid = [s.value for s in OrderStatus]
+        if status_val not in valid:
+            raise AcmeProblem(
+                "about:blank",
+                f"Invalid status '{status_val}'. Must be one of: {', '.join(valid)}",
+                status=400,
+            )
+        filters["status"] = status_val
+
+    account_id = request.args.get("account_id")
+    if account_id:
+        try:
+            filters["account_id"] = _UUID(account_id)
+        except ValueError:
+            raise AcmeProblem("about:blank", "'account_id' must be a UUID", status=400) from None
+
+    domain = request.args.get("domain", "").strip().lower().rstrip(".")
+    if domain:
+        filters["domain"] = domain
+
+    for key in ("created_before", "created_after"):
+        val = request.args.get(key)
+        if val:
+            parsed = _parse_iso_datetime(val, key)
+            filters[key] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
+
+    limit, offset = _validate_pagination_params(get_container().settings.admin_api)
+    orders = _get_admin_service().search_orders(filters, limit + 1, offset)
+    has_next = len(orders) > limit
+
+    response = jsonify([serialize_order(o) for o in orders[:limit]])
+    if has_next:
+        response.headers["Link"] = build_offset_link_header(
+            _listing_url(), request.args, offset, limit
+        )
+    return response
 
 
 # -------------------------------------------------------------------

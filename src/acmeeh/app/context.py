@@ -306,6 +306,9 @@ class Container:
                 security_settings=settings.security,
                 hook_registry=self.hook_registry,
                 eab_reusable=settings.acme.eab_reusable,
+                order_repo=self.orders,
+                authorization_repo=self.authorizations,
+                challenge_repo=self.challenges,
             )
         self.order_service: OrderService = _OS(
             self.orders,
