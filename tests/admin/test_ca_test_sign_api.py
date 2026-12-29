@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, sentinel
 
 import pytest
+from tests.ca.certs import issue_for
 
-from acmeeh.ca.base import CAError, IssuedCertificate
+from acmeeh.ca.base import CAError
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
 
-NOW = datetime(2026, 12, 1, tzinfo=UTC)
 CONFIRM = {"confirm": True}
 
 
 @pytest.fixture()
 def ca(api):
     backend = MagicMock(deferred=False)
-    backend.sign.return_value = IssuedCertificate("pem", NOW, NOW, "0abc", "ff")
+    backend.sign.side_effect = lambda csr, **_: issue_for(csr)
     api.container.settings.ca = SimpleNamespace(
         backend="internal", profiles={"default": sentinel.default_profile}
     )
@@ -31,8 +31,9 @@ def test_success(api, ca):
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["backend"] == "internal"
-    assert body["serial_number"] == "0abc"
-    assert body["not_after"] == NOW.isoformat()
+    assert body["serial_number"] == "abc"
+    dates = [datetime.fromisoformat(body[k]) for k in ("not_before", "not_after")]
+    assert dates[1] - dates[0] == timedelta(days=1)
     assert body["duration_ms"] >= 0
     csr = ca.sign.call_args.args[0]
     assert "test.acmeeh.internal" in csr.subject.rfc4514_string()
@@ -42,7 +43,7 @@ def test_success(api, ca):
     (entry,) = api.audit_entries()
     assert entry.action == "ca_test_sign"
     assert entry.user_id == api.admin.id
-    assert entry.details == {"backend": "internal", "success": True, "serial_number": "0abc"}
+    assert entry.details == {"backend": "internal", "success": True, "serial_number": "abc"}
 
 
 @pytest.mark.parametrize("step", ["startup_check", "sign"])

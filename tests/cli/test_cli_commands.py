@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from tests.ca.certs import issue_for
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -279,7 +280,7 @@ class TestRunCa:
 
         mock_backend = MagicMock()
         mock_backend.startup_check.return_value = None
-        mock_backend.sign.return_value = MagicMock(serial_number="0abc")
+        mock_backend.sign.side_effect = lambda csr, **_: issue_for(csr)
 
         with patch("acmeeh.ca.registry.load_ca_backend", return_value=mock_backend):
             run_ca(config, args)
@@ -290,7 +291,7 @@ class TestRunCa:
         assert mock_backend.sign.call_args.kwargs["profile"] is profiles["default"]
         out = capsys.readouterr().out
         assert "succeeded" in out
-        assert "Serial number: 0abc" in out
+        assert "Serial number: abc" in out
 
     def test_test_sign_backend_startup_fails_exits(self, capsys):
         """test-sign exits 1 when backend.startup_check raises."""

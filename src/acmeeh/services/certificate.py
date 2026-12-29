@@ -33,6 +33,7 @@ from acmeeh.app.errors import (
     AcmeProblem,
 )
 from acmeeh.ca.base import CAError, call_sign
+from acmeeh.ca.verify import verify_issued_certificate
 from acmeeh.core.state import log_transition
 from acmeeh.core.types import (
     IdentifierType,
@@ -66,7 +67,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_ISSUED_CERT_CLOCK_SKEW_SECONDS = 300
 _MIN_CSR_RSA_EXPONENT = 65537
 
 # What the client sees when the CA fails: upstream internals (URLs, upstream
@@ -551,44 +551,8 @@ class CertificateService:
         and be currently valid.  Raises a non-retryable
         :class:`CAError` otherwise (the order then becomes ``invalid``).
         """
-        try:
-            leaf = x509.load_pem_x509_certificate(result.pem_chain.encode("ascii"))
-        except Exception as exc:  # noqa: BLE001
-            msg = "CA returned an unparseable certificate"
-            raise CAError(msg) from exc
-
-        spki = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-        if leaf.public_key().public_bytes(*spki) != csr.public_key().public_bytes(*spki):
-            msg = "CA returned a certificate for a different public key"
-            raise CAError(msg)
-
-        try:
-            san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-            names = {("dns", n.lower()) for n in san.get_values_for_type(x509.DNSName)}
-            names |= {("ip", str(ip)) for ip in san.get_values_for_type(x509.IPAddress)}
-            extra_types = any(not isinstance(n, (x509.DNSName, x509.IPAddress)) for n in san)
-        except x509.ExtensionNotFound:
-            names, extra_types = set(), False
-        expected = {(i.type.value, i.value.lower()) for i in order.identifiers}
-        if extra_types or names != expected:
-            msg = "CA returned a certificate whose SANs differ from the order"
-            raise CAError(msg)
-
-        if validity_window is not None and (
-            leaf.not_valid_before_utc != validity_window[0].replace(microsecond=0)
-            or leaf.not_valid_after_utc != validity_window[1].replace(microsecond=0)
-        ):
-            msg = "CA returned a certificate whose validity differs from the requested period"
-            raise CAError(msg)
-
-        now = datetime.now(UTC)
-        skew = timedelta(seconds=_ISSUED_CERT_CLOCK_SKEW_SECONDS)
-        if leaf.not_valid_after_utc <= now:
-            msg = "CA returned an already expired certificate"
-            raise CAError(msg)
-        if leaf.not_valid_before_utc > now + skew:
-            msg = "CA returned a certificate that is not yet valid"
-            raise CAError(msg)
+        names = {(i.type.value, i.value.lower()) for i in order.identifiers}
+        verify_issued_certificate(csr, names, result, validity_window)
 
     def _replaced_certificate_pem(self, order: Order) -> str | None:
         """Return the PEM of the certificate an ARI renewal order replaces.

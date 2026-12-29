@@ -2394,7 +2394,8 @@ result does not open or close it.
 **Error 409:** the backend issues in the background (``acme_proxy``), which can take minutes. Use
 the command line for that one.
 
-**Error 502:** the CA refused or could not be reached. The reason is in ``detail``.
+**Error 502:** the CA refused, could not be reached, or returned a certificate that an order would
+not accept (wrong key, wrong name or wrong dates). The reason is in ``detail``.
 
 
 Maintenance Mode

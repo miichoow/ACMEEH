@@ -9,6 +9,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from acmeeh.ca.verify import verify_issued_certificate
+
 if TYPE_CHECKING:
     from acmeeh.ca.base import CABackend, IssuedCertificate
     from acmeeh.config.settings import CAProfileSettings
@@ -25,6 +27,9 @@ def sign_probe_certificate(backend: CABackend, profile: CAProfileSettings) -> Is
 
     The private key is discarded, so the certificate cannot be used.  It is a
     real certificate for the CA though, and ACMEEH keeps no record of it.
+
+    Raises whatever the backend raises, or :class:`CAError` when the certificate
+    is not one that an order would accept.
     """
     key = ec.generate_private_key(ec.SECP256R1())
     csr = (
@@ -36,4 +41,7 @@ def sign_probe_certificate(backend: CABackend, profile: CAProfileSettings) -> Is
         )
         .sign(key, hashes.SHA256())
     )
-    return backend.sign(csr, profile=profile, validity_days=PROBE_VALIDITY_DAYS)
+    issued = backend.sign(csr, profile=profile, validity_days=PROBE_VALIDITY_DAYS)
+    # As for an order: a CA that answers with another certificate does not work.
+    verify_issued_certificate(csr, {("dns", PROBE_HOSTNAME)}, issued)
+    return issued
