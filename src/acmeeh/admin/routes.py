@@ -303,6 +303,36 @@ def logout() -> ResponseReturnValue:
     return jsonify({"status": "logged_out"}), 200
 
 
+@admin_bp.route("/login-lockouts", methods=["GET"])
+@require_admin_auth
+@require_role("admin")
+def list_login_lockouts() -> ResponseReturnValue:
+    """List the logins blocked after too many failures."""
+    return jsonify(
+        [
+            {"key": key, "remaining_seconds": remaining}
+            for key, remaining in get_login_limiter().list_lockouts()
+        ]
+    )
+
+
+# A user name may contain slashes, even doubled ones: take the rest of the path as it is.
+@admin_bp.route("/login-lockouts/<path:key>", methods=["DELETE"], merge_slashes=False)
+@require_admin_auth
+@require_role("admin")
+def clear_login_lockout(key: str) -> ResponseReturnValue:
+    """Let a blocked login try again at once."""
+    if not get_login_limiter().clear_lockout(key):
+        raise AcmeProblem("about:blank", "No lockout in force for this key", status=404)
+    _get_admin_service()._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "clear_login_lockout",
+        details={"key": key},
+        ip_address=request.remote_addr,
+    )
+    return "", 204
+
+
 @admin_bp.route("/users", methods=["GET"])
 @require_admin_auth
 @require_role("admin", "auditor")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -272,6 +273,30 @@ class LoginRateLimiter:
         with self._lock:
             self._attempts.pop(key, None)
             self._lockouts.pop(key, None)
+
+    def list_lockouts(self) -> list[tuple[str, int]]:
+        """Return ``(key, remaining seconds)`` of the lockouts in force, by key."""
+        if self._db is not None:
+            rows = self._db.fetch_all(
+                "SELECT rate_key, CEIL(EXTRACT(EPOCH FROM locked_until - now()))::int AS remaining "
+                "FROM admin.login_lockouts WHERE locked_until > now() ORDER BY rate_key",
+                as_dict=True,
+            )
+            return [(r["rate_key"], r["remaining"]) for r in rows]
+        now = time.monotonic()
+        with self._lock:
+            return sorted(
+                (key, math.ceil(until - now))
+                for key, until in self._lockouts.items()
+                if until > now
+            )
+
+    def clear_lockout(self, key: str) -> bool:
+        """Lift the lockout of *key* and forget its failures; ``False`` if it had none."""
+        locked = key in {k for k, _ in self.list_lockouts()}
+        if locked:
+            self.record_success(key)
+        return locked
 
 
 _login_limiter = LoginRateLimiter()

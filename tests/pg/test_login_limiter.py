@@ -56,3 +56,17 @@ def test_the_lockout_expires(pg):
         limiter.check("admin|7.7.7.7")
     time.sleep(1.3)
     limiter.check("admin|7.7.7.7")
+
+
+def test_an_admin_lifts_the_lockout_for_every_worker(pg):
+    first = _worker(pg, max_attempts=2, window_seconds=60, lockout_seconds=60)
+    second = _worker(pg, max_attempts=2, window_seconds=60, lockout_seconds=60)
+    for _ in range(2):
+        first.record_failure("1.2.3.4:jdoe")
+    ((key, remaining),) = second.list_lockouts()
+    assert key == "1.2.3.4:jdoe"
+    assert 0 < remaining <= 60
+    assert second.clear_lockout(key) is True
+    assert second.clear_lockout(key) is False
+    assert first.list_lockouts() == []
+    first.check(key)

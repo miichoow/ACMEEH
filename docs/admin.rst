@@ -127,6 +127,39 @@ Revoke the current bearer token. Requires authentication.
    }
 
 
+**GET** ``/api/login-lockouts``
+
+List the logins that are blocked after too many failed attempts. *admin*
+
+**Response 200:**
+
+.. code-block:: json
+
+   [
+     {"key": "192.0.2.10:jdoe", "remaining_seconds": 641}
+   ]
+
+A lockout applies to one user name from one IP address, and ``key`` is the two joined by a colon.
+The same user can still log in from another address.
+
+**DELETE** ``/api/login-lockouts/{key}``
+
+Lift a lockout before it runs out and forget the failed attempts behind it. URL-encode the key.
+*admin*
+
+.. code-block:: bash
+
+   curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+     https://acme.example.com/api/login-lockouts/192.0.2.10%3Ajdoe
+
+**Response:** ``204 No Content``
+
+**Error 404:** no lockout in force for this key.
+
+If the only administrator is locked out, nobody can call this endpoint from that address: log in
+from another one, or wait.
+
+
 Roles
 -----
 
