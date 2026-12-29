@@ -403,6 +403,34 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
             uow.insert("admin.audit_log", audit_row(entry))
         return new, entry
 
+    def update_label(
+        self,
+        cred_id: UUID,
+        label: str,
+        build_audit: Callable[[EabCredential, EabCredential], AuditLogEntry],
+    ) -> tuple[EabCredential, AuditLogEntry] | None:
+        """Change the label and write its audit entry in one transaction.
+
+        *build_audit* receives the credential before and after.  Returns ``None`` when
+        the credential is absent or revoked.
+        """
+        with UnitOfWork(Database.get_instance()) as uow:
+            row = uow.fetch_one(
+                "SELECT * FROM admin.eab_credentials WHERE id = %s AND revoked = false FOR UPDATE",
+                (cred_id,),
+            )
+            if row is None:
+                return None
+            updated = uow.fetch_one(
+                "UPDATE admin.eab_credentials SET label = %s WHERE id = %s RETURNING *",
+                (label, cred_id),
+            )
+            assert updated is not None  # noqa: S101 - the row is locked
+            new = self._row_to_entity(updated)
+            entry = build_audit(self._row_to_entity(row), new)
+            uow.insert("admin.audit_log", audit_row(entry))
+        return new, entry
+
     def count_active_accounts(self, cred_ids: list[UUID]) -> dict[UUID, int]:
         """Return the number of valid accounts per credential (absent means none)."""
         if not cred_ids:

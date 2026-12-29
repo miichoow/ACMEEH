@@ -9,8 +9,8 @@ import pytest
 from psycopg.types.json import Jsonb
 from tests.pg.helpers import insert_account, insert_certificate, insert_order, now
 
-from acmeeh.admin.models import AdminUser
-from acmeeh.admin.repository import AdminUserRepository
+from acmeeh.admin.models import AdminUser, AuditLogEntry, EabCredential
+from acmeeh.admin.repository import AdminUserRepository, EabCredentialRepository
 from acmeeh.core.types import AdminRole
 from acmeeh.repositories.account import AccountRepository
 from acmeeh.repositories.certificate import CertificateRepository
@@ -95,3 +95,24 @@ def test_invalidate_tokens_moves_the_cutoff_and_nothing_else(pg):
         assert repo.invalidate_tokens(uuid4()) is None
     finally:
         repo.delete(user.id)
+
+
+def test_update_eab_label_is_stored_with_its_audit_entry(pg):
+    repo = EabCredentialRepository(pg)
+    cred = repo.create(EabCredential(id=uuid4(), kid=uuid4().hex, hmac_key="k", label="old"))
+    entry = AuditLogEntry(id=uuid4(), action="update_eab_label")
+    seen = []
+
+    def build(old, new):
+        seen.append((old.label, new.label))
+        return entry
+
+    updated, returned = repo.update_label(cred.id, "new", build)
+    assert (updated.label, returned) == ("new", entry)
+    assert seen == [("old", "new")]
+    assert repo.find_by_id(cred.id) == updated
+    assert pg.fetch_value("SELECT count(*) FROM admin.audit_log WHERE id = %s", (entry.id,)) == 1
+
+    repo.revoke(cred.id)
+    assert repo.update_label(cred.id, "later", build) is None
+    assert repo.find_by_id(cred.id).label == "new"

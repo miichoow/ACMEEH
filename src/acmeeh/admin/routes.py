@@ -689,16 +689,20 @@ def get_eab(cred_id: UUID) -> ResponseReturnValue:
 @require_role("admin")
 @with_description
 def update_eab(cred_id: UUID) -> ResponseReturnValue:
-    """Change the account limit of an EAB credential."""
+    """Change the label or the account limit of an EAB credential."""
     data = _json_body() or {}
-    if "max_accounts" not in data:
-        raise AcmeProblem("about:blank", "'max_accounts' is required", status=400)
-    cred = _get_admin_service().set_eab_max_accounts(
-        cred_id,
-        _parse_max_accounts(data["max_accounts"]),
-        actor_id=g.admin_user.id,
-        ip_address=request.remote_addr,
-    )
+    if "label" not in data and "max_accounts" not in data:
+        raise AcmeProblem("about:blank", "'label' or 'max_accounts' is required", status=400)
+    # Check both values before writing either of them.
+    label = _require_str(data, "label", max_length=EAB_LABEL_MAX_LENGTH)
+    max_accounts = _parse_max_accounts(data.get("max_accounts"))
+
+    service = _get_admin_service()
+    actor = {"actor_id": g.admin_user.id, "ip_address": request.remote_addr}
+    if "label" in data:
+        cred = service.set_eab_label(cred_id, label, **actor)
+    if "max_accounts" in data:
+        cred = service.set_eab_max_accounts(cred_id, max_accounts, **actor)
     return jsonify(_eab_response(cred))
 
 

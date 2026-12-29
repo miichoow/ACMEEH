@@ -162,7 +162,7 @@ def test_invalid_limit_is_refused(api, eab, bad):
 
 def test_missing_field_is_refused(api, eab):
     cred = _add(eab)
-    assert api("PATCH", f"/eab/{cred.id}", json={"label": "x"}).status_code == 400
+    assert api("PATCH", f"/eab/{cred.id}", json={"name": "x"}).status_code == 400
 
 
 def test_revoked_unknown_and_forbidden(api, eab):

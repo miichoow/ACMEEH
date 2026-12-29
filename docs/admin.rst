@@ -688,11 +688,16 @@ this call). *admin*
 
 **PATCH** ``/api/eab/{cred_id}``
 
-Change how many ACME accounts may be created with the credential. *admin*
+Change the label of the credential, or how many ACME accounts may be created with it. Send
+``label``, ``max_accounts`` or both; what you leave out does not change. *admin*
 
 .. code-block:: json
 
-   {"max_accounts": 3, "description": "INC-1234: three-node cluster"}
+   {"label": "Web cluster", "max_accounts": 3, "description": "INC-1234: three-node cluster"}
+
+``label`` is a text of 255 characters at most, for people only. An empty string removes it. The
+audit log records label changes as ``update_eab_label`` and limit changes as
+``update_eab_policy``.
 
 ``max_accounts`` is a positive integer, ``"unlimited"``, or ``null`` to follow
 ``acme.eab_reusable``. Every account ever created counts, including revoked and

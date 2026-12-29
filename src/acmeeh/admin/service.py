@@ -832,6 +832,36 @@ class AdminUserService:
         self._dispatch_audit(entry)
         return updated
 
+    def set_eab_label(
+        self,
+        cred_id: UUID,
+        label: str,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> EabCredential:
+        """Change the label, which has no effect on what the credential allows."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        self.get_eab(cred_id)
+        assert self._eab is not None  # noqa: S101 - checked by get_eab
+
+        def build(old: EabCredential, new: EabCredential) -> AuditLogEntry:
+            return self._new_audit_entry(
+                actor_id,
+                "update_eab_label",
+                details={"kid": new.kid, "old_label": old.label, "new_label": new.label},
+                ip_address=ip_address,
+            )
+
+        result = self._eab.update_label(cred_id, label, build)
+        if result is None:
+            msg = "urn:acmeeh:admin:error:conflict"
+            raise AcmeProblem(msg, "EAB credential is revoked", status=409)
+        updated, entry = result
+        self._dispatch_audit(entry)
+        return updated
+
     def eab_usage(self, creds: list[EabCredential]) -> dict[UUID, dict[str, Any]]:
         """Return the account limit and usage of each credential, as shown by the API."""
         if self._eab is None or not creds:
