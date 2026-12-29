@@ -1591,6 +1591,15 @@ def get_certificate_by_serial(
     return jsonify(serialize_certificate(cert))
 
 
+@admin_bp.route("/certificates/<serial>/pem", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_certificate_pem(serial: str) -> ResponseReturnValue:
+    """Download the PEM chain of a certificate, as the ACME client received it."""
+    cert = _get_admin_service().get_certificate_by_serial(serial)
+    return Response(cert.pem_chain, mimetype="application/pem-certificate-chain")
+
+
 @admin_bp.route(
     "/certificates/by-fingerprint/<fingerprint>",
     methods=["GET"],

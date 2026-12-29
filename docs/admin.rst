@@ -1953,6 +1953,21 @@ Get a specific certificate by serial number. *admin, auditor*
 
 **Error 404:** Certificate not found.
 
+**GET** ``/api/certificates/{serial}/pem``
+
+Download the certificate chain that the ACME client received, leaf certificate first. It works
+for revoked and expired certificates too. ACMEEH never sees private keys, so there is none in
+the response. *admin, auditor*
+
+.. code-block:: bash
+
+   curl -H "Authorization: Bearer $TOKEN" \
+     https://acme.example.com/api/certificates/01A2B3C4D5E6F7/pem | openssl x509 -noout -text
+
+**Response 200:** PEM text, with the content type ``application/pem-certificate-chain``.
+
+**Error 404:** Certificate not found.
+
 **GET** ``/api/certificates/by-fingerprint/{fingerprint}``
 
 Look up a certificate by its SHA-256 fingerprint (hex-encoded).
