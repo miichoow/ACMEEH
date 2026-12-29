@@ -1,3 +1,3 @@
 """ACMEEH - Enterprise ACME Server for Internal PKI."""
 
-__version__ = "2.4.3"
+__version__ = "2.5.0"

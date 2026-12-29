@@ -2326,7 +2326,7 @@ whether each subsystem works; this endpoint gives the details. *admin*
 .. code-block:: json
 
    {
-     "version": "2.4.3",
+     "version": "2.5.0",
      "hostname": "acme-node-1",
      "pid": 4121,
      "shutting_down": false,
