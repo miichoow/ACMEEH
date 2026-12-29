@@ -1686,6 +1686,19 @@ def export_audit_log() -> ResponseReturnValue:
 
 
 # -------------------------------------------------------------------
+# Statistics and system status
+# -------------------------------------------------------------------
+
+
+@admin_bp.route("/stats", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_stats() -> ResponseReturnValue:
+    """Count the accounts, orders and certificates by state."""
+    return jsonify(_get_admin_service().get_stats())
+
+
+# -------------------------------------------------------------------
 # Maintenance mode
 # -------------------------------------------------------------------
 

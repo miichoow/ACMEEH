@@ -526,6 +526,20 @@ class AdminUserService:
             )
         return cert
 
+    # -- Statistics --
+
+    def get_stats(self) -> dict[str, dict[str, int]]:
+        """Count the accounts, orders and certificates by state."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._accounts is None or self._orders is None or self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Statistics are not available", status=503)
+        return {
+            "accounts": self._accounts.count_by_status(),
+            "orders": self._orders.count_by_status(),
+            "certificates": self._cert_repo.count_summary(),
+        }
+
     # -- ACME order inspection --
 
     def search_orders(

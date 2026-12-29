@@ -6,8 +6,10 @@ from datetime import timedelta
 
 import pytest
 from psycopg.types.json import Jsonb
-from tests.pg.helpers import insert_account, insert_order, now
+from tests.pg.helpers import insert_account, insert_certificate, insert_order, now
 
+from acmeeh.repositories.account import AccountRepository
+from acmeeh.repositories.certificate import CertificateRepository
 from acmeeh.repositories.order import OrderRepository
 
 pytestmark = pytest.mark.postgres
@@ -40,3 +42,36 @@ def test_order_search_filters(pg):
     assert ids(created_before=now() - timedelta(days=1)) == [old]
     assert ids(status="invalid", domain="a.example") == [old]
     assert ids(limit=1, offset=1) == [other]
+
+
+def test_counts_by_status_include_the_empty_ones(pg):
+    account = insert_account(pg)
+    insert_account(pg, "revoked")
+    insert_order(pg, account, "invalid")
+    insert_order(pg, account, "invalid")
+    assert AccountRepository(pg).count_by_status() == {"valid": 1, "deactivated": 0, "revoked": 1}
+    assert OrderRepository(pg).count_by_status() == {
+        "pending": 0,
+        "ready": 0,
+        "processing": 0,
+        "valid": 0,
+        "invalid": 2,
+    }
+
+
+def test_certificate_summary(pg):
+    repo = CertificateRepository(pg)
+    assert set(repo.count_summary().values()) == {0}
+    account = insert_account(pg)
+    for days in (3, 20, 90, -5):
+        insert_certificate(pg, account, not_after=now() + timedelta(days=days))
+    for days in (3, -5):
+        insert_certificate(pg, account, not_after=now() + timedelta(days=days), revoked_at=now())
+    assert repo.count_summary() == {
+        "total": 6,
+        "active": 3,
+        "revoked": 2,
+        "expired": 1,
+        "expiring_7_days": 1,
+        "expiring_30_days": 2,
+    }

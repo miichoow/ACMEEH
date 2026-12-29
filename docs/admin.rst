@@ -2221,6 +2221,38 @@ Force an immediate CRL rebuild. Returns the current CRL health status after rebu
 **Error 503:** CRL subsystem is not enabled in the server configuration.
 
 
+Statistics and System Status
+----------------------------
+
+**GET** ``/api/stats``
+
+Count the accounts, orders and certificates in the database. *admin, auditor*
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "accounts": {"valid": 42, "deactivated": 3, "revoked": 1},
+     "orders": {"pending": 2, "ready": 0, "processing": 1, "valid": 1310, "invalid": 57},
+     "certificates": {
+       "total": 1310,
+       "active": 180,
+       "revoked": 12,
+       "expired": 1118,
+       "expiring_7_days": 4,
+       "expiring_30_days": 61
+     }
+   }
+
+``active``, ``revoked`` and ``expired`` add up to ``total``. A revoked certificate stays in
+``revoked`` after it expires, whereas ``GET /api/certificates?status=expired`` also lists it.
+The two ``expiring`` counts are included in ``active``, and the 30 day count includes the 7 day
+one. Order counts only cover the orders still in the database.
+
+Every call counts the rows again. For graphs, scrape the metrics endpoint instead.
+
+
 Maintenance Mode
 ----------------
 

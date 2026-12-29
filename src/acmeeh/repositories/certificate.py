@@ -197,6 +197,28 @@ class CertificateRepository(BaseRepository[Certificate]):
         rows = db.fetch_all(query, params, as_dict=True)
         return [self._row_to_entity(r) for r in rows]
 
+    def count_summary(self) -> dict[str, int]:
+        """Count the certificates by state.
+
+        ``active``, ``revoked`` and ``expired`` do not overlap: a revoked
+        certificate stays ``revoked`` after its expiry.  The ``expiring``
+        counts are part of ``active``.
+        """
+        row = Database.get_instance().fetch_one(
+            "SELECT count(*) AS total, "
+            "count(*) FILTER (WHERE revoked_at IS NULL AND not_after_cert > now()) AS active, "
+            "count(*) FILTER (WHERE revoked_at IS NOT NULL) AS revoked, "
+            "count(*) FILTER (WHERE revoked_at IS NULL AND not_after_cert <= now()) AS expired, "
+            "count(*) FILTER (WHERE revoked_at IS NULL AND not_after_cert > now() "
+            "    AND not_after_cert <= now() + interval '7 days') AS expiring_7_days, "
+            "count(*) FILTER (WHERE revoked_at IS NULL AND not_after_cert > now() "
+            "    AND not_after_cert <= now() + interval '30 days') AS expiring_30_days "
+            "FROM certificates",
+            as_dict=True,
+        )
+        assert row is not None  # noqa: S101 - an aggregate always returns a row
+        return dict(row)
+
     def search(
         self,
         filters: dict,

@@ -143,6 +143,13 @@ class OrderRepository(BaseRepository[Order]):
         )
         return [self._row_to_entity(r) for r in rows]
 
+    def count_by_status(self) -> dict[str, int]:
+        """Return the number of orders in each status (zero included)."""
+        rows = Database.get_instance().fetch_all(
+            "SELECT status, count(*) AS n FROM orders GROUP BY status", as_dict=True
+        )
+        return {s.value: 0 for s in OrderStatus} | {r["status"]: r["n"] for r in rows}
+
     def find_pending_for_dedup(
         self,
         account_id: UUID,
