@@ -162,7 +162,8 @@ class TestAdminUserRepository:
         user = getattr(self.repo, method)(uid, arg)
         assert isinstance(user, AdminUser)
         assert user.id == uid
-        assert db.fetch_one.call_args.args[1] == (param, uid)
+        params = db.fetch_one.call_args.args[1]
+        assert (params[0], params[-1]) == (param, uid)
         assert "RETURNING *" in db.fetch_one.call_args.args[0]
 
     @pytest.mark.parametrize(

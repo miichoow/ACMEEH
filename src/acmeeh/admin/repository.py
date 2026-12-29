@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from psycopg.types.json import Jsonb
@@ -59,13 +60,17 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         return self.find_one_by({"username": username})
 
     def update_password(self, user_id: UUID, password_hash: str) -> AdminUser | None:
-        """Update a user's password hash."""
+        """Update a user's password hash and refuse the tokens issued so far.
+
+        The date comes from the clock that dates the tokens, not from the database's:
+        if they disagree, old tokens would stay valid or new ones be refused.
+        """
         db = Database.get_instance()
         row = db.fetch_one(
             "UPDATE admin.users "
-            "SET password_hash = %s, password_changed_at = now() "
+            "SET password_hash = %s, password_changed_at = %s "
             "WHERE id = %s RETURNING *",
-            (password_hash, user_id),
+            (password_hash, datetime.now(UTC), user_id),
             as_dict=True,
         )
         return self._row_to_entity(row) if row else None
@@ -74,11 +79,12 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         """Refuse every token issued to a user so far.
 
         ``password_changed_at`` is the date before which tokens are refused; it has no
-        other use.  Moving it also works on nodes that run an older version.
+        other use.  Moving it also works on nodes that run an older version.  See
+        :meth:`update_password` for the clock.
         """
         row = Database.get_instance().fetch_one(
-            "UPDATE admin.users SET password_changed_at = now() WHERE id = %s RETURNING *",
-            (user_id,),
+            "UPDATE admin.users SET password_changed_at = %s WHERE id = %s RETURNING *",
+            (datetime.now(UTC), user_id),
             as_dict=True,
         )
         return self._row_to_entity(row) if row else None
