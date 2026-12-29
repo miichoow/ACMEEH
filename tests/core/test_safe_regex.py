@@ -56,7 +56,7 @@ class TestProfileChecksAreBounded:
 
     def test_hostile_common_name_does_not_hang(self):
         violations, elapsed = self._run(
-            _check_cn_constraints, {"common_name_regex": r"(a|aa)+$"}, ["a" * 31 + "!"]
+            _check_cn_constraints, {"common_name_regex": r"(a|aa)+$"}, ["a" * 60 + "!"]
         )
         assert elapsed < 2
         assert violations
