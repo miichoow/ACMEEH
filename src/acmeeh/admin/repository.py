@@ -53,6 +53,9 @@ class AdminUserRepository(BaseRepository[AdminUser]):
             "password_hash": entity.password_hash,
             "role": entity.role.value,
             "enabled": entity.enabled,
+            # Not the default of the column, now(): if the clock of the database is
+            # ahead, it would refuse the first tokens of a new user.
+            "password_changed_at": entity.password_changed_at,
         }
 
     def find_by_username(self, username: str) -> AdminUser | None:

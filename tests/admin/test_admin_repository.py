@@ -127,6 +127,7 @@ class TestAdminUserRepository:
             "password_hash": "h",
             "role": "auditor",
             "enabled": True,
+            "password_changed_at": row["password_changed_at"],
         }
 
     def test_last_login_is_optional(self):
