@@ -2205,6 +2205,20 @@ for delivery. *admin*
      "retried": 5
    }
 
+**POST** ``/api/notifications/{notification_id}/retry``
+
+Send one failed notification again, right away and even if it has used up its automatic retries.
+*admin*
+
+**Response 200:** the notification, as shown in the list. Check its ``status``: ``sent`` when the
+mail server took the message, ``failed`` when it did not. The reason is then in the server logs.
+
+**Error 404:** no notification with that ID.
+
+**Error 409:** the notification is not in the ``failed`` state.
+
+**Error 503:** notifications or SMTP are disabled in the server configuration.
+
 **POST** ``/api/notifications/purge``
 
 Purge old notifications older than the specified number of days.

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from acmeeh.models.account import Account, AccountContact
     from acmeeh.models.authorization import Authorization
     from acmeeh.models.challenge import Challenge
+    from acmeeh.models.notification import Notification
     from acmeeh.models.order import Order
     from acmeeh.repositories.account import AccountContactRepository, AccountRepository
     from acmeeh.repositories.authorization import AuthorizationRepository
@@ -506,6 +507,39 @@ class AdminUserService:
         if self._notifications is None:
             return 0
         return self._notifications.retry_all_failed()
+
+    def retry_notification(
+        self,
+        notification_id: UUID,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> Notification:
+        """Resend one failed notification and return it with its new status."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if (
+            self._notifications is None
+            or self._notification_repo is None
+            or not self._notifications.delivery_enabled
+        ):
+            raise AcmeProblem("about:blank", "Notifications are not enabled", status=503)
+        if self._notification_repo.find_by_id(notification_id) is None:
+            raise AcmeProblem("about:blank", "Notification not found", status=404)
+        result = self._notifications.retry_one(notification_id)
+        if result is None:
+            raise AcmeProblem(
+                "urn:acmeeh:admin:error:conflict",
+                "Only a failed notification can be sent again",
+                status=409,
+            )
+        self._log_action(
+            actor_id,
+            "retry_notification",
+            details={"notification_id": str(notification_id), "status": result.status.value},
+            ip_address=ip_address,
+        )
+        return result
 
     def purge_notifications(self, days: int) -> int:
         """Purge sent notifications older than days. Return count."""

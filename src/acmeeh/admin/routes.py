@@ -1358,6 +1358,19 @@ def retry_notifications() -> ResponseReturnValue:
     return jsonify({"retried": count})
 
 
+@admin_bp.route("/notifications/<uuid:notification_id>/retry", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def retry_notification(notification_id: UUID) -> ResponseReturnValue:
+    """Resend one failed notification."""
+    notification = _get_admin_service().retry_notification(
+        notification_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_notification(notification))
+
+
 @admin_bp.route("/notifications/purge", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
