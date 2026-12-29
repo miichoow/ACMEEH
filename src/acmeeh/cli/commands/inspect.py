@@ -9,15 +9,28 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import sys
+from typing import Any, NoReturn
 from uuid import UUID
+
+
+def _print_result(result: dict[str, Any]) -> None:
+    """Write the resource to stdout as JSON (logs go to stderr)."""
+    print(json.dumps(result, indent=2, default=str))
+
+
+def _fail(message: str) -> NoReturn:
+    """Explain the failure on stderr and exit with status 1."""
+    print(f"Error: {message}", file=sys.stderr)
+    sys.exit(1)
 
 
 def run_inspect(config, args) -> None:
     """Dispatch to the appropriate inspect sub-handler."""
     sub = getattr(args, "inspect_command", None)
     if sub is None:
-        sys.exit(1)
+        _fail("inspect needs a resource type: order, certificate or account")
 
     from acmeeh.db import init_database
 
@@ -30,7 +43,7 @@ def run_inspect(config, args) -> None:
     elif sub == "account":
         _inspect_account(db, args.resource_id)
     else:
-        sys.exit(1)
+        _fail(f"unknown resource type: {sub}")
 
 
 def _inspect_order(db, resource_id: str) -> None:
@@ -46,11 +59,11 @@ def _inspect_order(db, resource_id: str) -> None:
     try:
         oid = UUID(resource_id)
     except ValueError:
-        sys.exit(1)
+        _fail(f"not a valid UUID: {resource_id}")
 
     order = order_repo.find_by_id(oid)
     if order is None:
-        sys.exit(1)
+        _fail(f"order not found: {resource_id}")
 
     result = {
         "id": str(order.id),
@@ -92,6 +105,7 @@ def _inspect_order(db, resource_id: str) -> None:
         )
 
     result["authorizations"] = authzs
+    _print_result(result)
 
 
 def _inspect_certificate(db, resource_id: str) -> None:
@@ -112,9 +126,9 @@ def _inspect_certificate(db, resource_id: str) -> None:
         cert = cert_repo.find_by_serial(resource_id)
 
     if cert is None:
-        sys.exit(1)
+        _fail(f"certificate not found: {resource_id}")
 
-    {
+    result = {
         "id": str(cert.id),
         "account_id": str(cert.account_id),
         "order_id": str(cert.order_id) if cert.order_id else None,
@@ -128,6 +142,7 @@ def _inspect_certificate(db, resource_id: str) -> None:
         "public_key_fingerprint": cert.public_key_fingerprint,
         "created_at": str(cert.created_at) if cert.created_at else None,
     }
+    _print_result(result)
 
 
 def _inspect_account(db, resource_id: str) -> None:
@@ -142,11 +157,11 @@ def _inspect_account(db, resource_id: str) -> None:
     try:
         aid = UUID(resource_id)
     except ValueError:
-        sys.exit(1)
+        _fail(f"not a valid UUID: {resource_id}")
 
     account = account_repo.find_by_id(aid)
     if account is None:
-        sys.exit(1)
+        _fail(f"account not found: {resource_id}")
 
     contacts = contact_repo.find_by_account(aid)
     orders = order_repo.find_by_account(aid)
@@ -164,3 +179,4 @@ def _inspect_account(db, resource_id: str) -> None:
     for o in orders:
         status = o.status.value
         result["orders_by_status"][status] = result["orders_by_status"].get(status, 0) + 1
+    _print_result(result)

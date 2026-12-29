@@ -67,17 +67,18 @@ Subcommands
    * - ``db migrate``
      - Run database schema migration; needs ``database.auto_setup: true``, exits 1 otherwise
    * - ``ca test-sign``
-     - Test CA backend with an ephemeral CSR
+     - Have the CA backend sign an ephemeral CSR and print the serial number of the
+       certificate; exits 1 and prints the reason on failure
    * - ``crl rebuild``
      - Force CRL rebuild (requires ``crl.enabled: true``)
    * - ``admin create-user --username NAME --email ADDR [--role ROLE]``
      - Create an admin user
    * - ``inspect order <uuid>``
-     - Inspect order with authorizations and challenges
+     - Print an order with its authorizations and challenges, as JSON
    * - ``inspect certificate <uuid-or-serial>``
-     - Inspect certificate details
+     - Print the details of a certificate, as JSON
    * - ``inspect account <uuid>``
-     - Inspect account with contacts and order count
+     - Print an account with its contacts and order counts, as JSON
 
 .. note::
 
