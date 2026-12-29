@@ -5,6 +5,7 @@ from __future__ import annotations
 import json as _json
 import logging
 import re as _re
+import time as _time
 import unicodedata as _unicodedata
 from datetime import UTC as _UTC
 from datetime import datetime as _datetime
@@ -42,6 +43,8 @@ from acmeeh.admin.serializers import (
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import AcmeProblem
+from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
+from acmeeh.ca.probe import sign_probe_certificate
 from acmeeh.core.jws import contains_invalid_text
 from acmeeh.core.types import AdminRole, OrderStatus, RevocationReason
 from acmeeh.logging import security_events
@@ -1709,6 +1712,66 @@ def get_system_status() -> ResponseReturnValue:
             get_container(),
             current_app.extensions.get("shutdown_coordinator"),
         )
+    )
+
+
+@admin_bp.route("/ca/test-sign", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def test_sign() -> ResponseReturnValue:
+    """Have the CA sign a throwaway certificate.
+
+    The circuit breaker is bypassed: a failed test must not suspend the
+    issuance, and the test has to reach the CA while the circuit is open.
+    """
+    data = _json_body() or {}
+    if data.get("confirm") is not True:
+        raise AcmeProblem(
+            "about:blank",
+            "This issues a real certificate: send 'confirm': true to proceed",
+            status=400,
+        )
+    container = get_container()
+    backend = container.ca_backend
+    if isinstance(backend, CircuitBreakerCABackend):
+        backend = backend.wrapped
+    if backend.deferred:
+        raise AcmeProblem(
+            "about:blank",
+            "This CA backend issues in the background and cannot be tested by a request",
+            status=409,
+        )
+
+    details: dict[str, Any] = {"backend": container.settings.ca.backend}
+    started = _time.monotonic()
+    error: str | None = None
+    try:
+        backend.startup_check()
+        issued = sign_probe_certificate(backend)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("CA test signing failed", exc_info=True)
+        error = str(exc)
+        details.update(success=False, error=error)
+    else:
+        details.update(success=True, serial_number=issued.serial_number)
+    duration_ms = round((_time.monotonic() - started) * 1000)
+
+    _get_admin_service()._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "ca_test_sign",
+        details=details,
+        ip_address=request.remote_addr,
+    )
+    if error is not None:
+        raise AcmeProblem("about:blank", f"CA test signing failed: {error}", status=502)
+    return jsonify(
+        {
+            "backend": container.settings.ca.backend,
+            "serial_number": issued.serial_number,
+            "not_before": issued.not_before.isoformat(),
+            "not_after": issued.not_after.isoformat(),
+            "duration_ms": duration_ms,
+        }
     )
 
 

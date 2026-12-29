@@ -2295,6 +2295,44 @@ only changes state when a signing or revocation request arrives.
 free and requests waiting). A worker is ``running``, ``stopped``, ``not_started``, or
 ``disabled`` in the configuration.
 
+**POST** ``/api/ca/test-sign``
+
+Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day, to check that
+issuance works. Same test as ``acmeeh ca test-sign``. *admin*
+
+.. code-block:: json
+
+   {"confirm": true}
+
+.. warning::
+
+   The CA issues a real certificate each time, which may count against a quota or be billed.
+   ACMEEH does not store it: it will not show up in ``GET /api/certificates`` and cannot be
+   revoked from here. Its private key is thrown away at once. The serial number is kept in the
+   audit log.
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "backend": "internal",
+     "serial_number": "1f9a03c7",
+     "not_before": "2026-12-29T09:00:00+00:00",
+     "not_after": "2026-12-30T09:00:00+00:00",
+     "duration_ms": 38
+   }
+
+The test ignores the circuit breaker. It reaches the CA even when the breaker is open, and its
+result does not open or close it.
+
+**Error 400:** ``confirm`` is not ``true``.
+
+**Error 409:** the backend issues in the background (``acme_proxy``), which can take minutes. Use
+the command line for that one.
+
+**Error 502:** the CA refused or could not be reached. The reason is in ``detail``.
+
 
 Maintenance Mode
 ----------------

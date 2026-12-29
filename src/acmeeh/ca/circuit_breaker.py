@@ -99,6 +99,11 @@ class CircuitBreakerCABackend(CABackend):
         return self._backend.deferred
 
     @property
+    def wrapped(self) -> CABackend:
+        """The real backend, for checks that must not move the circuit."""
+        return self._backend
+
+    @property
     def state(self) -> str:
         """Current circuit state as a string."""
         with self._lock:
