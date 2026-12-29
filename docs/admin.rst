@@ -2189,6 +2189,28 @@ CRL Management
 Manage the Certificate Revocation List. Requires ``crl.enabled: true`` in the server
 configuration.
 
+**GET** ``/api/crl``
+
+Get the state of the CRL without rebuilding it. *admin, auditor*
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "last_rebuild": 412.7,
+     "stale": false,
+     "error": null,
+     "revoked_count": 12
+   }
+
+``last_rebuild`` is the number of seconds since the process that answers last built or refreshed
+its copy of the CRL, or ``null`` when it has none yet. ``stale`` becomes ``true`` when that age
+exceeds twice ``crl.rebuild_interval_seconds``. Every server process has its own copy, so two
+calls in a row can return different ages.
+
+**Error 503:** CRL subsystem is not enabled in the server configuration.
+
 **POST** ``/api/crl/rebuild``
 
 Force an immediate CRL rebuild. Returns the current CRL health status after rebuild.

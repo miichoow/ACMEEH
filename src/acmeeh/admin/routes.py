@@ -960,6 +960,17 @@ def list_account_identifiers(
 # -------------------------------------------------------------------
 
 
+@admin_bp.route("/crl", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_crl_status() -> ResponseReturnValue:
+    """Return the CRL health status without rebuilding it."""
+    crl_manager = get_container().crl_manager
+    if crl_manager is None:
+        raise AcmeProblem("about:blank", "CRL is not enabled", status=503)
+    return jsonify(crl_manager.health_status())
+
+
 @admin_bp.route("/crl/rebuild", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
