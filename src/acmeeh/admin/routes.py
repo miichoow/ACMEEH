@@ -39,6 +39,7 @@ from acmeeh.admin.serializers import (
     serialize_notification,
     serialize_order,
 )
+from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import AcmeProblem
 from acmeeh.core.jws import contains_invalid_text
@@ -1696,6 +1697,19 @@ def export_audit_log() -> ResponseReturnValue:
 def get_stats() -> ResponseReturnValue:
     """Count the accounts, orders and certificates by state."""
     return jsonify(_get_admin_service().get_stats())
+
+
+@admin_bp.route("/system/status", methods=["GET"])
+@require_admin_auth
+@require_role("admin")
+def get_system_status() -> ResponseReturnValue:
+    """Return the runtime details that ``/healthz`` leaves out on purpose."""
+    return jsonify(
+        collect_system_status(
+            get_container(),
+            current_app.extensions.get("shutdown_coordinator"),
+        )
+    )
 
 
 # -------------------------------------------------------------------

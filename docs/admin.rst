@@ -2252,6 +2252,49 @@ one. Order counts only cover the orders still in the database.
 
 Every call counts the rows again. For graphs, scrape the metrics endpoint instead.
 
+**GET** ``/api/system/status``
+
+Get the version and the internal state of the server. ``/healthz`` is public and only says
+whether each subsystem works; this endpoint gives the details. *admin*
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "version": "2.4.3",
+     "hostname": "acme-node-1",
+     "pid": 4121,
+     "shutting_down": false,
+     "ca": {"backend": "internal", "circuit_breaker": "closed"},
+     "database_pool": {
+       "health": "healthy",
+       "available": 8,
+       "waiting": 0,
+       "size": 10,
+       "max": 20
+     },
+     "workers": {
+       "challenge_worker": "running",
+       "cleanup_worker": "running",
+       "expiration_worker": "running",
+       "notification_retry_worker": "running"
+     }
+   }
+
+.. note::
+
+   The answer describes one process: the one named by ``hostname`` and ``pid``. With several
+   gunicorn workers or nodes, repeat the call to see the others.
+
+``circuit_breaker`` is ``closed`` when the CA is used normally, ``open`` when signing is suspended
+after repeated failures, and ``half_open`` while one request tests the CA again. An open breaker
+only changes state when a signing or revocation request arrives.
+
+``health`` is ``healthy``, ``pressure`` (three free connections or fewer) or ``critical`` (none
+free and requests waiting). A worker is ``running``, ``stopped``, ``not_started``, or
+``disabled`` in the configuration.
+
 
 Maintenance Mode
 ----------------
