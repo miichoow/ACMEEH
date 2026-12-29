@@ -173,11 +173,12 @@ The Admin API uses role-based access control. Each endpoint requires one or more
    * - ``admin``
      - Full access: create/delete users, manage EAB credentials, manage identifier allowlists,
        manage CSR profiles, bulk-revoke certificates, manage notifications, CRL rebuild,
-       maintenance mode, audit log export
+       CA test signing, system status, login lockouts, session revocation, maintenance mode,
+       audit log export
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
        list and view CSR profiles, list and view ACME accounts (with redacted JWK),
-       list and view ACME orders, view current user profile
+       list and view ACME orders, view statistics and the CRL status, view current user profile
 
 
 Pagination
