@@ -42,7 +42,8 @@ def reload_app_config(app: Flask) -> tuple[list[str], list[str]]:
 
     # -- logging.level ------------------------------------------------------
     if new.logging.level != current.logging.level:
-        logging.getLogger().setLevel(new.logging.level)
+        # Set by configure_logging() on this logger, which does not follow the root logger.
+        logging.getLogger("acmeeh").setLevel(new.logging.level)
         updates["logging"] = dataclasses.replace(current.logging, level=new.logging.level)
         applied.append(f"logging.level={new.logging.level}")
 

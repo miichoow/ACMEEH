@@ -49,9 +49,10 @@ def _app(current_data, new_data, *, limiter=True, notifier=True):
 
 @pytest.fixture(autouse=True)
 def _restore_log_level():
-    level = logging.getLogger().level
+    acmeeh = logging.getLogger("acmeeh")
+    level = acmeeh.level
     yield
-    logging.getLogger().setLevel(level)
+    acmeeh.setLevel(level)
 
 
 def test_no_config_is_a_noop():
@@ -65,11 +66,13 @@ def test_log_level_is_applied_and_nothing_else_leaks():
         _data(logging={"level": "WARNING"}),
         _data(logging={"level": "DEBUG"}, security={"hsts_max_age_seconds": 111}),
     )
+    logging.getLogger("acmeeh").setLevel("WARNING")
 
     applied, restart = reload_app_config(app)
 
     assert applied == ["logging.level=DEBUG"]
-    assert logging.getLogger().level == logging.DEBUG
+    # not the root logger: configure_logging() sets the level of "acmeeh", which wins
+    assert logging.getLogger("acmeeh.services").isEnabledFor(logging.DEBUG)
     settings = app.config["ACMEEH_SETTINGS"]
     assert settings.logging.level == "DEBUG"
     # the unsafe change was NOT applied ...
