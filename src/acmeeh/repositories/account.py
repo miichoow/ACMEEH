@@ -265,10 +265,15 @@ class AccountContactRepository(BaseRepository[AccountContact]):
         """Replace all contacts for an account atomically.
 
         Deletes existing contacts and inserts the new set within a
-        single transaction.
+        single transaction.  Simultaneous replacements wait for each other: the
+        second one must see, and delete, the contacts written by the first.
         """
         db = Database.get_instance()
         with db.transaction() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT 1 FROM accounts WHERE id = %s FOR NO KEY UPDATE",
+                (account_id,),
+            )
             cur.execute(
                 "DELETE FROM account_contacts WHERE account_id = %s",
                 (account_id,),

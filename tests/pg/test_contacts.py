@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import base64
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
+from tests.pg.helpers import insert_account
 
 from acmeeh.app.errors import AcmeProblem
 from acmeeh.models.account import AccountContact
@@ -111,3 +115,25 @@ def _uuid():
     from uuid import uuid4
 
     return uuid4()
+
+
+def test_simultaneous_replacements_leave_the_contacts_of_one_of_them(pg):
+    """Neither an error nor a mix of both lists."""
+    account_id = insert_account(pg)
+    repo = AccountContactRepository(pg)
+    lists = [
+        {"mailto:shared@example.com", *(f"mailto:{who}{n}@example.com" for n in range(3))}
+        for who in "abcd"
+    ]
+    start = threading.Barrier(len(lists))
+
+    def replace(uris):
+        start.wait(10)
+        contacts = [AccountContact(id=uuid4(), account_id=account_id, contact_uri=u) for u in uris]
+        repo.replace_for_account(account_id, contacts)
+
+    with ThreadPoolExecutor(len(lists)) as pool:
+        for _ in range(10):
+            for done in [pool.submit(replace, uris) for uris in lists]:
+                done.result(10)
+            assert {c.contact_uri for c in repo.find_by_account(account_id)} in lists
