@@ -349,7 +349,7 @@ class TestEabCredentialRepository:
         assert all(isinstance(i, AllowedIdentifier) for i in idents)
         assert idents[0].created_by is None
         assert idents[1].created_by is not None
-        assert db.fetch_all.call_args.args[1] == (eab,)
+        assert db.fetch_all.call_args.args[1] == (eab, None, 0)
 
     def test_csr_profile_assignment(self, db):
         eab, profile, admin = uuid4(), uuid4(), uuid4()

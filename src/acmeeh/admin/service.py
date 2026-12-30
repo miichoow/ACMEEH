@@ -1250,8 +1250,10 @@ class AdminUserService:
             ip_address=ip_address,
         )
 
-    def list_eab_identifiers(self, eab_id: UUID) -> list[AllowedIdentifier]:
-        """List all allowed identifiers linked to an EAB credential."""
+    def list_eab_identifiers(
+        self, eab_id: UUID, limit: int | None = None, offset: int = 0
+    ) -> list[AllowedIdentifier]:
+        """List the allowed identifiers linked to an EAB credential."""
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
 
         if self._eab is None:
@@ -1263,7 +1265,7 @@ class AdminUserService:
             msg = "about:blank"
             raise AcmeProblem(msg, "EAB credential not found", status=404)
 
-        return self._eab.find_identifiers_for_eab(eab_id)
+        return self._eab.find_identifiers_for_eab(eab_id, limit, offset)
 
     # -- EAB ↔ CSR Profile linkage --
 
@@ -1379,11 +1381,14 @@ class AdminUserService:
 
     def list_allowed_identifiers(
         self,
+        filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[tuple[AllowedIdentifier, list[UUID]]]:
-        """List all allowed identifiers with associated account IDs."""
+        """List the allowed identifiers with associated account IDs."""
         if self._allowlist is None:
             return []
-        return self._allowlist.find_all_with_accounts()
+        return self._allowlist.find_all_with_accounts(filters, limit, offset)
 
     def create_allowed_identifier(
         self,
@@ -1653,11 +1658,13 @@ class AdminUserService:
     def list_account_identifiers(
         self,
         account_id: UUID,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[AllowedIdentifier]:
-        """List all allowed identifiers for a specific account."""
+        """List the allowed identifiers of a specific account."""
         if self._allowlist is None:
             return []
-        return self._allowlist.find_by_account(account_id)
+        return self._allowlist.find_by_account(account_id, limit, offset)
 
     # -- CSR profile dry-run validation --
 

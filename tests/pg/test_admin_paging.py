@@ -8,8 +8,8 @@ from uuid import uuid4
 import pytest
 from tests.pg.helpers import insert_account, insert_authorization, insert_certificate, now
 
-from acmeeh.admin.models import EabCredential
-from acmeeh.admin.repository import EabCredentialRepository
+from acmeeh.admin.models import AllowedIdentifier, EabCredential
+from acmeeh.admin.repository import AllowedIdentifierRepository, EabCredentialRepository
 from acmeeh.core.types import AuthorizationStatus
 from acmeeh.repositories.authorization import AuthorizationRepository
 from acmeeh.repositories.certificate import CertificateRepository
@@ -90,3 +90,42 @@ def test_eab_credentials(pg):
     assert found(label="0%") == {ids[0]}
     assert found(revoked=True) == {ids[2]}
     assert found(revoked=False, label="other") == set()
+
+
+def test_allowed_identifiers(pg):
+    pg.execute("DELETE FROM admin.allowed_identifiers")
+    pg.execute("DELETE FROM admin.eab_credentials")
+    repo, eab_repo = AllowedIdentifierRepository(pg), EabCredentialRepository(pg)
+    accounts = [insert_account(pg), insert_account(pg)]
+    eab = eab_repo.create(EabCredential(id=uuid4(), kid="kid", hmac_key="x")).id
+    entries = [("dns", "a.example"), ("dns", "Old.Example"), ("ip", "192.0.2.1"), ("dns", "b.test")]
+    ids = [repo.create(AllowedIdentifier(uuid4(), kind, value)).id for kind, value in entries]
+    pg.execute("UPDATE admin.allowed_identifiers SET created_at = %s", (now(),))
+    for identifier_id in ids[:3]:
+        for account in accounts:
+            repo.add_account_association(identifier_id, account)
+        pg.execute(
+            "INSERT INTO admin.eab_allowed_identifiers "
+            "(eab_credential_id, allowed_identifier_id) VALUES (%s, %s)",
+            (eab, identifier_id),
+        )
+
+    def listing(limit, offset):
+        # The accounts of an identifier must not count as rows of the page.
+        rows = repo.find_all_with_accounts({}, limit, offset)
+        assert all(sorted(a) == sorted(accounts) for i, a in rows if i.id != ids[3])
+        return [identifier for identifier, _accounts in rows]
+
+    def found(**filters):
+        return {identifier.id for identifier, _accounts in repo.find_all_with_accounts(filters)}
+
+    assert _pages(listing, 4) == sorted(ids, reverse=True)
+    linked = sorted(ids[:3], reverse=True)
+    assert _pages(lambda n, o: repo.find_by_account(accounts[0], n, o), 4) == linked
+    assert _pages(lambda n, o: eab_repo.find_identifiers_for_eab(eab, n, o), 4) == linked
+    assert len(repo.find_by_account(accounts[0])) == 3
+    assert len(eab_repo.find_identifiers_for_eab(eab)) == 3
+    assert found() == set(ids)
+    assert found(type="ip") == {ids[2]}
+    assert found(values=["old.example"]) == {ids[1]}
+    assert found(type="ip", values=["a.example"]) == set()

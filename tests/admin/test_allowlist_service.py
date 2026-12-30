@@ -57,7 +57,7 @@ class StubAllowlistRepo:
         acct_ids = list(self._associations.get(ident.id, set()))
         return (ident, acct_ids)
 
-    def find_by_account(self, account_id: UUID) -> list[AllowedIdentifier]:
+    def find_by_account(self, account_id: UUID, *_page) -> list[AllowedIdentifier]:
         result = []
         for ident_id, acct_ids in self._associations.items():
             if account_id in acct_ids:

@@ -573,8 +573,10 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
                 (identifier_id, eab_id, eab_id, eab_id),
             )
 
-    def find_identifiers_for_eab(self, eab_id: UUID) -> list[AllowedIdentifier]:
-        """Return all allowed identifiers linked to an EAB credential."""
+    def find_identifiers_for_eab(
+        self, eab_id: UUID, limit: int | None = None, offset: int = 0
+    ) -> list[AllowedIdentifier]:
+        """Return the allowed identifiers linked to an EAB credential, newest first."""
         db = Database.get_instance()
         rows = db.fetch_all(
             "SELECT ai.* "
@@ -582,8 +584,8 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
             "JOIN admin.eab_allowed_identifiers eai "
             "  ON eai.allowed_identifier_id = ai.id "
             "WHERE eai.eab_credential_id = %s "
-            "ORDER BY ai.created_at DESC",
-            (eab_id,),
+            "ORDER BY ai.created_at DESC, ai.id DESC LIMIT %s OFFSET %s",
+            (eab_id, limit, offset),
             as_dict=True,
         )
         return [
@@ -801,16 +803,37 @@ class AllowedIdentifierRepository(BaseRepository[AllowedIdentifier]):
             row["created_by"] = entity.created_by
         return row
 
-    def find_all_with_accounts(self) -> list[tuple]:
-        """Return all identifiers with their associated account IDs."""
+    def find_all_with_accounts(
+        self,
+        filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[tuple]:
+        """Return the identifiers with their account IDs, newest first.
+
+        Supported filters: ``type``, and ``values``, the accepted spellings of one
+        identifier in lower case (old entries may be stored as they were typed).
+        """
+        filters = filters or {}
+        conditions: list[str] = []
+        params: list[Any] = []
+        if "type" in filters:
+            conditions.append("ai.identifier_type = %s")
+            params.append(filters["type"])
+        if "values" in filters:
+            conditions.append("lower(ai.identifier_value) = ANY(%s)")
+            params.append(filters["values"])
+        where = " AND ".join(conditions) or "TRUE"
         db = Database.get_instance()
         rows = db.fetch_all(
             "SELECT ai.*, array_remove(array_agg(aai.account_id), NULL) AS account_ids "
             "FROM admin.allowed_identifiers ai "
             "LEFT JOIN admin.account_allowed_identifiers aai "
             "  ON aai.allowed_identifier_id = ai.id "
+            f"WHERE {where} "
             "GROUP BY ai.id "
-            "ORDER BY ai.created_at DESC",
+            "ORDER BY ai.created_at DESC, ai.id DESC LIMIT %s OFFSET %s",
+            (*params, limit, offset),
             as_dict=True,
         )
         return [(self._row_to_entity(r), list(r.get("account_ids") or [])) for r in rows]
@@ -845,8 +868,10 @@ class AllowedIdentifierRepository(BaseRepository[AllowedIdentifier]):
             }
         )
 
-    def find_by_account(self, account_id: UUID) -> list[AllowedIdentifier]:
-        """Return all identifiers associated with an account."""
+    def find_by_account(
+        self, account_id: UUID, limit: int | None = None, offset: int = 0
+    ) -> list[AllowedIdentifier]:
+        """Return the identifiers associated with an account, newest first."""
         db = Database.get_instance()
         rows = db.fetch_all(
             "SELECT ai.* "
@@ -854,8 +879,8 @@ class AllowedIdentifierRepository(BaseRepository[AllowedIdentifier]):
             "JOIN admin.account_allowed_identifiers aai "
             "  ON aai.allowed_identifier_id = ai.id "
             "WHERE aai.account_id = %s "
-            "ORDER BY ai.created_at DESC",
-            (account_id,),
+            "ORDER BY ai.created_at DESC, ai.id DESC LIMIT %s OFFSET %s",
+            (account_id, limit, offset),
             as_dict=True,
         )
         return [self._row_to_entity(r) for r in rows]

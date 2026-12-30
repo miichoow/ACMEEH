@@ -849,8 +849,11 @@ def list_eab_identifiers(
     cred_id: UUID,
 ) -> ResponseReturnValue:
     """List allowed identifiers linked to an EAB credential."""
-    idents = _get_admin_service().list_eab_identifiers(cred_id)
-    return jsonify([serialize_allowed_identifier(i) for i in idents])
+    page = _optional_page()
+    idents = _get_admin_service().list_eab_identifiers(cred_id, **page)
+    return _optional_page_response(
+        idents, page, lambda rows: [serialize_allowed_identifier(i) for i in rows]
+    )
 
 
 @admin_bp.route(
@@ -965,10 +968,24 @@ def get_eab_csr_profile(
 @require_admin_auth
 @require_role("admin")
 def list_allowed_identifiers() -> ResponseReturnValue:
-    """List all allowed identifiers with associated accounts."""
-    container = get_container()
-    items = _get_admin_service().list_allowed_identifiers()
-    return jsonify([serialize_allowed_identifier(ident, acct_ids) for ident, acct_ids in items])
+    """List the allowed identifiers with associated accounts."""
+    filters: dict[str, Any] = {}
+    type_val = request.args.get("type")
+    if type_val:
+        if type_val not in ("dns", "ip"):
+            raise AcmeProblem("about:blank", "'type' must be 'dns' or 'ip'", status=400)
+        filters["type"] = type_val
+    value = _parse_identifier_param("value")
+    if value is not None:
+        filters["values"] = sorted({value, request.args["value"].strip().lower()})
+
+    page = _optional_page()
+    arguments: dict[str, Any] = {**({"filters": filters} if filters else {}), **page}
+    return _optional_page_response(
+        _get_admin_service().list_allowed_identifiers(**arguments),
+        page,
+        lambda rows: [serialize_allowed_identifier(ident, accounts) for ident, accounts in rows],
+    )
 
 
 @admin_bp.route("/allowed-identifiers", methods=["POST"])
@@ -1099,10 +1116,11 @@ def list_account_identifiers(
     acct_repo = getattr(container, "accounts", None)
     if acct_repo is not None and acct_repo.find_by_id(account_id) is None:
         raise AcmeProblem("about:blank", "Account not found", status=404)
-    idents = _get_admin_service().list_account_identifiers(
-        account_id,
+    page = _optional_page()
+    idents = _get_admin_service().list_account_identifiers(account_id, **page)
+    return _optional_page_response(
+        idents, page, lambda rows: [serialize_allowed_identifier(i) for i in rows]
     )
-    return jsonify([serialize_allowed_identifier(i) for i in idents])
 
 
 # -------------------------------------------------------------------

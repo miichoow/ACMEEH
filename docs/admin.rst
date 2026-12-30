@@ -233,6 +233,9 @@ These lists are complete when the request has neither ``limit`` nor ``offset``, 
 expect that. Pass one of the two to get pages:
 
 - ``GET /api/eab``
+- ``GET /api/eab/{cred_id}/allowed-identifiers``
+- ``GET /api/allowed-identifiers``
+- ``GET /api/accounts/{account_id}/allowed-identifiers``
 
 On a server with thousands of entries, always pass a ``limit``.
 
@@ -848,6 +851,8 @@ lost; the call is idempotent and can be retried.
 
 List allowed identifiers associated with an EAB credential. *admin*
 
+Takes ``limit`` and ``offset`` (see :ref:`admin-optional-pages`).
+
 **Response 200:**
 
 .. code-block:: json
@@ -968,7 +973,27 @@ with a zone (``fe80::1%eth0``) are refused, both here and in orders.
 
 **GET** ``/api/allowed-identifiers``
 
-List all allowed identifier entries. *admin*
+List the allowed identifier entries, newest first. *admin*
+
+**Query parameters:**
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``type``
+     - string
+     - ``dns`` or ``ip``
+   * - ``value``
+     - string
+     - The entry for this name or address, in any spelling (``BÜCHER.example``,
+       ``2001:0DB8::1``). The match is exact: ``www.example.com`` does not find the wildcard entry
+       that covers it.
+   * - ``limit``, ``offset``
+     - integer
+     - Page to return (see :ref:`admin-optional-pages`)
 
 **Response 200:**
 
@@ -1077,7 +1102,9 @@ will no longer be permitted to request certificates for this identifier.
 
 **GET** ``/api/accounts/{account_id}/allowed-identifiers``
 
-List all allowed identifiers for a specific ACME account. *admin*
+List the allowed identifiers of a specific ACME account. *admin*
+
+Takes ``limit`` and ``offset`` (see :ref:`admin-optional-pages`).
 
 **Response 200:**
 
