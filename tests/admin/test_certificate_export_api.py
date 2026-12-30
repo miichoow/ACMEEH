@@ -40,6 +40,7 @@ def _pages(api):
         [_cert("02", revoked_at=DAY, revocation_reason=RevocationReason.SUPERSEDED)],
     ]
     api.certificates.iter_pages.side_effect = lambda filters: iter(pages)
+    api.certificates.count_matching.return_value = 2
 
 
 @pytest.mark.parametrize("role", ["admin", "auditor"])
@@ -80,6 +81,14 @@ def test_csv_without_certificates_is_a_header(api):
     api.certificates.iter_pages.side_effect = lambda filters: iter([[]])
     assert api.get(f"{URL}?format=csv").text.startswith("serial_number,")
     assert api.get(URL).text == ""
+
+
+@pytest.mark.parametrize("export_format", ["ndjson", "csv"])
+def test_the_number_of_certificates_is_announced(api, export_format):
+    """A proxy that speaks HTTP/1.0 to the server hides that a transfer was cut."""
+    resp = api.get(f"{URL}?format={export_format}&domain=a.example")
+    assert resp.headers["X-Total-Count"] == "2"
+    api.certificates.count_matching.assert_called_once_with({"domain": "a.example"})
 
 
 @pytest.mark.parametrize("query", ["format=xml", "status=unknown", "account_id=x"])

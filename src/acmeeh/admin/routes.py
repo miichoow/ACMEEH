@@ -1928,7 +1928,7 @@ def export_certificates() -> ResponseReturnValue:
     if export_format not in ("ndjson", "csv"):
         raise AcmeProblem("about:blank", "'format' must be ndjson or csv", status=400)
     # The first page is read now, so that a failure still gets an error response.
-    pages = _get_admin_service().export_certificates(filters)
+    count, pages = _get_admin_service().export_certificates(filters)
     _get_admin_service()._log_action(  # noqa: SLF001
         g.admin_user.id,
         "export_certificates",
@@ -1945,6 +1945,8 @@ def export_certificates() -> ResponseReturnValue:
     else:
         response = Response(certificates_as_ndjson(pages), mimetype="application/x-ndjson")
     response.headers["Content-Disposition"] = f'attachment; filename="certificates.{export_format}"'
+    # A proxy that speaks HTTP/1.0 to this server cannot tell a cut transfer from a complete one.
+    response.headers["X-Total-Count"] = str(count)
     return response
 
 

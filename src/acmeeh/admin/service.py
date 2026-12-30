@@ -690,8 +690,10 @@ class AdminUserService:
         with _renewal_column_required():
             return self._cert_repo.request_renewal(filters)
 
-    def export_certificates(self, filters: dict[str, Any]) -> Iterator[list[Certificate]]:
-        """Return the matching certificates, without their PEM, page by page.
+    def export_certificates(
+        self, filters: dict[str, Any]
+    ) -> tuple[int, Iterator[list[Certificate]]]:
+        """Return the number of matching certificates, then these, without their PEM, by page.
 
         The first page is read before this method returns.
         """
@@ -699,10 +701,11 @@ class AdminUserService:
 
         if self._cert_repo is None:
             raise AcmeProblem("about:blank", "Certificate search not available", status=503)
+        count = self._cert_repo.count_matching(filters)
         pages = self._cert_repo.iter_pages(filters)
         with _renewal_column_required():
             first = next(pages)
-        return itertools.chain([first], pages)
+        return count, itertools.chain([first], pages)
 
     # -- Statistics --
 

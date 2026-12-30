@@ -2304,9 +2304,14 @@ It takes the filters of ``GET /api/certificates`` but not ``limit`` and ``offset
 
 The newest certificates come first and the PEM chains are left out. The number of certificates is not
 limited. The server sends them as it reads them, so if the database fails halfway the transfer stops
-before its end: check that your client reports it (``curl`` exits with code 18). With ``sync`` workers
-an export that lasts longer than ``server.timeout`` is cut in the same way; use ``gthread`` workers
-or narrower filters.
+before its end. ``curl`` then exits with code 18, except behind a proxy that speaks HTTP/1.0 to ACMEEH,
+which nginx does unless ``proxy_http_version`` is ``1.1``: that proxy passes the cut file on as if it were
+complete. Compare what you received with the ``X-Total-Count`` header, the number of matching
+certificates when the export began. A small difference can also come from certificates that were revoked
+or expired in the meantime.
+
+With ``sync`` workers an export that lasts longer than ``server.timeout`` is cut in the same way; use
+``gthread`` workers or narrower filters.
 
 The audit log records the export under ``export_certificates``.
 
