@@ -975,7 +975,7 @@ Available notification types:
 - ``registration_failed`` --- Account registration failed
 - ``admin_user_created`` --- Admin user created
 - ``admin_password_reset`` --- Admin password reset
-- ``admin_email_changed`` --- Admin user e-mail address changed, sent to both addresses
+- ``admin_email_changed``: Admin user e-mail address changed, sent to both addresses
 - ``expiration_warning`` --- Certificate expiration warning
 - ``order_rejected`` --- Order rejected by policy
 - ``order_quota_exceeded`` --- Account exceeded order quota
