@@ -36,7 +36,7 @@ class StubAdminUserRepo:
                 return u
         return None
 
-    def find_all(self) -> list[AdminUser]:
+    def find_all_ordered(self, *_page) -> list[AdminUser]:
         return list(self._users.values())
 
     def delete(self, id_: UUID) -> bool:

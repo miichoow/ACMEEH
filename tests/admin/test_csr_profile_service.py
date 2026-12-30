@@ -117,7 +117,7 @@ class StubAdminUserRepo:
     def find_by_id(self, id_):
         return None
 
-    def find_all(self):
+    def find_all_ordered(self, *_page):
         return []
 
 

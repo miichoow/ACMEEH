@@ -140,6 +140,8 @@ Revoke the current bearer token. Requires authentication.
 
 List the logins that are blocked after too many failed attempts. *admin*
 
+Takes ``limit`` and ``offset`` (see :ref:`admin-optional-pages`).
+
 **Response 200:**
 
 .. code-block:: json
@@ -232,10 +234,13 @@ Lists paged on request
 These lists are complete when the request has neither ``limit`` nor ``offset``, because older clients
 expect that. Pass one of the two to get pages:
 
+- ``GET /api/login-lockouts``
+- ``GET /api/users``
 - ``GET /api/eab``
 - ``GET /api/eab/{cred_id}/allowed-identifiers``
 - ``GET /api/allowed-identifiers``
 - ``GET /api/accounts/{account_id}/allowed-identifiers``
+- ``GET /api/csr-profiles``
 
 On a server with thousands of entries, always pass a ``limit``.
 
@@ -248,7 +253,9 @@ be enabled or disabled. Passwords are server-generated and returned only at crea
 
 **GET** ``/api/users``
 
-List all admin users. *admin, auditor*
+List the admin users, oldest first. *admin, auditor*
+
+Takes ``limit`` and ``offset`` (see :ref:`admin-optional-pages`).
 
 **Response 200:**
 
@@ -1136,7 +1143,9 @@ finalization for accounts without an assigned profile (see :ref:`csr-profile-enf
 
 **GET** ``/api/csr-profiles``
 
-List all CSR profiles. *admin, auditor*
+List the CSR profiles, newest first. *admin, auditor*
+
+Takes ``limit`` and ``offset`` (see :ref:`admin-optional-pages`).
 
 **Response 200:**
 

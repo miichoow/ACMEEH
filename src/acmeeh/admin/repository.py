@@ -58,6 +58,15 @@ class AdminUserRepository(BaseRepository[AdminUser]):
             "password_changed_at": entity.password_changed_at,
         }
 
+    def find_all_ordered(self, limit: int | None = None, offset: int = 0) -> list[AdminUser]:
+        """Return the users, oldest first; all of them without a *limit*."""
+        rows = Database.get_instance().fetch_all(
+            "SELECT * FROM admin.users ORDER BY created_at, id LIMIT %s OFFSET %s",
+            (limit, offset),
+            as_dict=True,
+        )
+        return [self._row_to_entity(r) for r in rows]
+
     def find_by_username(self, username: str) -> AdminUser | None:
         """Find a user by username."""
         return self.find_one_by({"username": username})
@@ -950,11 +959,12 @@ class CsrProfileRepository(BaseRepository[CsrProfile]):
         """Find a profile by its unique name."""
         return self.find_one_by({"name": name})
 
-    def find_all_ordered(self) -> list[CsrProfile]:
-        """Return all CSR profiles ordered by creation date."""
+    def find_all_ordered(self, limit: int | None = None, offset: int = 0) -> list[CsrProfile]:
+        """Return the CSR profiles, newest first; all of them without a *limit*."""
         db = Database.get_instance()
         rows = db.fetch_all(
-            "SELECT * FROM admin.csr_profiles ORDER BY created_at DESC",
+            "SELECT * FROM admin.csr_profiles ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            (limit, offset),
             as_dict=True,
         )
         return [self._row_to_entity(r) for r in rows]

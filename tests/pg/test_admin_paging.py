@@ -8,9 +8,14 @@ from uuid import uuid4
 import pytest
 from tests.pg.helpers import insert_account, insert_authorization, insert_certificate, now
 
-from acmeeh.admin.models import AllowedIdentifier, EabCredential
-from acmeeh.admin.repository import AllowedIdentifierRepository, EabCredentialRepository
-from acmeeh.core.types import AuthorizationStatus
+from acmeeh.admin.models import AdminUser, AllowedIdentifier, CsrProfile, EabCredential
+from acmeeh.admin.repository import (
+    AdminUserRepository,
+    AllowedIdentifierRepository,
+    CsrProfileRepository,
+    EabCredentialRepository,
+)
+from acmeeh.core.types import AdminRole, AuthorizationStatus
 from acmeeh.repositories.authorization import AuthorizationRepository
 from acmeeh.repositories.certificate import CertificateRepository
 from acmeeh.repositories.notification import NotificationRepository
@@ -129,3 +134,21 @@ def test_allowed_identifiers(pg):
     assert found(type="ip") == {ids[2]}
     assert found(values=["old.example"]) == {ids[1]}
     assert found(type="ip", values=["a.example"]) == set()
+
+
+def test_users_and_csr_profiles(pg):
+    pg.execute("DELETE FROM admin.users")
+    pg.execute("DELETE FROM admin.csr_profiles")
+    users, profiles = AdminUserRepository(pg), CsrProfileRepository(pg)
+    user_ids = [
+        users.create(
+            AdminUser(uuid4(), f"user{n}", "u@example.com", "x", AdminRole.AUDITOR, enabled=True)
+        ).id
+        for n in range(5)
+    ]
+    profile_ids = [profiles.create(CsrProfile(uuid4(), f"p{n}", {})).id for n in range(5)]
+    pg.execute("UPDATE admin.users SET created_at = %s", (now(),))
+    pg.execute("UPDATE admin.csr_profiles SET created_at = %s", (now(),))
+    assert _pages(users.find_all_ordered, 5) == sorted(user_ids)
+    assert _pages(profiles.find_all_ordered, 5) == sorted(profile_ids, reverse=True)
+    assert len(users.find_all_ordered()) == len(profiles.find_all_ordered()) == 5

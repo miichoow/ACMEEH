@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from acmeeh.admin.models import AllowedIdentifier, EabCredential
+from acmeeh.admin.models import AllowedIdentifier, CsrProfile, EabCredential
 
 
 def _credentials(count: int) -> list[EabCredential]:
@@ -141,3 +141,44 @@ def test_identifiers_of_an_account_or_an_eab(allowlist, owner):
     assert f"{path}?limit=2&offset=4" in resp.headers["Link"]
     assert find.call_args.args == (owner_id, 3, 2)
     assert api.get(f"{path}?limit=0").status_code == 400
+
+
+@pytest.mark.parametrize("what", ["users", "csr-profiles"])
+def test_users_and_profiles(api, what):
+    if what == "users":
+        find, rows = api.users.find_all_ordered, [api.admin, api.auditor, api.admin]
+    else:
+        api.service._csr_profiles = MagicMock()
+        find = api.service._csr_profiles.find_all_ordered
+        rows = [CsrProfile(uuid4(), f"p{n}", {}) for n in range(3)]
+    find.return_value = rows
+
+    resp = api.get(f"/{what}", role="auditor")
+    assert len(resp.get_json()) == 3
+    assert "Link" not in resp.headers
+    find.assert_called_once_with(None, 0)
+
+    resp = api.get(f"/{what}?limit=2&offset=2", role="auditor")
+    assert [r["id"] for r in resp.get_json()] == [str(r.id) for r in rows[:2]]
+    assert f"/{what}?limit=2&offset=4" in resp.headers["Link"]
+    assert find.call_args.args == (3, 2)
+    assert api.get(f"/{what}?offset=x").status_code == 400
+
+
+def test_lockouts(api, monkeypatch):
+    limiter = MagicMock()
+    limiter.list_lockouts.return_value = [(f"192.0.2.{n}:root", 60) for n in range(5)]
+    monkeypatch.setattr("acmeeh.admin.routes.get_login_limiter", lambda: limiter)
+
+    def keys(resp):
+        return [row["key"] for row in resp.get_json()]
+
+    assert len(keys(api.get("/login-lockouts"))) == 5
+    first = api.get("/login-lockouts?limit=3")
+    assert keys(first) == ["192.0.2.0:root", "192.0.2.1:root", "192.0.2.2:root"]
+    assert "offset=3" in first.headers["Link"]
+    last = api.get("/login-lockouts?limit=3&offset=3")
+    assert keys(last) == ["192.0.2.3:root", "192.0.2.4:root"]
+    assert "Link" not in last.headers
+    assert keys(api.get("/login-lockouts?offset=9")) == []
+    assert api.get("/login-lockouts?limit=0").status_code == 400

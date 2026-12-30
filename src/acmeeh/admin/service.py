@@ -420,9 +420,9 @@ class AdminUserService:
             )
         return user
 
-    def list_users(self) -> list[AdminUser]:
+    def list_users(self, limit: int | None = None, offset: int = 0) -> list[AdminUser]:
         """List all admin users."""
-        return self._users.find_all()
+        return self._users.find_all_ordered(limit, offset)
 
     def bootstrap_admin(self, email: str) -> str | None:
         """Create the initial admin user if no users exist.
@@ -1816,11 +1816,11 @@ class AdminUserService:
 
         return profile
 
-    def list_csr_profiles(self) -> list[CsrProfile]:
+    def list_csr_profiles(self, limit: int | None = None, offset: int = 0) -> list[CsrProfile]:
         """List all CSR profiles."""
         if self._csr_profiles is None:
             return []
-        return self._csr_profiles.find_all_ordered()
+        return self._csr_profiles.find_all_ordered(limit, offset)
 
     def get_csr_profile(
         self,

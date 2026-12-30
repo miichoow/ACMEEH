@@ -82,7 +82,7 @@ class StubUserRepo:
                 return u
         return None
 
-    def find_all(self):
+    def find_all_ordered(self, *_page):
         return list(self._users.values())
 
     def count_all(self):

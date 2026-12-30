@@ -385,11 +385,14 @@ def logout() -> ResponseReturnValue:
 @require_role("admin")
 def list_login_lockouts() -> ResponseReturnValue:
     """List the logins blocked after too many failures."""
-    return jsonify(
-        [
-            {"key": key, "remaining_seconds": remaining}
-            for key, remaining in get_login_limiter().list_lockouts()
-        ]
+    page = _optional_page()
+    lockouts = get_login_limiter().list_lockouts()
+    if page:
+        lockouts = lockouts[page["offset"] : page["offset"] + page["limit"]]
+    return _optional_page_response(
+        lockouts,
+        page,
+        lambda rows: [{"key": key, "remaining_seconds": left} for key, left in rows],
     )
 
 
@@ -415,9 +418,11 @@ def clear_login_lockout(key: str) -> ResponseReturnValue:
 @require_role("admin", "auditor")
 def list_users() -> ResponseReturnValue:
     """List all admin users."""
-    container = get_container()
-    users = _get_admin_service().list_users()
-    return jsonify([serialize_admin_user(u) for u in users])
+    page = _optional_page()
+    users = _get_admin_service().list_users(**page)
+    return _optional_page_response(
+        users, page, lambda rows: [serialize_admin_user(u) for u in rows]
+    )
 
 
 @admin_bp.route("/users", methods=["POST"])
@@ -1173,9 +1178,11 @@ def rebuild_crl() -> ResponseReturnValue:
 @require_role("admin", "auditor")
 def list_csr_profiles() -> ResponseReturnValue:
     """List all CSR profiles."""
-    container = get_container()
-    profiles = _get_admin_service().list_csr_profiles()
-    return jsonify([serialize_csr_profile(p) for p in profiles])
+    page = _optional_page()
+    profiles = _get_admin_service().list_csr_profiles(**page)
+    return _optional_page_response(
+        profiles, page, lambda rows: [serialize_csr_profile(p) for p in rows]
+    )
 
 
 @admin_bp.route("/csr-profiles", methods=["POST"])
