@@ -273,7 +273,8 @@ class AdminUserService:
             role=role,
             enabled=True,
         )
-        user = self._users.create(user)
+        with _conflict_if_taken(f"Username '{username}' already exists"):
+            user = self._users.create(user)
 
         self._log_action(
             actor_id,
@@ -1625,7 +1626,10 @@ class AdminUserService:
             identifier_value=identifier_value,
             created_by=actor_id,
         )
-        ident = self._allowlist.create(ident)
+        with _conflict_if_taken(
+            f"Identifier ({identifier_type}, {identifier_value}) already exists"
+        ):
+            ident = self._allowlist.create(ident)
 
         self._log_action(
             actor_id,
@@ -1951,7 +1955,8 @@ class AdminUserService:
             profile_data=profile_data,
             created_by=actor_id,
         )
-        profile = self._csr_profiles.create(profile)
+        with _conflict_if_taken(f"CSR profile '{name}' already exists"):
+            profile = self._csr_profiles.create(profile)
 
         self._log_action(
             actor_id,

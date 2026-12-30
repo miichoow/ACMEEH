@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -23,6 +24,7 @@ pytestmark = pytest.mark.postgres
 
 def _create_both(pg, monkeypatch, repo_class, lookup, create, table):
     """Run *create* twice, both having seen that the name is free; check that one wins."""
+    name = f"race-{uuid4()}"  # the admin tables are not emptied between the tests
     service = AdminUserService(
         AdminUserRepository(pg),
         AuditLogRepository(pg),
@@ -32,7 +34,8 @@ def _create_both(pg, monkeypatch, repo_class, lookup, create, table):
         csr_profile_repo=CsrProfileRepository(pg),
     )
     count_audits = "SELECT count(*) FROM admin.audit_log"
-    audits = pg.fetch_value(count_audits)
+    count_rows = f"SELECT count(*) FROM admin.{table}"  # noqa: S608
+    audits, rows = pg.fetch_value(count_audits), pg.fetch_value(count_rows)
     both_looked = threading.Barrier(2)
     real_lookup = getattr(repo_class, lookup)
 
@@ -45,7 +48,7 @@ def _create_both(pg, monkeypatch, repo_class, lookup, create, table):
 
     def attempt(_):
         try:
-            create(service)
+            create(service, name)
         except AcmeProblem as exc:
             return exc.status, "already exists" in exc.detail
         return "created"
@@ -53,7 +56,7 @@ def _create_both(pg, monkeypatch, repo_class, lookup, create, table):
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(attempt, range(2)))
     assert sorted(results, key=str) == [(409, True), "created"]
-    assert pg.fetch_value(f"SELECT count(*) FROM admin.{table}") == 1  # noqa: S608
+    assert pg.fetch_value(count_rows) == rows + 1
     assert pg.fetch_value(count_audits) == audits + 1
 
 
@@ -63,6 +66,34 @@ def test_eab(pg, monkeypatch):
         monkeypatch,
         EabCredentialRepository,
         "find_by_kid",
-        lambda service: service.create_eab("team"),
+        lambda service, name: service.create_eab(name),
         "eab_credentials",
     )
+
+
+@pytest.mark.parametrize(
+    ("repo_class", "lookup", "create", "table"),
+    [
+        (
+            AdminUserRepository,
+            "find_by_username",
+            lambda service, name: service.create_user(name, "alice@example.com"),
+            "users",
+        ),
+        (
+            AllowedIdentifierRepository,
+            "find_by_type_value",
+            lambda service, name: service.create_allowed_identifier("dns", f"{name}.lu"),
+            "allowed_identifiers",
+        ),
+        (
+            CsrProfileRepository,
+            "find_by_name",
+            lambda service, name: service.create_csr_profile(name, {}),
+            "csr_profiles",
+        ),
+    ],
+    ids=["user", "identifier", "profile"],
+)
+def test_user_identifier_and_profile(pg, monkeypatch, repo_class, lookup, create, table):
+    _create_both(pg, monkeypatch, repo_class, lookup, create, table)
