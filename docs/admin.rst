@@ -173,7 +173,8 @@ The Admin API uses role-based access control. Each endpoint requires one or more
    * - ``admin``
      - Full access: create/delete users, manage EAB credentials, manage identifier allowlists,
        manage CSR profiles, bulk-revoke certificates, manage notifications, CRL rebuild,
-       CA test signing, system status, login lockouts, session revocation, maintenance mode,
+       CA test signing, system status, login lockouts, session revocation, password resets,
+       maintenance mode,
        audit log export
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
@@ -285,8 +286,8 @@ Create a new admin user. A password is auto-generated and returned only in this 
    **Important**
 
    The ``password`` field is only included in the creation response. Store it
-   securely --- it cannot be retrieved again. If lost, use
-   ``POST /api/me/reset-password`` to generate a new one.
+   securely, because it cannot be retrieved again. If it is lost, an administrator can
+   generate a new one with ``POST /api/users/{user_id}/reset-password``.
 
 **Error 400:** Missing ``username`` or ``email``, or invalid ``role`` value.
 
@@ -375,6 +376,23 @@ use it on your own account; the token that made the request stops working as wel
 **Response 200:** the user, as returned by ``GET /api/users/{user_id}``.
 
 **Error 404:** User not found.
+
+**POST** ``/api/users/{user_id}/reset-password``
+
+Give a user a new generated password, for someone who lost theirs. The old password and every token
+of that user stop working. *admin*
+
+The user gets an e-mail saying that the password was reset, but the new password is not in it. Pass
+it on yourself, through a channel you trust. A disabled user stays disabled, and a login lockout
+stays in force until it expires or you lift it.
+
+**Response 200:** the user, as returned by ``GET /api/users/{user_id}``, plus ``password``. This is
+the only time the password is shown.
+
+**Error 404:** User not found.
+
+If nobody can log in as an administrator any more, run ``acmeeh admin reset-password`` on the
+server instead.
 
 **GET** ``/api/me``
 

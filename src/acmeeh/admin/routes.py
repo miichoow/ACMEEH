@@ -499,6 +499,19 @@ def revoke_user_sessions(user_id: UUID) -> ResponseReturnValue:
     return jsonify(serialize_admin_user(user))
 
 
+@admin_bp.route("/users/<uuid:user_id>/reset-password", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def reset_user_password(user_id: UUID) -> ResponseReturnValue:
+    """Give an admin user a new generated password."""
+    user, password = _get_admin_service().reset_password(
+        user_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify({**serialize_admin_user(user), "password": password})
+
+
 @admin_bp.route("/me", methods=["GET"])
 @require_admin_auth
 @require_role("admin", "auditor")
