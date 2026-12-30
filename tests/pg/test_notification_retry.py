@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from acmeeh.core.types import NotificationType
 from acmeeh.repositories.notification import NotificationRepository
 from acmeeh.services.notification import NotificationService
 
@@ -28,7 +29,7 @@ def service(pg):
     service = NotificationService(
         NotificationRepository(pg),
         MagicMock(),
-        MagicMock(enabled=True),
+        MagicMock(enabled=True, timeout_seconds=30),
         settings,
         MagicMock(),
         "https://acme.test",
@@ -124,3 +125,63 @@ def test_a_batch_skips_what_was_sent_since_it_started(pg, service, batch):
     )
     assert result.status.value == "sent"
     assert sorted(sent) == sorted(f"{n}@example.com" for n in (first, second))
+
+
+def _pending(pg, idle="1 hour", age="1 hour", error=None):
+    notification_id = _failed(pg)
+    pg.execute(
+        "UPDATE notifications SET status = 'pending', error_detail = %s, "
+        "updated_at = now() - %s::interval, created_at = now() - %s::interval WHERE id = %s",
+        (error, idle, age, notification_id),
+    )
+    return notification_id
+
+
+def test_a_message_left_by_a_dead_process_is_sent(pg, service):
+    notification_id = _pending(pg)
+    assert service.retry_failed() == 1
+    assert _row(pg, notification_id)["status"] == "sent"
+    assert service.retry_failed() == 0
+    assert service._send_email.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"idle": "5 minutes"},  # still in the queue of a live process
+        {"age": "2 days", "idle": "2 days"},
+        {"error": "SMTP is disabled"},
+    ],
+)
+def test_other_pending_messages_are_left_alone(pg, service, state):
+    notification_id = _pending(pg, **state)
+    assert service.retry_failed() == 0
+    assert _row(pg, notification_id)["status"] == "pending"
+    service._send_email.assert_not_called()
+
+
+def test_a_long_smtp_timeout_delays_the_takeover(pg, service):
+    _pending(pg, idle="20 minutes")
+    service._smtp.timeout_seconds = 120
+    assert service.retry_failed() == 0
+
+
+def test_a_slow_queue_does_not_send_what_the_retry_worker_took_over(pg, service):
+    notification_id = _pending(pg)
+    queued = service._notifications.find_by_id(notification_id)
+    assert service.retry_failed() == 1
+    service._deliver([queued], "s", "b")
+    assert service._send_email.call_count == 1
+    assert _row(pg, notification_id)["status"] == "sent"
+
+
+def test_messages_recorded_without_smtp_are_not_sent_later(pg, service):
+    service._smtp.enabled = False
+    service._renderer.render.return_value = ("s", "b")
+    [notification] = service.notify(
+        NotificationType.DELIVERY_SUCCEEDED, None, {}, explicit_recipients=["a@example.com"]
+    )
+    pg.execute("UPDATE notifications SET updated_at = now() - interval '1 hour'")
+    service._smtp.enabled = True
+    assert service.retry_failed() == 0
+    assert _row(pg, notification.id)["status"] == "pending"

@@ -88,6 +88,40 @@ class NotificationRepository(BaseRepository[Notification]):
         )
         return [self._row_to_entity(r) for r in rows]
 
+    def claim(self, notification_id: UUID) -> bool:
+        """Take a pending notification just before sending it.
+
+        ``False`` when it is no longer pending: it was handed to the retry worker.
+        """
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "UPDATE notifications SET updated_at = now() WHERE id = %s AND status = %s "
+            "RETURNING id",
+            (notification_id, NotificationStatus.PENDING.value),
+        )
+        return row is not None
+
+    def fail_abandoned(self, idle_seconds: int) -> int:
+        """Mark as failed, so that they are retried, the messages whose process died.
+
+        Those are pending and were not touched for *idle_seconds*.  Messages older
+        than a day are left alone: they are out of date.  So are those with an
+        ``error_detail``, recorded while SMTP was disabled.
+        """
+        db = Database.get_instance()
+        return db.execute(
+            "UPDATE notifications SET status = %s, error_detail = %s "
+            "WHERE status = %s AND error_detail IS NULL "
+            "AND created_at > now() - interval '1 day' "
+            "AND updated_at < now() - make_interval(secs => %s)",
+            (
+                NotificationStatus.FAILED.value,
+                "Interrupted before it was sent",
+                NotificationStatus.PENDING.value,
+                idle_seconds,
+            ),
+        )
+
     def mark_sent(self, notification_id: UUID) -> Notification | None:
         """Mark a notification as successfully sent."""
         db = Database.get_instance()

@@ -33,6 +33,10 @@ log = logging.getLogger(__name__)
 
 _MAX_QUEUED_BATCHES = 1000
 _SENDER_IDLE_SECONDS = 30.0
+# A pending message not touched for this long is abandoned.  Sending one takes a handful of
+# SMTP exchanges, each of which can last as long as the SMTP timeout.
+_ABANDONED_SECONDS = 600
+_ABANDONED_SMTP_TIMEOUTS = 20
 
 
 class NotificationService:
@@ -133,6 +137,7 @@ class NotificationService:
                 body=body,
                 status=NotificationStatus.PENDING,
                 account_id=account_id,
+                error_detail=None if self._smtp.enabled else "SMTP is disabled",
             )
             self._notifications.create(notification)
             notifications.append(notification)
@@ -186,7 +191,8 @@ class NotificationService:
     def wait_until_delivered(self, timeout: float) -> bool:
         """Wait for the background sender; ``False`` if it is not done after *timeout* seconds.
 
-        For a process about to exit: nothing sends the ``pending`` messages it leaves behind.
+        For a process about to exit: the ``pending`` messages it leaves behind wait until the
+        retry worker of a server considers them abandoned.
         """
         with self._queue.all_tasks_done:
             return self._queue.all_tasks_done.wait_for(
@@ -200,25 +206,16 @@ class NotificationService:
         body: str,
     ) -> list[Notification]:
         """Send a batch and record the outcome."""
-        # Phase 2: Send all emails (network I/O, no DB connections held)
-        send_results: list[tuple[Notification, bool]] = []
-        for notification in notifications:
-            success = self._send_email(notification.recipient, subject, body)
-            send_results.append((notification, success))
-
-        # Phase 3: Update all statuses (DB operations)
         results: list[Notification] = []
-        for notification, success in send_results:
-            if success:
+        for notification in notifications:
+            if not self._notifications.claim(notification.id):
+                results.append(notification)
+                continue
+            if self._send_email(notification.recipient, subject, body):
                 updated = self._notifications.mark_sent(notification.id)
-                results.append(updated if updated else notification)
             else:
-                updated = self._notifications.mark_failed(
-                    notification.id,
-                    "SMTP send failed",
-                )
-                results.append(updated if updated else notification)
-
+                updated = self._notifications.mark_failed(notification.id, "SMTP send failed")
+            results.append(updated or notification)
         return results
 
     def retry_failed(self) -> int:
@@ -228,6 +225,12 @@ class NotificationService:
         """
         if not self._settings.enabled or not self._smtp.enabled:
             return 0
+
+        abandoned = self._notifications.fail_abandoned(
+            max(_ABANDONED_SECONDS, _ABANDONED_SMTP_TIMEOUTS * self._smtp.timeout_seconds)
+        )
+        if abandoned:
+            log.warning("%d notifications were interrupted; they will be retried", abandoned)
 
         pending = self._notifications.find_pending_retry(
             max_retries=self._settings.max_retries,

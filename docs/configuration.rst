@@ -1231,7 +1231,12 @@ smtp
 
 Notifications are delivered by a background thread: an unreachable or slow
 relay never delays an ACME request.  A notification stays ``pending`` until it
-is sent, then becomes ``sent`` or ``failed`` (and is retried).
+is sent, then becomes ``sent`` or ``failed`` (and is retried).  If the process
+stops before that, the retry worker takes the notification over after 10 minutes
+(or 20 times ``smtp.timeout_seconds`` if that is longer).  A relay that accepted
+the message just before a crash can receive it twice.  Notifications that stayed
+``pending`` for more than a day, and those recorded while SMTP was disabled, are
+not sent.
 
 logging
 -------
