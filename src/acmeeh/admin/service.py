@@ -640,6 +640,58 @@ class AdminUserService:
         ]
         return order, authorizations
 
+    def cancel_order(
+        self,
+        order_id: UUID,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> Order:
+        """Move a pending or ready order to ``invalid`` and return it.
+
+        An order in ``processing`` is left alone: the CA may be issuing its certificate.
+        """
+        from acmeeh.app.errors import UNAUTHORIZED, AcmeProblem  # noqa: PLC0415
+        from acmeeh.core.state import log_transition  # noqa: PLC0415
+        from acmeeh.core.types import OrderStatus  # noqa: PLC0415
+
+        if self._orders is None:
+            raise AcmeProblem("about:blank", "Order management is not available", status=503)
+        if self._orders.find_by_id(order_id) is None:
+            raise AcmeProblem("about:blank", "ACME order not found", status=404)
+
+        error = {"type": UNAUTHORIZED, "detail": "The order was cancelled by an administrator"}
+        # In this order: a pending order may become ready between the two attempts.
+        for status in (OrderStatus.PENDING, OrderStatus.READY):
+            cancelled = self._orders.transition_status(
+                order_id, status, OrderStatus.INVALID, error=error
+            )
+            if cancelled is not None:
+                break
+        else:
+            current = self._orders.find_by_id(order_id)
+            state = f"'{current.status.value}'" if current is not None else "deleted"
+            raise AcmeProblem(
+                "urn:acmeeh:admin:error:conflict",
+                f"Only a pending or ready order can be cancelled; this one is {state}",
+                status=409,
+            )
+
+        log_transition(
+            "order", order_id, status, OrderStatus.INVALID, reason="cancelled by an administrator"
+        )
+        self._log_action(
+            actor_id,
+            "cancel_order",
+            details={
+                "order_id": str(order_id),
+                "account_id": str(cancelled.account_id),
+                "previous_status": status.value,
+            },
+            ip_address=ip_address,
+        )
+        return cancelled
+
     # -- ACME account inspection --
 
     def list_accounts(

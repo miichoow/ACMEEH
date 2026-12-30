@@ -1637,6 +1637,20 @@ def get_order(order_id: UUID) -> ResponseReturnValue:
     return jsonify(result)
 
 
+@admin_bp.route("/orders/<uuid:order_id>/cancel", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def cancel_order(order_id: UUID) -> ResponseReturnValue:
+    """Cancel a pending or ready order; its account is left alone."""
+    order = _get_admin_service().cancel_order(
+        order_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_order(order))
+
+
 # -------------------------------------------------------------------
 # Certificate search & inventory
 # -------------------------------------------------------------------

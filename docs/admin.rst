@@ -183,7 +183,7 @@ The Admin API uses role-based access control. Each endpoint requires one or more
      - Full access: create/delete users, manage EAB credentials, manage identifier allowlists,
        manage CSR profiles, bulk-revoke certificates, manage notifications, CRL rebuild,
        CA test signing, system status, login lockouts, session revocation, password resets,
-       maintenance mode,
+       order cancellation, maintenance mode,
        audit log export
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
@@ -761,7 +761,7 @@ the identifiers and the existing accounts do not change. *admin*
 Operation descriptions
 ^^^^^^^^^^^^^^^^^^^^^^
 
-Operations that change an EAB credential, an allowed identifier or an account accept a
+Operations that change an EAB credential, an allowed identifier, an account or an order accept a
 ``description`` in their JSON body (1024 characters at most), ``DELETE`` included. It is
 stored in the ``details`` of the audit entry and passed to the ``audit.entry`` hook. Never
 put a secret in it. A reverse proxy in front of the admin API must forward the body of
@@ -1922,6 +1922,22 @@ Challenge tokens are not returned. An ``invalid`` order is final (RFC 8555 §7.1
 cause is fixed, the client has to create a new one.
 
 **Error 404:** no order with that ID.
+
+**POST** ``/api/orders/{order_id}/cancel``
+
+Cancel an order that is ``pending`` or ``ready``. It becomes ``invalid``, and the client reads in
+its ``error`` that an administrator cancelled it. The body may contain a ``description`` for the
+audit log. *admin*
+
+The account can still place orders, and its authorizations do not change: a client that retries
+gets a new order. To stop it for good, revoke the account.
+
+**Response 200:** the order, with the fields of ``GET /api/orders``.
+
+**Error 404:** no order with that ID.
+
+**Error 409:** the order is ``valid``, ``invalid`` or ``processing``. In the last case the CA may
+already be issuing the certificate, so wait for the result and revoke the certificate if needed.
 
 
 Certificates
