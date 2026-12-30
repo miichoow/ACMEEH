@@ -8,6 +8,8 @@ from uuid import uuid4
 import pytest
 from tests.pg.helpers import insert_account, insert_authorization, insert_certificate, now
 
+from acmeeh.admin.models import EabCredential
+from acmeeh.admin.repository import EabCredentialRepository
 from acmeeh.core.types import AuthorizationStatus
 from acmeeh.repositories.authorization import AuthorizationRepository
 from acmeeh.repositories.certificate import CertificateRepository
@@ -64,3 +66,27 @@ def test_authorizations_of_an_account(pg):
     assert pages(None, 5) == sorted(ids, reverse=True)
     assert pages(AuthorizationStatus.VALID, 5) == sorted(ids[:4], reverse=True)
     assert pages(AuthorizationStatus.PENDING, 5) == ids[4:]
+
+
+def test_eab_credentials(pg):
+    pg.execute("DELETE FROM admin.eab_credentials")
+    repo = EabCredentialRepository(pg)
+    labels = ["Team 100%", "team a", "other", "", "TEAM b"]
+    ids = [
+        repo.create(EabCredential(id=uuid4(), kid=f"kid-{n}", hmac_key="x", label=label)).id
+        for n, label in enumerate(labels)
+    ]
+    pg.execute("UPDATE admin.eab_credentials SET created_at = %s", (now(),))
+    pg.execute("UPDATE admin.eab_credentials SET revoked = true WHERE id = %s", (ids[2],))
+
+    def found(**filters):
+        return {c.id for c in repo.find_all_ordered(filters)}
+
+    assert _pages(lambda n, o: repo.find_all_ordered({}, n, o), 5) == sorted(ids, reverse=True)
+    assert [c.id for c in repo.find_all_ordered()] == sorted(ids, reverse=True)
+    assert found(kid="kid-3") == {ids[3]}
+    assert found(kid="KID-3") == set()
+    assert found(label="Team") == {ids[0], ids[1], ids[4]}
+    assert found(label="0%") == {ids[0]}
+    assert found(revoked=True) == {ids[2]}
+    assert found(revoked=False, label="other") == set()

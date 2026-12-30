@@ -123,7 +123,7 @@ class StubCsrProfileRepo:
                 return p
         return None
 
-    def find_all_ordered(self):
+    def find_all_ordered(self, *_page):
         return list(self._profiles.values())
 
     def find_accounts_for_profile(self, profile_id):

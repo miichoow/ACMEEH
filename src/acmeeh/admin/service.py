@@ -943,11 +943,16 @@ class AdminUserService:
 
         return cred
 
-    def list_eab(self) -> list[EabCredential]:
-        """List all EAB credentials."""
+    def list_eab(
+        self,
+        filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[EabCredential]:
+        """List the EAB credentials, newest first; all of them without a *limit*."""
         if self._eab is None:
             return []
-        return self._eab.find_all_ordered()
+        return self._eab.find_all_ordered(filters, limit, offset)
 
     def get_eab(self, cred_id: UUID) -> EabCredential:
         """Get a specific EAB credential by ID."""

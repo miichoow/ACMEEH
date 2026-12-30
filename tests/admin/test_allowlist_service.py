@@ -43,7 +43,7 @@ class StubAllowlistRepo:
                 return i
         return None
 
-    def find_all_with_accounts(self) -> list[tuple]:
+    def find_all_with_accounts(self, *_page) -> list[tuple]:
         result = []
         for ident in self._idents.values():
             acct_ids = list(self._associations.get(ident.id, set()))

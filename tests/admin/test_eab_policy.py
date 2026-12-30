@@ -40,7 +40,7 @@ class EabRepo:
     def find_by_kid(self, kid):
         return next((c for c in self.creds.values() if c.kid == kid), None)
 
-    def find_all_ordered(self):
+    def find_all_ordered(self, *_page):
         return list(self.creds.values())
 
     def count_active_accounts(self, cred_ids):

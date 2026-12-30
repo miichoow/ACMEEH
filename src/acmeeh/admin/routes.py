@@ -53,7 +53,7 @@ from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
 from acmeeh.services.order import _normalize_idn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from uuid import UUID
 
     from flask.typing import ResponseReturnValue
@@ -235,6 +235,43 @@ def _validate_pagination_params(page_settings: Any) -> tuple[int, int]:
     if offset > _MAX_OFFSET:
         raise AcmeProblem("about:blank", f"'offset' must not exceed {_MAX_OFFSET}", status=400)
     return limit, offset
+
+
+def _optional_page() -> dict[str, int]:
+    """Return the ``limit`` and ``offset`` to read for a listing that is only paged on request.
+
+    Empty when the request has neither: clients made before these listings had pages do
+    not follow ``Link`` headers and would take the first page for the whole list.  The
+    limit is one more than requested, to tell whether there is a next page.
+    """
+    if "limit" not in request.args and "offset" not in request.args:
+        return {}
+    limit, offset = _validate_pagination_params(get_container().settings.admin_api)
+    return {"limit": limit + 1, "offset": offset}
+
+
+def _optional_page_response(
+    rows: list[Any], page: dict[str, int], to_json: Callable[[list[Any]], list[Any]]
+) -> Response:
+    """Answer with *rows*, read with *page*, and link to the next page if there is one."""
+    if not page or len(rows) < page["limit"]:
+        return jsonify(to_json(rows))
+    limit = page["limit"] - 1
+    response = jsonify(to_json(rows[:limit]))
+    response.headers["Link"] = build_offset_link_header(
+        _listing_url(), request.args, page["offset"], limit
+    )
+    return response
+
+
+def _parse_bool_param(name: str) -> bool | None:
+    """Parse a boolean query parameter, raising 400 on anything else."""
+    raw = request.args.get(name)
+    if raw is None:
+        return None
+    if raw.lower() not in ("true", "false", "1", "0"):
+        raise AcmeProblem("about:blank", f"'{name}' must be true or false", status=400)
+    return raw.lower() in ("true", "1")
 
 
 admin_bp = Blueprint("admin_api", __name__)
@@ -677,10 +714,19 @@ def _eab_response(cred: EabCredential, *, include_hmac: bool = False) -> dict[st
 @require_admin_auth
 @require_role("admin")
 def list_eab() -> ResponseReturnValue:
-    """List all EAB credentials."""
-    creds = _get_admin_service().list_eab()
-    usage = _get_admin_service().eab_usage(creds)
-    return jsonify([serialize_eab_credential(c, usage=usage.get(c.id)) for c in creds])
+    """List the EAB credentials, in pages when ``limit`` or ``offset`` is given."""
+    filters: dict[str, Any] = {k: request.args[k] for k in ("kid", "label") if request.args.get(k)}
+    revoked = _parse_bool_param("revoked")
+    if revoked is not None:
+        filters["revoked"] = revoked
+
+    def to_json(creds: list[EabCredential]) -> list[dict[str, Any]]:
+        usage = _get_admin_service().eab_usage(creds)
+        return [serialize_eab_credential(c, usage=usage.get(c.id)) for c in creds]
+
+    page = _optional_page()
+    arguments: dict[str, Any] = {**({"filters": filters} if filters else {}), **page}
+    return _optional_page_response(_get_admin_service().list_eab(**arguments), page, to_json)
 
 
 @admin_bp.route("/eab", methods=["POST"])
@@ -1485,16 +1531,8 @@ def list_accounts() -> ResponseReturnValue:
             )
         filters["status"] = status_val
 
-    eab_only = request.args.get("eab_only")
-    if eab_only is not None:
-        if eab_only.lower() not in ("true", "false", "1", "0"):
-            raise AcmeProblem(
-                "about:blank",
-                "'eab_only' must be true or false",
-                status=400,
-            )
-        if eab_only.lower() in ("true", "1"):
-            filters["eab_only"] = True
+    if _parse_bool_param("eab_only"):
+        filters["eab_only"] = True
 
     eab_kid = request.args.get("eab_kid")
     if eab_kid:

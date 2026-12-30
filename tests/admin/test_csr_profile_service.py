@@ -45,7 +45,7 @@ class StubCsrProfileRepo:
                 return p
         return None
 
-    def find_all_ordered(self) -> list[CsrProfile]:
+    def find_all_ordered(self, *_page) -> list[CsrProfile]:
         return sorted(
             self._profiles.values(),
             key=lambda p: p.created_at,

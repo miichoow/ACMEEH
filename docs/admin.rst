@@ -195,33 +195,46 @@ The Admin API uses role-based access control. Each endpoint requires one or more
 Pagination
 ----------
 
-List endpoints support two pagination strategies:
-
-Cursor-based pagination (preferred)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Used by the audit log and certificate list endpoints. The server returns a ``Link`` header
-with a ``rel="next"`` URL containing the cursor for the next page:
-
-.. code-block:: text
-
-   Link: <https://acme.example.com/api/audit-log?cursor=eyJ...&limit=50>; rel="next"
-
-Pass the ``cursor`` query parameter from the Link header to fetch the next page.
-When there are no more results, the ``Link`` header is absent.
+Every list takes a ``limit`` of at most ``admin_api.max_page_size`` (1000 by default). When there
+are more results, the response has a ``Link`` header with the URL of the next page. Follow it until
+the header is absent.
 
 The URL in the ``Link`` header is built from ``server.external_url`` (plus the
 ``X-Forwarded-Prefix`` when a reverse proxy sets one), never from the ``Host`` header of the
 request, so it stays reachable behind a proxy that does not forward the original host.
 
-Offset-based pagination (fallback)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cursor-based pagination
+^^^^^^^^^^^^^^^^^^^^^^^
 
-Used by some list endpoints. Pass ``limit`` and ``offset`` query parameters:
+Used by the audit log. The ``Link`` header contains the cursor for the next page:
+
+.. code-block:: text
+
+   Link: <https://acme.example.com/api/audit-log?cursor=eyJ...&limit=50>; rel="next"
+
+Offset-based pagination
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Used by all the other lists. Pass ``limit`` and ``offset`` query parameters:
 
 .. code-block:: text
 
    GET /api/certificates?limit=50&offset=100
+
+Accounts, authorizations, orders, certificates and notifications always come in pages, of
+``admin_api.default_page_size`` entries (50) unless you pass a ``limit``.
+
+.. _admin-optional-pages:
+
+Lists paged on request
+^^^^^^^^^^^^^^^^^^^^^^
+
+These lists are complete when the request has neither ``limit`` nor ``offset``, because older clients
+expect that. Pass one of the two to get pages:
+
+- ``GET /api/eab``
+
+On a server with thousands of entries, always pass a ``limit``.
 
 
 Users
@@ -564,7 +577,28 @@ EAB credential during account registration. Use these endpoints to create, list,
 
 **GET** ``/api/eab``
 
-List all EAB credentials. *admin*
+List the EAB credentials, newest first. *admin*
+
+**Query parameters:**
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``kid``
+     - string
+     - The credential with exactly this key ID
+   * - ``label``
+     - string
+     - Credentials whose label contains this text, in upper or lower case
+   * - ``revoked``
+     - boolean
+     - ``true`` for the revoked credentials, ``false`` for the others
+   * - ``limit``, ``offset``
+     - integer
+     - Page to return (see :ref:`admin-optional-pages`)
 
 **Response 200:**
 

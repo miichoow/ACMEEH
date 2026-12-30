@@ -101,7 +101,7 @@ class StubEabRepo:
                 return c
         return None
 
-    def find_all_ordered(self) -> list[EabCredential]:
+    def find_all_ordered(self, *_page) -> list[EabCredential]:
         return sorted(self._creds.values(), key=lambda c: c.created_at, reverse=True)
 
     def revoke(self, cred_id: UUID) -> EabCredential | None:

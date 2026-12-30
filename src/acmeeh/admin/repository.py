@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from psycopg.types.json import Jsonb
 from pypgkit import BaseRepository, Database
@@ -336,11 +336,33 @@ class EabCredentialRepository(BaseRepository[EabCredential]):
         """Find an EAB credential by its Key ID."""
         return self.find_one_by({"kid": kid})
 
-    def find_all_ordered(self) -> list[EabCredential]:
-        """Return all EAB credentials ordered by creation date."""
-        db = Database.get_instance()
-        rows = db.fetch_all(
-            "SELECT * FROM admin.eab_credentials ORDER BY created_at DESC",
+    def find_all_ordered(
+        self,
+        filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[EabCredential]:
+        """Return the EAB credentials, newest first; all of them without a *limit*.
+
+        Supported filters: ``kid`` (exact), ``label`` (part of it, in any case) and ``revoked``.
+        """
+        filters = filters or {}
+        conditions: list[str] = []
+        params: list[Any] = []
+        if "kid" in filters:
+            conditions.append("kid = %s")
+            params.append(filters["kid"])
+        if "label" in filters:
+            conditions.append("position(lower(%s) in lower(label)) > 0")
+            params.append(filters["label"])
+        if "revoked" in filters:
+            conditions.append("revoked = %s")
+            params.append(filters["revoked"])
+        where = " AND ".join(conditions) or "TRUE"
+        rows = Database.get_instance().fetch_all(
+            f"SELECT * FROM admin.eab_credentials WHERE {where} "
+            "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            (*params, limit, offset),
             as_dict=True,
         )
         return [self._row_to_entity(r) for r in rows]
