@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -190,3 +190,26 @@ def test_certificate_pages_cover_everything_once(pg):
     assert [c.created_at for c in certs] == dates
     assert {c.pem_chain for c in certs} == {""}
     assert [len(p) for p in repo.iter_pages({"account_id": account}, page_size=5)] == [5, 0]
+
+
+def test_counts_per_day_use_utc(pg):
+    account = insert_account(pg)
+    start = datetime(2020, 3, 1, tzinfo=UTC)
+    last_second = datetime(2020, 3, 1, 23, 59, 59, tzinfo=UTC)
+    next_day, end = start + timedelta(days=1), start + timedelta(days=2)
+    for created in (start, last_second, next_day, end):
+        insert_certificate(pg, account, created_at=created, not_after=created)
+        _order(pg, account, "a.example", status="invalid", age=now() - created)
+    _order(pg, account, "a.example", status="valid", age=now() - next_day)
+    insert_certificate(pg, account, created_at=end, not_after=next_day, revoked_at=start)
+    certs, orders = CertificateRepository(pg), OrderRepository(pg)
+    first, second = start.date(), next_day.date()
+    pg.execute("SET TIME ZONE 'Pacific/Auckland'")
+    try:
+        assert certs.count_per_day("issued", start, end) == {first: 2, second: 1}
+        assert certs.count_per_day("revoked", start, end) == {first: 1}
+        assert certs.count_per_day("expiring", start, end) == {first: 2, second: 1}
+        assert orders.count_per_day("failed", start, end) == {first: 2, second: 1}
+        assert orders.count_per_day("created", start, end) == {first: 2, second: 2}
+    finally:
+        pg.execute("RESET TIME ZONE")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from psycopg.types.json import Jsonb
 from pypgkit import BaseRepository, Database
@@ -12,7 +12,7 @@ from acmeeh.core.types import AuthorizationStatus, IdentifierType, OrderStatus
 from acmeeh.models.order import Identifier, Order
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import date, datetime
     from uuid import UUID
 
 log = logging.getLogger(__name__)
@@ -149,6 +149,22 @@ class OrderRepository(BaseRepository[Order]):
             "SELECT status, count(*) AS n FROM orders GROUP BY status", as_dict=True
         )
         return {s.value: 0 for s in OrderStatus} | {r["status"]: r["n"] for r in rows}
+
+    def count_per_day(
+        self, what: Literal["created", "failed"], start: datetime, end: datetime
+    ) -> dict[date, int]:
+        """Count orders per UTC day of creation, from *start* until before *end*.
+
+        ``failed`` only counts those that are ``invalid`` now.
+        """
+        condition = " AND status = 'invalid'" if what == "failed" else ""
+        rows = Database.get_instance().fetch_all(
+            "SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS n "
+            f"FROM orders WHERE created_at >= %s AND created_at < %s{condition} GROUP BY 1",
+            (start, end),
+            as_dict=True,
+        )
+        return {r["day"]: r["n"] for r in rows}
 
     def find_pending_for_dedup(
         self,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pypgkit import BaseRepository, Database
 
@@ -12,7 +12,7 @@ from acmeeh.models.certificate import Certificate
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from datetime import datetime
+    from datetime import date, datetime
     from uuid import UUID
 
 log = logging.getLogger(__name__)
@@ -340,3 +340,23 @@ class CertificateRepository(BaseRepository[Certificate]):
             if len(rows) < page_size:
                 return
             after = (rows[-1]["created_at"], rows[-1]["id"])
+
+    def count_per_day(
+        self, what: Literal["issued", "revoked", "expiring"], start: datetime, end: datetime
+    ) -> dict[date, int]:
+        """Count certificates per UTC day, from *start* until before *end*.
+
+        ``expiring`` counts those that expire on that day and are not revoked.
+        """
+        column, condition = {
+            "issued": ("created_at", ""),
+            "revoked": ("revoked_at", ""),
+            "expiring": ("not_after_cert", " AND revoked_at IS NULL"),
+        }[what]
+        rows = Database.get_instance().fetch_all(
+            f"SELECT ({column} AT TIME ZONE 'UTC')::date AS day, count(*) AS n "
+            f"FROM certificates WHERE {column} >= %s AND {column} < %s{condition} GROUP BY 1",
+            (start, end),
+            as_dict=True,
+        )
+        return {r["day"]: r["n"] for r in rows}

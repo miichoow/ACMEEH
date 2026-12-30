@@ -8,7 +8,9 @@ import re as _re
 import time as _time
 import unicodedata as _unicodedata
 from datetime import UTC as _UTC
+from datetime import date as _date
 from datetime import datetime as _datetime
+from datetime import timedelta as _timedelta
 from ipaddress import ip_address as _ip_address
 from typing import TYPE_CHECKING, Any
 from uuid import UUID as _UUID
@@ -2089,6 +2091,47 @@ def export_audit_log() -> ResponseReturnValue:
 def get_stats() -> ResponseReturnValue:
     """Count the accounts, orders and certificates by state."""
     return jsonify(_get_admin_service().get_stats())
+
+
+_TIMESERIES_MAX_DAYS = 366
+
+
+def _date_param(name: str) -> _date | None:
+    raw = request.args.get(name)
+    if not raw:
+        return None
+    try:
+        return _date.fromisoformat(raw)
+    except ValueError:
+        raise AcmeProblem(
+            "about:blank", f"'{name}' must be a date (YYYY-MM-DD)", status=400
+        ) from None
+
+
+@admin_bp.route("/stats/timeseries", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_timeseries() -> ResponseReturnValue:
+    """Count the orders and certificates of each day (UTC)."""
+    until = _date_param("until") or _datetime.now(_UTC).date()
+    try:
+        since = _date_param("since") or until - _timedelta(days=29)
+        end = until + _timedelta(days=1)
+    except OverflowError:
+        raise AcmeProblem("about:blank", "The date is out of range", status=400) from None
+    if since > until:
+        raise AcmeProblem("about:blank", "'since' must not be after 'until'", status=400)
+    if (end - since).days > _TIMESERIES_MAX_DAYS:
+        raise AcmeProblem(
+            "about:blank", f"The period must not exceed {_TIMESERIES_MAX_DAYS} days", status=400
+        )
+    return jsonify(
+        {
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "days": _get_admin_service().get_timeseries(since, until),
+        }
+    )
 
 
 @admin_bp.route("/system/status", methods=["GET"])

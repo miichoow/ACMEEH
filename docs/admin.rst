@@ -2755,6 +2755,51 @@ one. Order counts only cover the orders still in the database.
 
 Every call counts the rows again. For graphs, scrape the metrics endpoint instead.
 
+**GET** ``/api/stats/timeseries``
+
+Count the orders and certificates of each day, for a report or a chart. *admin, auditor*
+
+``since`` and ``until`` are dates (``YYYY-MM-DD``), both included. The default is the last 30 days and
+the longest period is 366 days. A day runs from midnight to midnight UTC. ``until`` can be in the
+future, to see how many certificates will expire.
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "since": "2026-12-29",
+     "until": "2026-12-30",
+     "days": [
+       {
+         "date": "2026-12-29",
+         "orders_created": 51,
+         "orders_failed": 2,
+         "certificates_issued": 48,
+         "certificates_revoked": 0,
+         "certificates_expiring": 12
+       },
+       {
+         "date": "2026-12-30",
+         "orders_created": 17,
+         "orders_failed": 0,
+         "certificates_issued": 17,
+         "certificates_revoked": 1,
+         "certificates_expiring": 9
+       }
+     ]
+   }
+
+``orders_failed`` are the orders created on that day that are ``invalid`` now, canceled ones included.
+``certificates_expiring`` leaves out revoked certificates; for a past day it is the number that
+expired.
+
+The counts come from the rows still in the database. The retention cleanup deletes old invalid orders
+(after ``retention.invalid_order_max_age_days``, 30 by default), so both order counts are too low for
+older days.
+
+**Error 400:** a date is not valid, ``since`` is after ``until`` or the period is too long.
+
 **GET** ``/api/system/status``
 
 Get the version and the internal state of the server. ``/healthz`` is public and only says

@@ -8,6 +8,7 @@ import itertools
 import logging
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from acmeeh.core.types import AdminRole, NotificationType
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from datetime import date
 
     from acmeeh.admin.repository import (
         AdminUserRepository,
@@ -715,6 +717,27 @@ class AdminUserService:
             "orders": self._orders.count_by_status(),
             "certificates": self._cert_repo.count_summary(),
         }
+
+    def get_timeseries(self, since: date, until: date) -> list[dict[str, Any]]:
+        """Count the orders and certificates of each day (UTC), both dates included."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._orders is None or self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Statistics are not available", status=503)
+        start = datetime(since.year, since.month, since.day, tzinfo=UTC)
+        end = datetime(until.year, until.month, until.day, tzinfo=UTC) + timedelta(days=1)
+        series = {
+            "orders_created": self._orders.count_per_day("created", start, end),
+            "orders_failed": self._orders.count_per_day("failed", start, end),
+            "certificates_issued": self._cert_repo.count_per_day("issued", start, end),
+            "certificates_revoked": self._cert_repo.count_per_day("revoked", start, end),
+            "certificates_expiring": self._cert_repo.count_per_day("expiring", start, end),
+        }
+        days = (since + timedelta(days=n) for n in range((end - start).days))
+        return [
+            {"date": day.isoformat(), **{name: s.get(day, 0) for name, s in series.items()}}
+            for day in days
+        ]
 
     # -- ACME order inspection --
 
