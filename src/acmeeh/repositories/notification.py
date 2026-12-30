@@ -122,6 +122,20 @@ class NotificationRepository(BaseRepository[Notification]):
             ),
         )
 
+    def release(self, notification_ids: list[UUID]) -> int:
+        """Mark pending messages as failed, so that the retry worker sends them."""
+        db = Database.get_instance()
+        return db.execute(
+            "UPDATE notifications SET status = %s, error_detail = %s, updated_at = now() "
+            "WHERE id = ANY(%s) AND status = %s",
+            (
+                NotificationStatus.FAILED.value,
+                "Interrupted before it was sent",
+                notification_ids,
+                NotificationStatus.PENDING.value,
+            ),
+        )
+
     def mark_sent(self, notification_id: UUID) -> Notification | None:
         """Mark a notification as successfully sent."""
         db = Database.get_instance()

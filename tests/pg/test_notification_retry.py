@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from acmeeh.app.factory import stop_workers
 from acmeeh.core.types import NotificationType
 from acmeeh.repositories.notification import NotificationRepository
 from acmeeh.services.notification import NotificationService
@@ -185,3 +186,39 @@ def test_messages_recorded_without_smtp_are_not_sent_later(pg, service):
     service._smtp.enabled = True
     assert service.retry_failed() == 0
     assert _row(pg, notification.id)["status"] == "pending"
+
+
+def test_a_server_that_stops_leaves_its_queue_to_the_retry_worker(pg, service):
+    service._renderer.render.return_value = ("s", "b")
+    sending, finish = threading.Event(), threading.Event()
+    sent = []
+
+    def send(recipient, _subject, _body):
+        sent.append(recipient)
+        sending.set()
+        finish.wait(10)
+        return True
+
+    service._send_email.side_effect = send
+    recipients = [f"{i}@example.com" for i in range(4)]
+    app = MagicMock(extensions={"container": MagicMock(notification_service=service)})
+    for two in (recipients[:2], recipients[2:]):
+        service.notify(NotificationType.DELIVERY_SUCCEEDED, None, {}, explicit_recipients=two)
+    assert sending.wait(10)
+    release, handed_over = service._notifications.release, []
+
+    def release_then_finish(ids):
+        handed_over.extend(ids)
+        count = release(ids)
+        finish.set()
+        return count
+
+    service._notifications.release = release_then_finish
+    stop_workers(app)
+
+    assert len(handed_over) == 3
+    rows = pg.fetch_all("SELECT status, count(*) AS n FROM notifications GROUP BY 1", as_dict=True)
+    assert {r["status"]: r["n"] for r in rows} == {"sent": 1, "failed": 3}
+    pg.execute("UPDATE notifications SET updated_at = now() - interval '1 minute'")
+    assert service.retry_failed() == 3
+    assert sorted(sent) == recipients

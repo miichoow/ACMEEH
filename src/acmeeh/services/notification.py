@@ -68,6 +68,10 @@ class NotificationService:
         )
         self._sender: threading.Thread | None = None
         self._sender_lock = threading.Lock()
+        # Queued messages the sender has not started on; stop() hands them over.
+        self._waiting: set[UUID] = set()
+        self._waiting_lock = threading.Lock()
+        self._stopping = False
 
     def notify(
         self,
@@ -158,9 +162,13 @@ class NotificationService:
 
     def _enqueue(self, notifications: list[Notification], subject: str, body: str) -> None:
         """Hand a batch to the background sender (started lazily)."""
+        with self._waiting_lock:
+            self._waiting.update(n.id for n in notifications)
         try:
             self._queue.put_nowait((notifications, subject, body))
         except queue.Full:
+            with self._waiting_lock:
+                self._waiting.difference_update(n.id for n in notifications)
             log.warning("Notification queue full; marking %d as failed", len(notifications))
             for n in notifications:
                 self._notifications.mark_failed(n.id, "notification queue full")
@@ -199,6 +207,20 @@ class NotificationService:
                 lambda: not self._queue.unfinished_tasks, timeout
             )
 
+    def stop(self, timeout: float = 3.0) -> None:
+        """Send what can be sent in *timeout* seconds and leave the rest to the retry worker.
+
+        For a server process about to exit.  The message being sent gets *timeout* more seconds.
+        """
+        if self.wait_until_delivered(timeout):
+            return
+        with self._waiting_lock:
+            self._stopping = True
+            waiting = list(self._waiting)
+        released = self._notifications.release(waiting)
+        log.info("Stopping: %d notifications left to the retry worker", released)
+        self.wait_until_delivered(timeout)
+
     def _deliver(
         self,
         notifications: list[Notification],
@@ -208,6 +230,10 @@ class NotificationService:
         """Send a batch and record the outcome."""
         results: list[Notification] = []
         for notification in notifications:
+            with self._waiting_lock:
+                if self._stopping:
+                    return results
+                self._waiting.discard(notification.id)
             if not self._notifications.claim(notification.id):
                 results.append(notification)
                 continue

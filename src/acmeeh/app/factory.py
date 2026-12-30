@@ -554,6 +554,12 @@ def stop_workers(app: Flask) -> None:
     # ones still in flight now, while the pool is open.
     _drain_challenges_once(app)
 
+    # Last, because the workers and the drain can still queue e-mails.
+    try:
+        container.notification_service.stop()
+    except Exception:  # noqa: BLE001
+        log.exception("Failed to hand over the queued notifications")
+
 
 # ---------------------------------------------------------------------------
 # Infrastructure endpoints
