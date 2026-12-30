@@ -2565,6 +2565,29 @@ mail server took the message, ``failed`` when it did not. The reason is then in 
 
 **Error 503:** notifications or SMTP are disabled in the server configuration.
 
+**POST** ``/api/notifications/test``
+
+Send a test message to your own address, the one that ``GET /api/me`` shows, to check the SMTP
+settings. The request takes no body and you cannot choose another recipient. ``smtp.cc`` and
+``smtp.bcc`` get no copy. *admin*
+
+**Response 200:** the mail server accepted the message. It can still be lost later or end up in the
+spam folder.
+
+.. code-block:: json
+
+   {
+     "recipient": "admin@example.com"
+   }
+
+The message does not show up in ``GET /api/notifications`` and is never retried. The result is in
+the audit log, under ``test_notification``.
+
+**Error 502:** the message could not be sent. ``detail`` gives the reason, such as a refused
+connection, an untrusted certificate or a wrong password.
+
+**Error 503:** notifications or SMTP are disabled in the server configuration.
+
 **POST** ``/api/notifications/purge``
 
 Purge old notifications older than the specified number of days.

@@ -95,6 +95,11 @@ def _generate_hmac_key() -> str:
     return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
 
 
+def storable_text(text: str) -> str:
+    """Replace the NUL characters and unpaired surrogates, which PostgreSQL refuses."""
+    return "".join("\ufffd" if ch == "\x00" or "\ud800" <= ch <= "\udfff" else ch for ch in text)
+
+
 def _limit_for_display(max_accounts: int | None) -> int | str | None:
     """Return a stored account limit as the API shows it."""
     return "unlimited" if max_accounts == 0 else max_accounts
@@ -559,6 +564,34 @@ class AdminUserService:
             ip_address=ip_address,
         )
         return result
+
+    def send_test_notification(self, user: AdminUser, *, ip_address: str | None = None) -> None:
+        """Send a test message to *user*, who asked for it; raise 502 when that fails."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._notifications is None or not self._notifications.delivery_enabled:
+            raise AcmeProblem("about:blank", "Notifications are not enabled", status=503)
+        error: str | None = None
+        try:
+            self._notifications.send_test(user.email, user.username)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Test notification to %s failed", user.email, exc_info=True)
+            # It may quote the mail server: any text at all.
+            error = storable_text(str(exc) or type(exc).__name__)
+        self._log_action(
+            user.id,
+            "test_notification",
+            details={
+                "recipient": user.email,
+                "success": error is None,
+                **({"error": error} if error is not None else {}),
+            },
+            ip_address=ip_address,
+        )
+        if error is not None:
+            raise AcmeProblem(
+                "about:blank", f"The test message could not be sent: {error}", status=502
+            )
 
     def purge_notifications(self, days: int) -> int:
         """Purge sent notifications older than days. Return count."""

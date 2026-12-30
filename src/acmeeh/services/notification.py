@@ -8,6 +8,7 @@ Graceful degradation:
 
 from __future__ import annotations
 
+import html
 import logging
 import queue
 import smtplib
@@ -298,48 +299,71 @@ class NotificationService:
         Never raises — catches all exceptions and returns a bool.
         """
         try:
-            msg = MIMEMultipart("alternative")
-            msg["From"] = self._smtp.from_address
-            msg["To"] = recipient
-            msg["Subject"] = subject
-            if self._smtp.cc:
-                msg["Cc"] = ", ".join(self._smtp.cc)
-            msg.attach(MIMEText(body, "html", "utf-8"))
-
-            envelope_recipients = [recipient] + list(self._smtp.cc) + list(self._smtp.bcc)
-
-            context = self._tls_context()
-            server_cm: smtplib.SMTP
-            if self._smtp.use_ssl:
-                server_cm = smtplib.SMTP_SSL(
-                    self._smtp.host,
-                    self._smtp.port,
-                    timeout=self._smtp.timeout_seconds,
-                    context=context,
-                )
-            else:
-                server_cm = smtplib.SMTP(
-                    self._smtp.host, self._smtp.port, timeout=self._smtp.timeout_seconds
-                )
-            with server_cm as server:
-                server.ehlo()
-                if self._smtp.use_tls and not self._smtp.use_ssl:
-                    server.starttls(context=context)
-                    server.ehlo()
-                if self._smtp.username:
-                    if not (self._smtp.use_tls or self._smtp.use_ssl):
-                        log.warning("Authenticating to the SMTP relay without TLS")
-                    server.login(self._smtp.username, self._smtp.password)
-                server.sendmail(
-                    self._smtp.from_address,
-                    envelope_recipients,
-                    msg.as_string(),
-                )
-
+            self._transmit(recipient, subject, body, cc=self._smtp.cc, bcc=self._smtp.bcc)
             return True
         except Exception:
             log.exception("Failed to send email to %s", recipient)
             return False
+
+    def send_test(self, recipient: str, requested_by: str) -> None:
+        """Send a test message now, to *recipient* only; raise what went wrong, if anything.
+
+        It is not stored: it would be retried, and say nothing that the caller does not know.
+        """
+        self._transmit(
+            recipient,
+            "ACMEEH test message",
+            "<p>This is a test of the e-mail settings of ACMEEH, requested by "
+            f"{html.escape(requested_by)}. Nothing needs to be done.</p>"
+            f"<p><small>Issued by {html.escape(self._server_url)} at "
+            f"{datetime.now(UTC).isoformat()}</small></p>",
+        )
+
+    def _transmit(
+        self,
+        recipient: str,
+        subject: str,
+        body: str,
+        *,
+        cc: tuple[str, ...] = (),
+        bcc: tuple[str, ...] = (),
+    ) -> None:
+        """Hand a message to the SMTP relay; raises on failure."""
+        msg = MIMEMultipart("alternative")
+        msg["From"] = self._smtp.from_address
+        msg["To"] = recipient
+        msg["Subject"] = subject
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+        msg.attach(MIMEText(body, "html", "utf-8"))
+
+        context = self._tls_context()
+        server_cm: smtplib.SMTP
+        if self._smtp.use_ssl:
+            server_cm = smtplib.SMTP_SSL(
+                self._smtp.host,
+                self._smtp.port,
+                timeout=self._smtp.timeout_seconds,
+                context=context,
+            )
+        else:
+            server_cm = smtplib.SMTP(
+                self._smtp.host, self._smtp.port, timeout=self._smtp.timeout_seconds
+            )
+        with server_cm as server:
+            server.ehlo()
+            if self._smtp.use_tls and not self._smtp.use_ssl:
+                server.starttls(context=context)
+                server.ehlo()
+            if self._smtp.username:
+                if not (self._smtp.use_tls or self._smtp.use_ssl):
+                    log.warning("Authenticating to the SMTP relay without TLS")
+                server.login(self._smtp.username, self._smtp.password)
+            server.sendmail(
+                self._smtp.from_address,
+                [recipient, *cc, *bcc],
+                msg.as_string(),
+            )
 
     def _resolve_recipients(
         self,

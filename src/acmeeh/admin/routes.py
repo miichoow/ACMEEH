@@ -41,6 +41,7 @@ from acmeeh.admin.serializers import (
     serialize_notification,
     serialize_order,
 )
+from acmeeh.admin.service import storable_text
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import ALREADY_REVOKED, UNAUTHORIZED, AcmeProblem
@@ -101,11 +102,6 @@ def _require_str(data: dict, field: str, *, max_length: int = 0) -> str:
             status=400,
         )
     return val
-
-
-def _storable_text(text: str) -> str:
-    """Replace the NUL characters and unpaired surrogates, which PostgreSQL refuses."""
-    return "".join("\ufffd" if ch == "\x00" or "\ud800" <= ch <= "\udfff" else ch for ch in text)
 
 
 def _require_strict_bool(data: dict, field: str) -> bool:
@@ -1504,6 +1500,15 @@ def retry_notification(notification_id: UUID) -> ResponseReturnValue:
     return jsonify(serialize_notification(notification))
 
 
+@admin_bp.route("/notifications/test", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+def send_test_notification() -> ResponseReturnValue:
+    """Send a test message to the address of the current user."""
+    _get_admin_service().send_test_notification(g.admin_user, ip_address=request.remote_addr)
+    return jsonify({"recipient": g.admin_user.email})
+
+
 @admin_bp.route("/notifications/purge", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
@@ -2099,7 +2104,7 @@ def test_sign() -> ResponseReturnValue:
     except Exception as exc:  # noqa: BLE001
         log.warning("CA test signing failed", exc_info=True)
         # It may quote the answer of the CA: any text at all.
-        error = _storable_text(str(exc))
+        error = storable_text(str(exc))
         details.update(success=False, error=error)
     else:
         details.update(success=True, serial_number=issued.serial_number)
