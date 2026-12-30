@@ -239,18 +239,14 @@ class ExpirationWorker:
             return {(cert.id, days) for days, cert in items}
 
         try:
-            values_sql = ", ".join(["(%s, %s)"] * len(items))
-            params: list = []
-            for warning_days, cert in items:
-                params.extend([cert.id, warning_days])
-
             rows = self._db.fetch_all(
                 "INSERT INTO certificate_expiration_notices "
-                "(certificate_id, warning_days) VALUES "
-                f"{values_sql} "
+                "(certificate_id, warning_days) "
+                "SELECT * FROM unnest(%s::uuid[], %s::int[]) "
                 "ON CONFLICT DO NOTHING "
                 "RETURNING certificate_id, warning_days",
-                tuple(params),
+                # Two arrays: a query has at most 65535 parameters.
+                ([cert.id for _, cert in items], [days for days, _ in items]),
                 as_dict=True,
             )
             return {(r["certificate_id"], r["warning_days"]) for r in rows}
