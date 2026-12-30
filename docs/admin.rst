@@ -2742,6 +2742,10 @@ free and requests waiting). A worker is ``running``, ``stopped``, ``not_started`
 failed after all their retries; the server log has the reasons. A call that hangs is in neither
 count. Disabled hooks are not listed.
 
+The hooks that come with ACMEEH (audit webhook, audit syslog and CT) handle their own failures: they
+write them to the server log and ``errors`` stays at 0. A hook of yours is counted when it raises an
+exception.
+
 **POST** ``/api/ca/test-sign``
 
 Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day and with the
