@@ -28,6 +28,7 @@ def system(api, monkeypatch):
     api.container.hook_registry = HookRegistry(HookSettings(30, 2, 0, None, ()))
     api.container.challenge_worker = None
     api.container.cleanup_worker = _worker(True)
+    api.container.control_worker = _worker(True)
     api.container.expiration_worker = _worker(False)
     api.container.notification_retry_worker = _worker(None)
     monkeypatch.setattr(
@@ -57,6 +58,7 @@ def test_status(system):
     assert body["workers"] == {
         "challenge_worker": "disabled",
         "cleanup_worker": "running",
+        "control_worker": "running",
         "expiration_worker": "stopped",
         "notification_retry_worker": "not_started",
     }

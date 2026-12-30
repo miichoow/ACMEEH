@@ -50,6 +50,7 @@ from acmeeh.admin.service import storable_text
 from acmeeh.admin.system_config import describe_config
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
+from acmeeh.app.control import CommandFailedError
 from acmeeh.app.errors import ALREADY_REVOKED, UNAUTHORIZED, AcmeProblem
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
 from acmeeh.ca.probe import sign_probe_certificate
@@ -2162,6 +2163,33 @@ def get_system_config() -> ResponseReturnValue:
             **describe_config(current_app.config["ACMEEH_SETTINGS"]),
         }
     )
+
+
+@admin_bp.route("/system/reload", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def reload_config() -> ResponseReturnValue:
+    """Have every process read its configuration file again."""
+    control = get_container().control_worker
+    if control is None:
+        raise AcmeProblem("about:blank", "The configuration cannot be reloaded", status=503)
+    try:
+        applied, restart_required = control.broadcast("reload")
+    except CommandFailedError:
+        # The reason may quote the file, secrets included.
+        log.exception("Configuration reload refused")
+        raise AcmeProblem(
+            "urn:acmeeh:admin:error:conflict",
+            "The configuration file cannot be read or is not valid; the server log has the "
+            "reason. Nothing was changed",
+            status=409,
+        ) from None
+    result = {"applied": applied, "restart_required": restart_required}
+    _get_admin_service()._log_action(  # noqa: SLF001
+        g.admin_user.id, "reload_config", details=dict(result), ip_address=request.remote_addr
+    )
+    return jsonify(result)
 
 
 @admin_bp.route("/ca/test-sign", methods=["POST"])

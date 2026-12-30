@@ -351,6 +351,15 @@ def create_app(  # noqa: C901, PLR0915
             log.exception("CA backend startup check failed")
             raise
 
+        # -- Commands of the admin API, for every process -------------------
+        from acmeeh.app.control import ControlWorker  # noqa: PLC0415
+        from acmeeh.app.reload import reload_app_config  # noqa: PLC0415
+
+        container.control_worker = ControlWorker(container.server_settings)
+        container.control_worker.register(
+            "reload", lambda: reload_app_config(app), run_at_start=True
+        )
+
         # -- Hook registry shutdown (process exit, not per-request) ---------
         atexit.register(container.hook_registry.shutdown)
 
@@ -504,6 +513,10 @@ def start_workers(app: Flask) -> None:
     container.notification_retry_worker.start()
     atexit.register(container.notification_retry_worker.stop)
 
+    if container.control_worker is not None:
+        container.control_worker.start()
+        atexit.register(container.control_worker.stop)
+
 
 def stop_workers(app: Flask) -> None:
     """Stop the background worker threads started by :func:`start_workers`.
@@ -524,6 +537,7 @@ def stop_workers(app: Flask) -> None:
         container.cleanup_worker,
         container.expiration_worker,
         container.notification_retry_worker,
+        container.control_worker,
     )
     for worker in workers:
         if worker is None:

@@ -371,6 +371,9 @@ Sending ``SIGHUP`` triggers a live configuration reload without restarting the p
    * - ``metrics.enabled``
      - Challenge types
 
+``POST /api/system/reload`` in the :doc:`admin API <admin>` does the same in every process of every
+node. In both cases an invalid file is refused and the running configuration stays in place.
+
 .. warning::
 
    **Reload Limitations**

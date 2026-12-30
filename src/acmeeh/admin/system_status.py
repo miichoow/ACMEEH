@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 _WORKERS = (
     "challenge_worker",
+    "control_worker",
     "cleanup_worker",
     "expiration_worker",
     "notification_retry_worker",

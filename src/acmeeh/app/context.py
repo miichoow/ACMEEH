@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         EabCredentialRepository,
     )
     from acmeeh.admin.service import AdminUserService
+    from acmeeh.app.control import ControlWorker
     from acmeeh.app.rate_limiter import (
         DatabaseRateLimiter,
         InMemoryRateLimiter,
@@ -148,6 +149,9 @@ class Container:
         )
         self.notification_repo: NotificationRepository = _NoR(db)
         self.server_settings: ServerSettingsRepository = _SSR(db)
+
+        # Set by the application factory
+        self.control_worker: ControlWorker | None = None
 
         # Wire the shared-state store into the shutdown coordinator so
         # maintenance-mode toggles are visible to every gunicorn worker.

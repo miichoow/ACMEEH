@@ -711,27 +711,20 @@ class AcmeehConfig(ConfigKit):
     def reload_settings(self) -> AcmeehSettings:
         """Re-read the config file and rebuild settings.
 
-        Does not reset the singleton.  Used for config hot-reload
-        (SIGHUP).  Re-reads the file, resolves env vars, and returns
-        a fresh :class:`AcmeehSettings` tree.
+        Does not reset the singleton.  Used for config hot-reload.  The file
+        goes through the same checks as at startup and an invalid one raises.
         """
-        import json  # noqa: PLC0415
-
-        import yaml  # noqa: PLC0415
-
         source_file = self.data.get("_source", "") or getattr(self, "_source_path", "")
         if not source_file:
             msg = "Cannot reload: no source file recorded"
             raise RuntimeError(msg)
 
-        with open(source_file, encoding="utf-8") as f:  # noqa: PTH123
-            if source_file.endswith((".yaml", ".yml")):
-                new_data = yaml.safe_load(f)
-            else:
-                new_data = json.load(f)
-
-        _resolve_env_vars(new_data)
-        return build_settings(new_data)
+        # Not through the constructor, which returns the singleton.
+        candidate = object.__new__(type(self))
+        candidate._config_path = Path(source_file)  # noqa: SLF001
+        candidate._schema_path = _SCHEMA_PATH  # noqa: SLF001
+        candidate.reload()
+        return build_settings(candidate.data)
 
     @classmethod
     def reset(cls) -> None:

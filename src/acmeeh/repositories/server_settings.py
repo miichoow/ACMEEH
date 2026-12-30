@@ -37,6 +37,13 @@ class ServerSettingsRepository:
             return json.loads(row)
         return row
 
+    def get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Return the values of *keys*; absent keys are left out."""
+        rows = self._db.fetch_all(
+            "SELECT key, value FROM server_settings WHERE key = ANY(%s)", (keys,), as_dict=True
+        )
+        return {r["key"]: r["value"] for r in rows}
+
     def set(self, key: str, value: Any) -> None:
         """Upsert ``value`` under ``key``."""
         self._db.execute(

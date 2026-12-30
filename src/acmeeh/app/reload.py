@@ -1,4 +1,4 @@
-"""Live configuration reload (SIGHUP).
+"""Live configuration reload (SIGHUP, or the admin API).
 
 Only a small set of settings can change without a restart; everything else
 is reported as "restart required" and left untouched, so the running

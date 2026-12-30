@@ -2825,6 +2825,7 @@ whether each subsystem works; this endpoint gives the details. *admin*
      "workers": {
        "challenge_worker": "running",
        "cleanup_worker": "running",
+       "control_worker": "running",
        "expiration_worker": "running",
        "notification_retry_worker": "running"
      },
@@ -2892,6 +2893,35 @@ setting is listed there whether or not it has a value.
 
 As with ``GET /api/system/status``, the answer comes from one process of one node. The nodes of a
 cluster each read their own file, so ask every node when you compare them.
+
+**POST** ``/api/system/reload``
+
+Read the configuration file again and apply what can change without a restart: ``logging.level``,
+``security.rate_limits`` (unless the backend changes) and ``notifications``. *admin*
+
+Every process of every node does it. The one that answers applies the changes first, and the others
+follow within about 5 seconds. Each node reads its own file, so update the file on all of them
+before you call this endpoint. On Windows, where ``SIGHUP`` does not exist, this is the only way to
+reload.
+
+The body may have a ``description`` for the audit log, where the action is ``reload_config``.
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "applied": ["logging.level=DEBUG"],
+     "restart_required": ["database"]
+   }
+
+``restart_required`` lists the sections that differ from the running configuration and need a restart.
+Both lists describe the process that answers. For the others, look at their log or at
+``GET /api/system/config``.
+
+**Error 409:** the file cannot be read or is not valid. No process changes anything. The reason is
+only in the server log because it may quote the file. A node whose own file is not valid keeps its
+settings and logs the error.
 
 **POST** ``/api/ca/test-sign``
 
