@@ -87,6 +87,7 @@ class CircuitBreakerCABackend(CABackend):
         self._failure_count = 0
         self._last_failure_time: float = 0.0
         self._half_open_calls = 0
+        self._resets = 0
 
     @property  # type: ignore[override]
     def supports_validity_window(self) -> bool:  # type: ignore[override]
@@ -110,12 +111,16 @@ class CircuitBreakerCABackend(CABackend):
             return self._state.value
 
     def reset(self) -> str:
-        """Close the circuit and forget the failures; return the state it was in."""
+        """Close the circuit and forget the failures; return the state it was in.
+
+        The calls in progress do not count either: they were made to a CA in the former state.
+        """
         with self._lock:
             previous = self._state.value
             self._state = _State.CLOSED
             self._failure_count = 0
             self._half_open_calls = 0
+            self._resets += 1
         if previous != _State.CLOSED.value:
             log.warning("CA circuit breaker: %s -> closed (reset by an administrator)", previous)
         return previous
@@ -131,7 +136,7 @@ class CircuitBreakerCABackend(CABackend):
         replaces: str | None = None,
         validity_window: tuple[datetime, datetime] | None = None,
     ) -> IssuedCertificate:
-        self._check_state()
+        resets = self._check_state()
         try:
             result = call_sign(
                 self._backend,
@@ -146,10 +151,10 @@ class CircuitBreakerCABackend(CABackend):
             self._on_success()
             return result
         except CAError as exc:
-            self._on_failure(exc)
+            self._on_failure(exc, resets)
             raise
         except Exception as exc:
-            self._on_failure(exc)
+            self._on_failure(exc, resets)
             raise CAError(str(exc), retryable=True) from exc
 
     def revoke(
@@ -159,7 +164,7 @@ class CircuitBreakerCABackend(CABackend):
         certificate_pem: str,
         reason: RevocationReason | None = None,
     ) -> None:
-        self._check_state()
+        resets = self._check_state()
         try:
             self._backend.revoke(
                 serial_number=serial_number,
@@ -168,20 +173,20 @@ class CircuitBreakerCABackend(CABackend):
             )
             self._on_success()
         except CAError as exc:
-            self._on_failure(exc)
+            self._on_failure(exc, resets)
             raise
         except Exception as exc:
-            self._on_failure(exc)
+            self._on_failure(exc, resets)
             raise CAError(str(exc), retryable=True) from exc
 
     def startup_check(self) -> None:
         self._backend.startup_check()
 
-    def _check_state(self) -> None:
-        """Raise immediately if the circuit is open (fail-fast)."""
+    def _check_state(self) -> int:
+        """Raise immediately if the circuit is open (fail-fast); return the number of resets."""
         with self._lock:
             if self._state == _State.CLOSED:
-                return
+                return self._resets
 
             if self._state == _State.OPEN:
                 elapsed = time.monotonic() - self._last_failure_time
@@ -213,6 +218,7 @@ class CircuitBreakerCABackend(CABackend):
                         retryable=True,
                     )
                 self._half_open_calls += 1
+            return self._resets
 
     def _on_success(self) -> None:
         with self._lock:
@@ -222,8 +228,12 @@ class CircuitBreakerCABackend(CABackend):
             self._failure_count = 0
             self._half_open_calls = 0
 
-    def _on_failure(self, exc: Exception) -> None:
+    def _on_failure(self, exc: Exception, resets: int | None = None) -> None:
+        """Count a failure, unless the circuit was reset since the call began."""
         with self._lock:
+            if resets is not None and resets != self._resets:
+                return
+
             if self._state == _State.HALF_OPEN:
                 self._state = _State.OPEN
                 self._last_failure_time = time.monotonic()
