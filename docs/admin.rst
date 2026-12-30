@@ -183,7 +183,8 @@ The Admin API uses role-based access control. Each endpoint requires one or more
      - Full access: create/delete users, manage EAB credentials, manage identifier allowlists,
        manage CSR profiles, bulk-revoke certificates, manage notifications, CRL rebuild,
        CA test signing, system status, login lockouts, session revocation, password resets,
-       order cancellation, authorization deactivation, maintenance mode,
+       account contacts and revocation, order cancellation, authorization deactivation,
+       maintenance mode,
        audit log export
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
@@ -1668,11 +1669,10 @@ Code Signing
 ACME Accounts
 -------------
 
-Inspect ACME accounts registered against the server. These endpoints are read-only;
-ACME clients create and deactivate accounts through the RFC 8555 ``/new-account`` and
-account update flows (:doc:`api-reference`). Both endpoints are available to ``admin``
-and ``auditor`` roles; the ``auditor`` view omits the full JWK and exposes only the
-JWK thumbprint.
+Inspect the ACME accounts of the server, correct their contacts and revoke them. ACME clients create
+and deactivate accounts through the RFC 8555 ``/new-account`` and account update flows
+(:doc:`api-reference`). An ``auditor`` can read accounts but not change them, and sees the JWK
+thumbprint instead of the full JWK.
 
 **GET** ``/api/accounts``
 
@@ -1791,6 +1791,31 @@ registered via External Account Binding.
 * **401** — missing or invalid bearer token.
 * **403** — caller lacks the ``admin`` or ``auditor`` role.
 * **404** — no ACME account with that ID.
+
+**PUT** ``/api/accounts/{account_id}/contacts``
+
+Replace the contacts of an account, for example when the expiration warnings go to someone who has
+left. The list replaces all the former contacts. *admin*
+
+.. code-block:: json
+
+   {
+     "contacts": ["mailto:web-team@example.com"],
+     "description": "INC-1234: new owner"
+   }
+
+The rules are those of ACME clients: ``mailto:`` addresses only, without duplicates, in one of the
+``email.allowed_domains`` if that is set. An empty list removes every contact, unless
+``email.require_contact`` is ``true``. ``account.allow_contact_update`` does not apply here, it only
+restricts the clients. A client that sends its own contacts later overwrites yours.
+
+The audit log keeps the former and the new addresses under ``replace_account_contacts``.
+
+**Response 200:** the account, as returned by ``GET /api/accounts/{account_id}``.
+
+**Error 400:** ``contacts`` is missing, or one of the addresses is refused.
+
+**Error 404:** account not found. **Error 409:** the account is revoked or deactivated.
 
 **POST** ``/api/accounts/{account_id}/revoke``
 

@@ -1574,7 +1574,8 @@ See :doc:`admin` for endpoint documentation.
    * - ``require_description``
      - boolean
      - ``false``
-     - Refuse EAB, identifier and account operations sent without a ``description``
+     - Refuse operations on EAB credentials, identifiers, accounts, orders and authorizations sent
+       without a ``description``
 
 crl
 ---

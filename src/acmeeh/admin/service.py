@@ -837,6 +837,35 @@ class AdminUserService:
         self._log_action(actor_id, "revoke_account", details=details, ip_address=ip_address)
         return revoked, eab_kid
 
+    def replace_account_contacts(
+        self,
+        account_id: UUID,
+        contacts: list[str],
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> None:
+        """Replace the contacts of an ACME account; the former ones go to the audit log."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._account_service is None or self._account_contacts is None:
+            raise AcmeProblem("about:blank", "Account management is not available", status=503)
+        if self._accounts is None or self._accounts.find_by_id(account_id) is None:
+            raise AcmeProblem("about:blank", "ACME account not found", status=404)
+
+        previous = [c.contact_uri for c in self._account_contacts.find_by_account(account_id)]
+        stored = self._account_service.replace_contacts_by_admin(account_id, contacts)
+        self._log_action(
+            actor_id,
+            "replace_account_contacts",
+            details={
+                "account_id": str(account_id),
+                "previous_contacts": previous,
+                "contacts": [c.contact_uri for c in stored],
+            },
+            ip_address=ip_address,
+        )
+
     # -- Audit log search --
 
     def search_audit_log(

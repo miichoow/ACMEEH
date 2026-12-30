@@ -557,6 +557,24 @@ class AccountService:
                 status=403,
             )
 
+        return self._replace_contacts(account_id, contacts)
+
+    def replace_contacts_by_admin(
+        self, account_id: UUID, contacts: list[str]
+    ) -> list[AccountContact]:
+        """Replace all contacts of a valid account, even if clients may not do it themselves.
+
+        ``account.allow_contact_update`` only restricts the clients.
+        """
+        if self.find_by_id(account_id).status != AccountStatus.VALID:
+            raise AcmeProblem(
+                "urn:acmeeh:admin:error:conflict", "The account is not valid", status=409
+            )
+        if self._email.require_contact and not contacts:
+            raise AcmeProblem(INVALID_CONTACT, "At least one contact email is required")
+        return self._replace_contacts(account_id, contacts)
+
+    def _replace_contacts(self, account_id: UUID, contacts: list[str]) -> list[AccountContact]:
         entities = self._validate_and_build_contacts(contacts, account_id)
         result = self._contacts.replace_for_account(account_id, entities)
         log.info(

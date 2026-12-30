@@ -1548,6 +1548,26 @@ def get_account(account_id: UUID) -> ResponseReturnValue:
     )
 
 
+@admin_bp.route("/accounts/<uuid:account_id>/contacts", methods=["PUT"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def replace_account_contacts(account_id: UUID) -> ResponseReturnValue:
+    """Replace every contact of an ACME account."""
+    contacts = (_json_body() or {}).get("contacts")
+    if not isinstance(contacts, list):
+        raise AcmeProblem(
+            "about:blank", "'contacts' must be a list of mailto: addresses", status=400
+        )
+    _get_admin_service().replace_account_contacts(
+        account_id,
+        contacts,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return get_account(account_id)
+
+
 @admin_bp.route("/accounts/<uuid:account_id>/revoke", methods=["POST"])
 @require_admin_auth
 @require_role("admin")
