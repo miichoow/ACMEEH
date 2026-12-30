@@ -47,7 +47,7 @@ from acmeeh.app.errors import AcmeProblem
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
 from acmeeh.ca.probe import sign_probe_certificate
 from acmeeh.core.jws import contains_invalid_text
-from acmeeh.core.types import AdminRole, OrderStatus, RevocationReason
+from acmeeh.core.types import AdminRole, AuthorizationStatus, OrderStatus, RevocationReason
 from acmeeh.logging import security_events
 from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
 from acmeeh.services.order import _normalize_idn
@@ -1654,6 +1654,34 @@ def cancel_order(order_id: UUID) -> ResponseReturnValue:
 # -------------------------------------------------------------------
 # ACME authorizations
 # -------------------------------------------------------------------
+
+
+@admin_bp.route("/accounts/<uuid:account_id>/authorizations", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def list_account_authorizations(account_id: UUID) -> ResponseReturnValue:
+    """List the authorizations of an ACME account, newest first."""
+    status = None
+    status_val = request.args.get("status")
+    if status_val is not None:
+        try:
+            status = AuthorizationStatus(status_val)
+        except ValueError:
+            valid = ", ".join(s.value for s in AuthorizationStatus)
+            raise AcmeProblem(
+                "about:blank",
+                f"Invalid status '{status_val}'. Must be one of: {valid}",
+                status=400,
+            ) from None
+
+    limit, offset = _validate_pagination_params(get_container().settings.admin_api)
+    found = _get_admin_service().list_account_authorizations(account_id, status, limit + 1, offset)
+    response = jsonify([serialize_authorization(a) for a in found[:limit]])
+    if len(found) > limit:
+        response.headers["Link"] = build_offset_link_header(
+            _listing_url(), request.args, offset, limit
+        )
+    return response
 
 
 @admin_bp.route("/authorizations/<uuid:authz_id>/deactivate", methods=["POST"])

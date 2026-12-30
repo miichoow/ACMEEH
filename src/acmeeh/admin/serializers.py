@@ -188,15 +188,20 @@ def serialize_order(order: Order) -> dict[str, Any]:
     }
 
 
-def serialize_authorization(authz: Authorization, challenges: list[Challenge]) -> dict[str, Any]:
-    """Serialize an authorization with its challenges (the tokens are left out)."""
-    return {
+def serialize_authorization(
+    authz: Authorization, challenges: list[Challenge] | None = None
+) -> dict[str, Any]:
+    """Serialize an authorization, with its challenges if given (the tokens are left out)."""
+    result: dict[str, Any] = {
         "id": str(authz.id),
         "identifier": {"type": authz.identifier_type.value, "value": authz.identifier_value},
         "status": authz.status.value,
         "wildcard": authz.wildcard,
         "expires": authz.expires.isoformat() if authz.expires else None,
-        "challenges": [
+        "created_at": authz.created_at.isoformat(),
+    }
+    if challenges is not None:
+        result["challenges"] = [
             {
                 "id": str(c.id),
                 "type": c.type.value,
@@ -208,8 +213,8 @@ def serialize_authorization(authz: Authorization, challenges: list[Challenge]) -
                 "updated_at": c.updated_at.isoformat(),
             }
             for c in challenges
-        ],
-    }
+        ]
+    return result
 
 
 def serialize_certificate(cert) -> dict:

@@ -6,8 +6,10 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from tests.pg.helpers import insert_account, insert_certificate, now
+from tests.pg.helpers import insert_account, insert_authorization, insert_certificate, now
 
+from acmeeh.core.types import AuthorizationStatus
+from acmeeh.repositories.authorization import AuthorizationRepository
 from acmeeh.repositories.certificate import CertificateRepository
 from acmeeh.repositories.notification import NotificationRepository
 
@@ -43,3 +45,22 @@ def test_notifications_created_at_the_same_time(pg, status):
     repo = NotificationRepository(pg)
     found = _pages(lambda n, o: repo.find_all_paginated(status, n, o), 7)
     assert found == sorted(ids, reverse=True)
+
+
+def test_authorizations_of_an_account(pg):
+    account = insert_account(pg)
+    insert_authorization(pg, insert_account(pg), "other.example")
+    ids = [insert_authorization(pg, account, f"{n}.example") for n in range(4)]
+    ids.append(insert_authorization(pg, account, "p.example", status="pending"))
+    pg.execute("UPDATE authorizations SET created_at = %s", (now(),))
+    repo = AuthorizationRepository(pg)
+
+    def pages(status, total):
+        return _pages(
+            lambda n, o: repo.find_by_account_paginated(account, status, n, o),
+            total,
+        )
+
+    assert pages(None, 5) == sorted(ids, reverse=True)
+    assert pages(AuthorizationStatus.VALID, 5) == sorted(ids[:4], reverse=True)
+    assert pages(AuthorizationStatus.PENDING, 5) == ids[4:]

@@ -188,7 +188,7 @@ The Admin API uses role-based access control. Each endpoint requires one or more
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
        list and view CSR profiles, list and view ACME accounts (with redacted JWK),
-       list and view ACME orders, view statistics and the CRL status, view current user profile
+       list and view ACME orders, list ACME authorizations, view statistics and the CRL status, view current user profile
 
 
 Pagination
@@ -1900,6 +1900,7 @@ tried again. *admin, auditor*
          "status": "invalid",
          "wildcard": false,
          "expires": "2027-01-04T09:00:00+00:00",
+         "created_at": "2026-12-28T09:00:00+00:00",
          "challenges": [
            {
              "id": "550e8400-e29b-41d4-a716-446655440110",
@@ -1946,6 +1947,51 @@ ACME Authorizations
 
 An authorization records that an account has proved control of a domain or an IP address. While it is
 ``valid`` and not expired, new orders of the same account reuse it without another challenge.
+
+**GET** ``/api/accounts/{account_id}/authorizations``
+
+List the authorizations of an account, newest first. *admin, auditor*
+
+**Query parameters:**
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``status``
+     - string
+     - ``pending``, ``valid``, ``invalid``, ``deactivated``, ``expired`` or ``revoked``
+   * - ``limit``
+     - integer
+     - Maximum results to return (default: 50)
+   * - ``offset``
+     - integer
+     - Offset for pagination
+
+**Response 200:**
+
+.. code-block:: json
+
+   [
+     {
+       "id": "440e8400-e29b-41d4-a716-446655440100",
+       "identifier": {"type": "dns", "value": "www.example.com"},
+       "status": "valid",
+       "wildcard": false,
+       "expires": "2027-01-28T09:00:00+00:00",
+       "created_at": "2026-12-29T09:00:00+00:00"
+     }
+   ]
+
+A ``Link`` header points to the next page when there is one. Check ``expires`` as well as
+``status``: an authorization can still read ``valid`` for a while after it has expired, but it is no
+longer reused. For the challenges, look at the order.
+
+**Error 400:** ``status``, ``limit`` or ``offset`` is invalid.
+
+**Error 404:** no ACME account with that ID.
 
 **POST** ``/api/authorizations/{authorization_id}/deactivate``
 

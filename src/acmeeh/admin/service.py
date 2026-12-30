@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         EabCredentialRepository,
     )
     from acmeeh.config.settings import AdminApiSettings
+    from acmeeh.core.types import AuthorizationStatus
     from acmeeh.models.account import Account, AccountContact
     from acmeeh.models.authorization import Authorization
     from acmeeh.models.certificate import Certificate
@@ -696,6 +697,22 @@ class AdminUserService:
         return cancelled
 
     # -- ACME authorizations --
+
+    def list_account_authorizations(
+        self,
+        account_id: UUID,
+        status: AuthorizationStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Authorization]:
+        """List the authorizations of an ACME account, newest first."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._accounts is None or self._authorizations is None:
+            raise AcmeProblem("about:blank", "Authorization lookup is not available", status=503)
+        if self._accounts.find_by_id(account_id) is None:
+            raise AcmeProblem("about:blank", "ACME account not found", status=404)
+        return self._authorizations.find_by_account_paginated(account_id, status, limit, offset)
 
     def deactivate_authorization(
         self,

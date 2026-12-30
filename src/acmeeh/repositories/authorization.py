@@ -80,6 +80,27 @@ class AuthorizationRepository(BaseRepository[Authorization]):
         )
         return self._row_to_entity(row) if row else None
 
+    def find_by_account_paginated(
+        self,
+        account_id: UUID,
+        status: AuthorizationStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Authorization]:
+        """Return a page of the authorizations of an account, newest first."""
+        condition = "account_id = %s"
+        params: list[UUID | str] = [account_id]
+        if status is not None:
+            condition += " AND status = %s"
+            params.append(status.value)
+        rows = Database.get_instance().fetch_all(
+            f"SELECT * FROM authorizations WHERE {condition} "
+            "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            (*params, limit, offset),
+            as_dict=True,
+        )
+        return [self._row_to_entity(r) for r in rows]
+
     def find_by_order(self, order_id: UUID) -> list[Authorization]:
         """Return authorizations linked to an order via the join table."""
         db = Database.get_instance()
