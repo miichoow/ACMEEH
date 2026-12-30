@@ -180,6 +180,18 @@ class NotificationService:
                 self._deliver(notifications, subject, body)
             except Exception:
                 log.exception("Notification delivery failed")
+            finally:
+                self._queue.task_done()
+
+    def wait_until_delivered(self, timeout: float) -> bool:
+        """Wait for the background sender; ``False`` if it is not done after *timeout* seconds.
+
+        For a process about to exit: nothing sends the ``pending`` messages it leaves behind.
+        """
+        with self._queue.all_tasks_done:
+            return self._queue.all_tasks_done.wait_for(
+                lambda: not self._queue.unfinished_tasks, timeout
+            )
 
     def _deliver(
         self,

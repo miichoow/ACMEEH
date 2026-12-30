@@ -8,6 +8,8 @@ from typing import NoReturn
 
 log = logging.getLogger(__name__)
 
+_DELIVERY_SECONDS = 60
+
 
 def run_admin(config, args) -> None:
     """Handle admin subcommands."""
@@ -56,9 +58,8 @@ def _create_user(config, args) -> None:
             admin_role,
         )
 
-    # The only time the password is available. Logs go to stderr, so stdout holds nothing else.
-    print(f"Username: {user.username}")
-    print(f"Password: {password}")
+    _show_password(user, password)
+    _finish_notifications(container)
 
 
 def _reset_password(config, args) -> None:
@@ -85,9 +86,20 @@ def _reset_password(config, args) -> None:
 
     if not user.enabled:
         print("Warning: this user is disabled and cannot log in.", file=sys.stderr)
+    _show_password(user, password)
+    _finish_notifications(container)
+
+
+def _show_password(user, password: str) -> None:
     # The only time the password is available. Logs go to stderr, so stdout holds nothing else.
     print(f"Username: {user.username}")
-    print(f"Password: {password}")
+    print(f"Password: {password}", flush=True)
+
+
+def _finish_notifications(container) -> None:
+    """Let the e-mail to the user leave before the process ends."""
+    if not container.notification_service.wait_until_delivered(_DELIVERY_SECONDS):
+        print("Warning: the e-mail to the user was not sent in time.", file=sys.stderr)
 
 
 def _fail(message: str) -> NoReturn:

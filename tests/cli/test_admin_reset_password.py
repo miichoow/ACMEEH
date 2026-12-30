@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -10,6 +11,8 @@ import pytest
 
 from acmeeh.cli.commands.admin import run_admin
 from acmeeh.cli.main import _build_parser
+from acmeeh.core.types import NotificationType
+from acmeeh.services.notification import NotificationService
 
 
 @pytest.fixture()
@@ -21,10 +24,11 @@ def container():
     return container
 
 
-def _run(container, username="admin", *, api_enabled=True):
-    args = _build_parser().parse_args(
-        ["-c", "config.yaml", "admin", "reset-password", "--username", username]
-    )
+def _run(container, username="admin", *, api_enabled=True, command="reset-password"):
+    argv = ["-c", "config.yaml", "admin", command, "--username", username]
+    if command == "create-user":
+        argv += ["--email", "a@example.com"]
+    args = _build_parser().parse_args(argv)
     config = MagicMock()
     config.settings.admin_api.enabled = api_enabled
     with (
@@ -79,3 +83,45 @@ def test_the_username_is_required():
     with pytest.raises(SystemExit) as exc:
         _build_parser().parse_args(["-c", "config.yaml", "admin", "reset-password"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("command", ["create-user", "reset-password"])
+def test_the_email_is_sent_before_the_process_ends(container, capsys, command):
+    """The sender is a daemon thread and nothing resumes what it leaves."""
+    sent = []
+
+    def send(*args, **kwargs):
+        time.sleep(0.3)
+        sent.append(args[1])
+
+    service = NotificationService(
+        MagicMock(),
+        MagicMock(),
+        MagicMock(enabled=True),
+        MagicMock(enabled=True, disabled_types=()),
+        MagicMock(render=MagicMock(return_value=("s", "b"))),
+        "https://acme.example.com",
+    )
+    service._send_email = send
+    container.notification_service = service
+    user = container.admin_user_repo.find_by_username("admin")
+
+    def act(*args):
+        service.notify(
+            NotificationType.ADMIN_USER_CREATED, None, {}, explicit_recipients=["a@example.com"]
+        )
+        return user, "new-password"
+
+    container.admin_service.create_user.side_effect = act
+    container.admin_service.reset_password.side_effect = act
+    _run(container, command=command)
+    assert len(sent) == 1
+    assert capsys.readouterr().err == ""
+
+
+def test_a_mail_server_that_does_not_answer(container, capsys):
+    container.notification_service.wait_until_delivered.return_value = False
+    _run(container)
+    captured = capsys.readouterr()
+    assert "new-password" in captured.out
+    assert "not sent in time" in captured.err
