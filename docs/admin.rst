@@ -2284,6 +2284,32 @@ cannot find those.
 
 **Error 400:** a filter, ``limit`` or ``offset`` is invalid.
 
+**GET** ``/api/certificates/export``
+
+Download every matching certificate in one response, for an inventory or a CMDB.
+*admin, auditor*
+
+It takes the filters of ``GET /api/certificates`` but not ``limit`` and ``offset``, and ``format``:
+
+``ndjson`` (default)
+   One JSON object per line, with the fields of ``GET /api/certificates``.
+
+``csv``
+   The same fields, after a header line. The names of ``san_values`` are separated by spaces.
+
+.. code-block:: bash
+
+   curl -fOJ -H "Authorization: Bearer $TOKEN" \
+     "https://acme.example.com/api/certificates/export?format=csv&status=active"
+
+The newest certificates come first and the PEM chains are left out. The number of certificates is not
+limited. The server sends them as it reads them, so if the database fails halfway the transfer stops
+before its end: check that your client reports it (``curl`` exits with code 18). With ``sync`` workers
+an export that lasts longer than ``server.timeout`` is cut in the same way; use ``gthread`` workers
+or narrower filters.
+
+The audit log records the export under ``export_certificates``.
+
 **GET** ``/api/certificates/{serial}``
 
 Get a specific certificate by serial number. *admin, auditor*

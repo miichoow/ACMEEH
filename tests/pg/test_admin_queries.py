@@ -171,3 +171,22 @@ def test_request_renewal(pg):
     assert repo.request_renewal({**filters, "serial_numbers": ["unknown"]}) == 0
     assert all(repo.find_by_id(c).renewal_requested_at is not None for c in wanted)
     assert all(repo.find_by_id(c).renewal_requested_at is None for c in others)
+
+
+def test_certificate_pages_cover_everything_once(pg):
+    account = insert_account(pg)
+    same_date = now()
+    dates = [same_date] * 3 + [same_date - timedelta(hours=h) for h in range(1, 3)]
+    expected = {
+        insert_certificate(pg, account, not_after=now() + timedelta(days=9), created_at=d)
+        for d in dates
+    }
+    insert_certificate(pg, insert_account(pg), not_after=now())
+    repo = CertificateRepository(pg)
+    pages = list(repo.iter_pages({"account_id": account}, page_size=2))
+    assert [len(p) for p in pages] == [2, 2, 1]
+    certs = [c for p in pages for c in p]
+    assert {c.id for c in certs} == expected
+    assert [c.created_at for c in certs] == dates
+    assert {c.pem_chain for c in certs} == {""}
+    assert [len(p) for p in repo.iter_pages({"account_id": account}, page_size=5)] == [5, 0]

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import itertools
 import logging
 import re
 import secrets
@@ -22,6 +24,8 @@ from acmeeh.admin.password import generate_password, hash_password, verify_passw
 from acmeeh.core.types import AdminRole, NotificationType
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from acmeeh.admin.repository import (
         AdminUserRepository,
         AllowedIdentifierRepository,
@@ -98,6 +102,27 @@ def _generate_hmac_key() -> str:
 def storable_text(text: str) -> str:
     """Replace the NUL characters and unpaired surrogates, which PostgreSQL refuses."""
     return "".join("\ufffd" if ch == "\x00" or "\ud800" <= ch <= "\udfff" else ch for ch in text)
+
+
+@contextlib.contextmanager
+def _renewal_column_required() -> Iterator[None]:
+    """Explain a query that fails because ``certificates.renewal_requested_at`` is missing.
+
+    That is the case after an upgrade with ``database.auto_setup`` off.
+    """
+    from psycopg.errors import UndefinedColumn  # noqa: PLC0415
+
+    from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+    try:
+        yield
+    except UndefinedColumn:
+        raise AcmeProblem(
+            "about:blank",
+            "The database schema is out of date: run 'acmeeh db migrate' "
+            "with database.auto_setup enabled",
+            status=503,
+        ) from None
 
 
 def _limit_for_display(max_accounts: int | None) -> int | str | None:
@@ -656,22 +681,26 @@ class AdminUserService:
 
     def request_renewal(self, filters: dict[str, Any]) -> int:
         """Ask for the renewal of the matching certificates; return their number."""
-        from psycopg.errors import UndefinedColumn  # noqa: PLC0415
-
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
 
         if self._cert_repo is None:
             raise AcmeProblem("about:blank", "Certificate search not available", status=503)
-        try:
+        with _renewal_column_required():
             return self._cert_repo.request_renewal(filters)
-        except UndefinedColumn:
-            # database.auto_setup is off: nothing else needs this column.
-            raise AcmeProblem(
-                "about:blank",
-                "The database schema is out of date: run 'acmeeh db migrate' "
-                "with database.auto_setup enabled",
-                status=503,
-            ) from None
+
+    def export_certificates(self, filters: dict[str, Any]) -> Iterator[list[Certificate]]:
+        """Return the matching certificates, without their PEM, page by page.
+
+        The first page is read before this method returns.
+        """
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Certificate search not available", status=503)
+        pages = self._cert_repo.iter_pages(filters)
+        with _renewal_column_required():
+            first = next(pages)
+        return itertools.chain([first], pages)
 
     # -- Statistics --
 

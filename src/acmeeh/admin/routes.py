@@ -21,6 +21,7 @@ from acmeeh.admin.auth import (
     require_admin_auth,
     require_role,
 )
+from acmeeh.admin.certificate_export import certificates_as_csv, certificates_as_ndjson
 from acmeeh.admin.description import with_description
 from acmeeh.admin.pagination import (
     build_link_header,
@@ -1838,13 +1839,8 @@ def deactivate_authorization(authz_id: UUID) -> ResponseReturnValue:
 # -------------------------------------------------------------------
 
 
-@admin_bp.route("/certificates", methods=["GET"])
-@require_admin_auth
-@require_role("admin", "auditor")
-def search_certificates() -> ResponseReturnValue:
-    """Search certificates with filters and pagination."""
-    container = get_container()
-    page_settings = container.settings.admin_api
+def _certificate_filters() -> dict[str, Any]:
+    """Return the certificate filters of the query string, as the repository takes them."""
     filters: dict[str, Any] = {}
     for key in (
         "account_id",
@@ -1884,7 +1880,17 @@ def search_certificates() -> ResponseReturnValue:
             # Hand PostgreSQL the parsed value: Python accepts ISO forms (week dates...) it does not
             parsed = _parse_iso_datetime(val, key)
             filters[key] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
+    return filters
 
+
+@admin_bp.route("/certificates", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def search_certificates() -> ResponseReturnValue:
+    """Search certificates with filters and pagination."""
+    container = get_container()
+    page_settings = container.settings.admin_api
+    filters = _certificate_filters()
     limit, offset = _validate_pagination_params(page_settings)
 
     certs = _get_admin_service().search_certificates(
@@ -1903,6 +1909,36 @@ def search_certificates() -> ResponseReturnValue:
         response.headers["Link"] = build_offset_link_header(
             _listing_url(), request.args, offset, limit
         )
+    return response
+
+
+@admin_bp.route("/certificates/export", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def export_certificates() -> ResponseReturnValue:
+    """Stream every matching certificate as NDJSON or CSV."""
+    filters = _certificate_filters()
+    export_format = request.args.get("format", "ndjson")
+    if export_format not in ("ndjson", "csv"):
+        raise AcmeProblem("about:blank", "'format' must be ndjson or csv", status=400)
+    # The first page is read now, so that a failure still gets an error response.
+    pages = _get_admin_service().export_certificates(filters)
+    _get_admin_service()._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "export_certificates",
+        details={
+            "filters": {
+                k: v.isoformat() if isinstance(v, _datetime) else v for k, v in filters.items()
+            },
+            "format": export_format,
+        },
+        ip_address=request.remote_addr,
+    )
+    if export_format == "csv":
+        response = Response(certificates_as_csv(pages), mimetype="text/csv")
+    else:
+        response = Response(certificates_as_ndjson(pages), mimetype="application/x-ndjson")
+    response.headers["Content-Disposition"] = f'attachment; filename="certificates.{export_format}"'
     return response
 
 

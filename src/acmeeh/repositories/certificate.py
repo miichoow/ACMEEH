@@ -11,6 +11,7 @@ from acmeeh.core.types import RevocationReason
 from acmeeh.models.certificate import Certificate
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from datetime import datetime
     from uuid import UUID
 
@@ -313,3 +314,29 @@ class CertificateRepository(BaseRepository[Certificate]):
             f"WHERE {where} RETURNING 1) SELECT count(*) FROM requested",
             tuple(params),
         )
+
+    def iter_pages(
+        self, filters: dict[str, Any], page_size: int = 1000
+    ) -> Iterator[list[Certificate]]:
+        """Yield every matching certificate, newest first, with an empty ``pem_chain``.
+
+        No connection is held between two pages, however slow the reader is.  There is
+        always at least one page, which may be empty.
+        """
+        where, params = self._search_conditions(filters)
+        after: tuple[Any, ...] = ()
+        while True:
+            cursor = " AND (created_at, id) < (%s, %s)" if after else ""
+            rows = Database.get_instance().fetch_all(
+                "SELECT id, account_id, order_id, serial_number, fingerprint, '' AS pem_chain, "
+                "not_before_cert, not_after_cert, revoked_at, revocation_reason, "
+                "public_key_fingerprint, san_values, renewal_requested_at, created_at, updated_at "
+                f"FROM certificates WHERE {where}{cursor} "
+                "ORDER BY created_at DESC, id DESC LIMIT %s",
+                (*params, *after, page_size),
+                as_dict=True,
+            )
+            yield [self._row_to_entity(r) for r in rows]
+            if len(rows) < page_size:
+                return
+            after = (rows[-1]["created_at"], rows[-1]["id"])

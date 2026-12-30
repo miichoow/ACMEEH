@@ -804,3 +804,13 @@ $$;
 INSERT INTO schema_migrations (version)
 VALUES ('014_renewal_requested_at')
 ON CONFLICT (version) DO NOTHING;
+
+-- =========================================================================
+-- Order of the certificate listing and export
+-- =========================================================================
+CREATE INDEX IF NOT EXISTS idx_certificates_created_at_id
+    ON certificates (created_at, id);
+
+INSERT INTO schema_migrations (version)
+VALUES ('015_certificates_created_at_index')
+ON CONFLICT (version) DO NOTHING;
