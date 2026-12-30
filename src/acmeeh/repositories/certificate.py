@@ -222,8 +222,13 @@ class CertificateRepository(BaseRepository[Certificate]):
         return dict(row)
 
     @staticmethod
-    def _search_conditions(filters: dict[str, Any]) -> tuple[str, list[Any]]:  # noqa: C901, PLR0912
-        """Return the WHERE clause of a search and its parameters."""
+    def _search_conditions(  # noqa: C901, PLR0912
+        filters: dict[str, Any], as_of: datetime | None = None
+    ) -> tuple[str, list[Any]]:
+        """Return the WHERE clause of a search and its parameters.
+
+        With *as_of*, the active certificates are those that were active at that time.
+        """
         conditions = []
         params: list[Any] = []
 
@@ -249,6 +254,11 @@ class CertificateRepository(BaseRepository[Certificate]):
             status = filters["status"]
             if status == "revoked":
                 conditions.append("revoked_at IS NOT NULL")
+            elif status in ("active", "valid") and as_of is not None:
+                conditions.append(
+                    "(revoked_at IS NULL OR revoked_at >= %s) AND not_after_cert > %s"
+                )
+                params.extend([as_of, as_of])
             elif status in ("active", "valid"):
                 conditions.append("revoked_at IS NULL AND not_after_cert > now()")
             elif status == "expired":
@@ -306,6 +316,16 @@ class CertificateRepository(BaseRepository[Certificate]):
             f"SELECT count(*) FROM certificates WHERE {where}", tuple(params)
         )
 
+    def count_as_of_now(self, filters: dict[str, Any]) -> tuple[int, datetime]:
+        """Count the matching certificates; also return the time, for :meth:`iter_pages`."""
+        row = Database.get_instance().fetch_one("SELECT now() AS as_of", as_dict=True)
+        assert row is not None  # noqa: S101 - there is always a row
+        where, params = self._search_conditions(filters, row["as_of"])
+        count = Database.get_instance().fetch_value(
+            f"SELECT count(*) FROM certificates WHERE {where}", tuple(params)
+        )
+        return count, row["as_of"]
+
     def request_renewal(self, filters: dict[str, Any]) -> int:
         """Record that the matching certificates have to be renewed now; return their number."""
         where, params = self._search_conditions(filters)
@@ -316,14 +336,15 @@ class CertificateRepository(BaseRepository[Certificate]):
         )
 
     def iter_pages(
-        self, filters: dict[str, Any], page_size: int = 1000
+        self, filters: dict[str, Any], page_size: int = 1000, as_of: datetime | None = None
     ) -> Iterator[list[Certificate]]:
         """Yield every matching certificate, newest first, with an empty ``pem_chain``.
 
         No connection is held between two pages, however slow the reader is.  There is
-        always at least one page, which may be empty.
+        always at least one page, which may be empty.  With *as_of*, the certificates
+        that are revoked or expire in the meantime are still among the active ones.
         """
-        where, params = self._search_conditions(filters)
+        where, params = self._search_conditions(filters, as_of)
         after: tuple[Any, ...] = ()
         while True:
             cursor = " AND (created_at, id) < (%s, %s)" if after else ""

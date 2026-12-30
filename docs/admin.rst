@@ -2307,8 +2307,8 @@ limited. The server sends them as it reads them, so if the database fails halfwa
 before its end. ``curl`` then exits with code 18, except behind a proxy that speaks HTTP/1.0 to ACMEEH,
 which nginx does unless ``proxy_http_version`` is ``1.1``: that proxy passes the cut file on as if it were
 complete. Compare what you received with the ``X-Total-Count`` header, the number of matching
-certificates when the export began. A small difference can also come from certificates that were revoked
-or expired in the meantime.
+certificates when the export began. With ``status=active``, a certificate that is revoked or expires
+during the export is still in it.
 
 With ``sync`` workers an export that lasts longer than ``server.timeout`` is cut in the same way; use
 ``gthread`` workers or narrower filters.

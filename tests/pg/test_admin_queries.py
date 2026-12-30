@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from tests.pg.helpers import insert_account, insert_certificate, insert_order, n
 
 from acmeeh.admin.models import AdminUser, AuditLogEntry, EabCredential
 from acmeeh.admin.repository import AdminUserRepository, EabCredentialRepository
+from acmeeh.admin.service import AdminUserService
 from acmeeh.core.types import AdminRole
 from acmeeh.repositories.account import AccountRepository
 from acmeeh.repositories.certificate import CertificateRepository
@@ -190,6 +192,36 @@ def test_certificate_pages_cover_everything_once(pg):
     assert [c.created_at for c in certs] == dates
     assert {c.pem_chain for c in certs} == {""}
     assert [len(p) for p in repo.iter_pages({"account_id": account}, page_size=5)] == [5, 0]
+
+
+def test_an_export_keeps_the_certificates_that_stop_matching_after_the_count(pg, monkeypatch):
+    """Otherwise the client takes the export for one that was cut."""
+    account = insert_account(pg)
+    soon = now() + timedelta(seconds=1)
+    revoked = insert_certificate(pg, account, not_after=now() + timedelta(days=9))
+    expiring = insert_certificate(pg, account, not_after=soon)
+    already = insert_certificate(pg, account, not_after=now() + timedelta(days=9), revoked_at=now())
+    insert_certificate(pg, account, not_after=now() - timedelta(days=1))
+    insert_certificate(pg, account, not_after=now() + timedelta(days=9))  # the first page
+    in_pages = CertificateRepository.iter_pages
+    monkeypatch.setattr(
+        CertificateRepository,
+        "iter_pages",
+        lambda self, filters, **kwargs: in_pages(self, filters, page_size=1, **kwargs),
+    )
+    service = AdminUserService(None, None, None, cert_repo=CertificateRepository(pg))
+    filters = {"account_id": account, "status": "active"}
+
+    count, pages = service.export_certificates(filters)
+    pg.execute("UPDATE certificates SET revoked_at = now() WHERE id = %s", (revoked,))
+    while now() <= soon:
+        time.sleep(0.05)
+    exported = {c.id for page in pages for c in page}
+
+    assert count == len(exported) == 3
+    assert {revoked, expiring} <= exported
+    assert already not in exported
+    assert CertificateRepository(pg).count_matching(filters) == 1
 
 
 def test_counts_per_day_use_utc(pg):

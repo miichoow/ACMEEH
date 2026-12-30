@@ -720,8 +720,8 @@ class AdminUserService:
 
         if self._cert_repo is None:
             raise AcmeProblem("about:blank", "Certificate search not available", status=503)
-        count = self._cert_repo.count_matching(filters)
-        pages = self._cert_repo.iter_pages(filters)
+        count, as_of = self._cert_repo.count_as_of_now(filters)
+        pages = self._cert_repo.iter_pages(filters, as_of=as_of)
         with _renewal_column_required():
             first = next(pages)
         return count, itertools.chain([first], pages)

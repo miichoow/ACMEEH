@@ -39,8 +39,8 @@ def _pages(api):
         [_cert("01", san_values=["a.example", "*.b.example"])],
         [_cert("02", revoked_at=DAY, revocation_reason=RevocationReason.SUPERSEDED)],
     ]
-    api.certificates.iter_pages.side_effect = lambda filters: iter(pages)
-    api.certificates.count_matching.return_value = 2
+    api.certificates.iter_pages.side_effect = lambda filters, as_of: iter(pages)
+    api.certificates.count_as_of_now.return_value = (2, DAY)
 
 
 @pytest.mark.parametrize("role", ["admin", "auditor"])
@@ -56,7 +56,8 @@ def test_ndjson(api, role):
             "status": "active",
             "domain": "a.example",
             "issued_after": datetime(2026, 1, 1, tzinfo=UTC),
-        }
+        },
+        as_of=DAY,
     )
     (entry,) = api.audit_entries()
     assert entry.action == "export_certificates"
@@ -78,7 +79,7 @@ def test_csv_has_the_fields_of_the_json(api):
 
 
 def test_csv_without_certificates_is_a_header(api):
-    api.certificates.iter_pages.side_effect = lambda filters: iter([[]])
+    api.certificates.iter_pages.side_effect = lambda filters, as_of: iter([[]])
     assert api.get(f"{URL}?format=csv").text.startswith("serial_number,")
     assert api.get(URL).text == ""
 
@@ -88,7 +89,7 @@ def test_the_number_of_certificates_is_announced(api, export_format):
     """A proxy that speaks HTTP/1.0 to the server hides that a transfer was cut."""
     resp = api.get(f"{URL}?format={export_format}&domain=a.example")
     assert resp.headers["X-Total-Count"] == "2"
-    api.certificates.count_matching.assert_called_once_with({"domain": "a.example"})
+    api.certificates.count_as_of_now.assert_called_once_with({"domain": "a.example"})
 
 
 @pytest.mark.parametrize("query", ["format=xml", "status=unknown", "account_id=x"])
@@ -103,7 +104,7 @@ def _failing():
 
 
 def test_a_failure_of_the_first_page_is_an_error_response(api):
-    api.certificates.iter_pages.side_effect = lambda filters: _failing()
+    api.certificates.iter_pages.side_effect = lambda filters, as_of: _failing()
     resp = api.get(URL)
     assert resp.status_code == 503
     assert "acmeeh db migrate" in resp.get_json()["detail"]
