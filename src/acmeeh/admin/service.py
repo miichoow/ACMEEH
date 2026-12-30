@@ -234,7 +234,7 @@ class AdminUserService:
             ip_address=ip_address,
         )
 
-        self._send_password_email(NotificationType.ADMIN_USER_CREATED, user)
+        self._send_user_email(NotificationType.ADMIN_USER_CREATED, user)
 
         return user, plain_password
 
@@ -256,10 +256,11 @@ class AdminUserService:
         *,
         enabled: bool | None = None,
         role: AdminRole | None = None,
+        email: str | None = None,
         actor_id: UUID | None = None,
         ip_address: str | None = None,
     ) -> AdminUser:
-        """Update user attributes (enable/disable, role change)."""
+        """Update user attributes (enable/disable, role or e-mail change)."""
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
 
         user = self._users.find_by_id(user_id)
@@ -290,6 +291,11 @@ class AdminUserService:
         if role is not None and role != user.role:
             user = self._users.update_role(user_id, role)
             details["role"] = role.value
+        previous_email = user.email
+        if email is not None and email != previous_email:
+            user = self._users.update_email(user_id, email)
+            details["email"] = email
+            details["previous_email"] = previous_email
 
         if details:
             self._log_action(
@@ -298,6 +304,14 @@ class AdminUserService:
                 target_user_id=user_id,
                 details=details,
                 ip_address=ip_address,
+            )
+        if "email" in details:
+            # The former address too: its owner must learn of a change they did not ask for.
+            self._send_user_email(
+                NotificationType.ADMIN_EMAIL_CHANGED,
+                user,
+                recipients=[previous_email, user.email],
+                previous_email=previous_email,
             )
 
         return user
@@ -402,7 +416,7 @@ class AdminUserService:
             ip_address=ip_address,
         )
 
-        self._send_password_email(NotificationType.ADMIN_PASSWORD_RESET, updated_user)
+        self._send_user_email(NotificationType.ADMIN_PASSWORD_RESET, updated_user)
 
         return updated_user, plain_password
 
@@ -464,7 +478,7 @@ class AdminUserService:
             details={"email": email},
         )
 
-        self._send_password_email(NotificationType.ADMIN_USER_CREATED, user)
+        self._send_user_email(NotificationType.ADMIN_USER_CREATED, user)
 
         return plain_password
 
@@ -2427,14 +2441,17 @@ class AdminUserService:
         self._audit.create(entry)
         self._dispatch_audit(entry)
 
-    def _send_password_email(
+    def _send_user_email(
         self,
         notification_type: NotificationType,
         user: AdminUser,
+        *,
+        recipients: list[str] | None = None,
+        **context: str,
     ) -> None:
-        """Tell the user that an admin account was created / its password reset.
+        """Tell the user that their admin account was created or changed.
 
-        The password itself is never e-mailed (and therefore never stored in
+        A new password itself is never e-mailed (and therefore never stored in
         ``notifications.body``): the administrator who triggered the operation
         receives it in the API response and hands it over out of band.
         """
@@ -2448,8 +2465,9 @@ class AdminUserService:
                     "username": user.username,
                     "email": user.email,
                     "role": user.role.value,
+                    **context,
                 },
-                explicit_recipients=[user.email],
+                explicit_recipients=recipients or [user.email],
             )
         except Exception:  # noqa: BLE001
             log.exception(

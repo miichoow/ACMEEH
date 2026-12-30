@@ -96,6 +96,7 @@ class NotificationType(StrEnum):
     REGISTRATION_FAILED = "registration_failed"
     ADMIN_USER_CREATED = "admin_user_created"
     ADMIN_PASSWORD_RESET = "admin_password_reset"
+    ADMIN_EMAIL_CHANGED = "admin_email_changed"
     EXPIRATION_WARNING = "expiration_warning"
     ORDER_REJECTED = "order_rejected"
     CHALLENGE_FAILED = "challenge_failed"

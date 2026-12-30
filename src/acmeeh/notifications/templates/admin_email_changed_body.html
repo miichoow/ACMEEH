@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<body>
+<h2>ACMEEH Admin E-mail Address Changed</h2>
+<p>An administrator changed the e-mail address of your admin account.</p>
+<table>
+  <tr><td><strong>Username</strong></td><td>{{ username }}</td></tr>
+  <tr><td><strong>Former address</strong></td><td>{{ previous_email }}</td></tr>
+  <tr><td><strong>New address</strong></td><td>{{ email }}</td></tr>
+</table>
+<p>If you did not expect this change, contact another administrator.</p>
+<p><small>Issued by {{ server_url }} at {{ timestamp }}</small></p>
+</body>
+</html>

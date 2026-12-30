@@ -141,3 +141,15 @@ def test_certificate_search_by_key_eab_and_issue_date(pg):
     assert ids(issued_before=yesterday) == [old]
     assert ids(issued_after=yesterday) == [recent]
     assert ids(eab_kid=kid, public_key_fingerprint="k") == []
+
+
+def test_update_email(pg):
+    users = AdminUserRepository(pg)
+    user = users.create(
+        AdminUser(uuid4(), uuid4().hex, "old@example.com", "x", AdminRole.AUDITOR, enabled=True)
+    )
+    longest = "a" * 500 + "@example.com"
+    for email in ("new@example.com", longest):
+        assert users.update_email(user.id, email).email == email
+        assert users.find_by_id(user.id).email == email
+    assert users.update_email(uuid4(), "new@example.com") is None

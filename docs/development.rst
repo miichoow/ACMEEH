@@ -364,7 +364,7 @@ NotificationType
 - ``delivery_succeeded``, ``delivery_failed`` --- Certificate delivery events
 - ``revocation_succeeded``, ``revocation_failed`` --- Revocation events
 - ``registration_succeeded``, ``registration_failed`` --- Account registration events
-- ``admin_user_created``, ``admin_password_reset`` --- Admin user events
+- ``admin_user_created``, ``admin_password_reset``, ``admin_email_changed`` --- Admin user events
 - ``expiration_warning`` --- Certificate expiration warning
 - ``order_rejected`` --- Order rejected by policy
 - ``order_quota_exceeded`` --- Account exceeded order quota

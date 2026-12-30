@@ -375,6 +375,17 @@ Or update multiple fields at once:
      "role": "auditor"
    }
 
+``email`` changes the address that receives the messages about the account:
+
+.. code-block:: json
+
+   {
+     "email": "operator@example.com"
+   }
+
+When notifications are enabled, both the former and the new address get a message about it. The
+audit log keeps the two addresses. Existing tokens stay valid.
+
 **Response 200:**
 
 .. code-block:: json
@@ -389,6 +400,8 @@ Or update multiple fields at once:
      "updated_at": "2025-06-15T12:30:00Z",
      "last_login_at": null
    }
+
+**Error 400:** a field has an invalid value.
 
 **Error 404:** User not found.
 

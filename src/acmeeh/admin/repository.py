@@ -131,6 +131,16 @@ class AdminUserRepository(BaseRepository[AdminUser]):
         )
         return self._row_to_entity(row) if row else None
 
+    def update_email(self, user_id: UUID, email: str) -> AdminUser | None:
+        """Change a user's e-mail address."""
+        db = Database.get_instance()
+        row = db.fetch_one(
+            "UPDATE admin.users SET email = %s WHERE id = %s RETURNING *",
+            (email, user_id),
+            as_dict=True,
+        )
+        return self._row_to_entity(row) if row else None
+
     def update_last_login(self, user_id: UUID) -> None:
         """Touch last_login_at timestamp."""
         db = Database.get_instance()

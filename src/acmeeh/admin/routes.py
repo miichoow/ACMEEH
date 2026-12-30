@@ -491,7 +491,7 @@ def get_user(user_id: UUID) -> ResponseReturnValue:
 @require_admin_auth
 @require_role("admin")
 def update_user(user_id: UUID) -> ResponseReturnValue:
-    """Update an admin user (enable/disable, role change)."""
+    """Update an admin user (enable/disable, role or e-mail change)."""
     data = _json_body()
     if not data:
         msg = "about:blank"
@@ -514,6 +514,9 @@ def update_user(user_id: UUID) -> ResponseReturnValue:
                 f"Invalid role '{data['role']}'. Must be 'admin' or 'auditor'",
                 status=400,
             ) from None
+    if "email" in data:
+        kwargs["email"] = _require_str(data, "email", max_length=512)
+        _validate_email(kwargs["email"])
 
     container = get_container()
     user = _get_admin_service().update_user(

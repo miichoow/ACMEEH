@@ -237,7 +237,7 @@ class TestSearchAuditLog:
 
 
 # ---------------------------------------------------------------------------
-# _send_password_email
+# _send_user_email
 # ---------------------------------------------------------------------------
 
 
@@ -252,14 +252,14 @@ class TestSendPasswordEmail:
 
     def test_noop_when_no_notification_service(self, service, mock_user):
         # notification_service is None; should return without error
-        service._send_password_email(
+        service._send_user_email(
             notification_type=MagicMock(),
             user=mock_user,
         )
 
     def test_sends_notification_on_success(self, full_service, notification_service, mock_user):
         notif_type = MagicMock()
-        full_service._send_password_email(notif_type, mock_user)
+        full_service._send_user_email(notif_type, mock_user)
         notification_service.notify.assert_called_once_with(
             notif_type,
             account_id=None,
@@ -277,7 +277,7 @@ class TestSendPasswordEmail:
         notification_service.notify.side_effect = RuntimeError("SMTP down")
         with caplog.at_level(logging.ERROR):
             # Should NOT raise
-            full_service._send_password_email(notif_type, mock_user)
+            full_service._send_user_email(notif_type, mock_user)
         assert "Failed to send password_reset notification to jdoe@example.com" in caplog.text
 
     def test_exception_does_not_propagate(self, full_service, notification_service, mock_user):
@@ -285,7 +285,7 @@ class TestSendPasswordEmail:
         notif_type.value = "welcome"
         notification_service.notify.side_effect = Exception("unexpected")
         # Must not raise
-        full_service._send_password_email(notif_type, mock_user)
+        full_service._send_user_email(notif_type, mock_user)
 
 
 # ---------------------------------------------------------------------------

@@ -1340,6 +1340,7 @@ notifications
        ``revocation_succeeded``, ``revocation_failed``,
        ``registration_succeeded``, ``registration_failed``,
        ``admin_user_created``, ``admin_password_reset``,
+       ``admin_email_changed``,
        ``expiration_warning``, ``order_rejected``,
        ``challenge_failed``, ``csr_validation_failed``,
        ``order_stale_recovered``, ``account_deactivated``,
