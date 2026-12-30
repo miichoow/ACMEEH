@@ -368,8 +368,10 @@ Sending ``SIGHUP`` triggers a live configuration reload without restarting the p
      - Database settings
    * - ``notifications`` (all settings)
      - Server bind/port/workers
-   * - ``metrics.enabled``
+   * -
      - Challenge types
+   * -
+     - Metrics settings
 
 ``POST /api/system/reload`` in the :doc:`admin API <admin>` does the same in every process of every
 node. In both cases an invalid file is refused and the running configuration stays in place.
@@ -378,7 +380,7 @@ node. In both cases an invalid file is refused and the running configuration sta
 
    **Reload Limitations**
 
-   CA backend, database, server, and challenge type settings are **not** reloaded by ``SIGHUP``. Changes to these settings require a full process restart.
+   CA backend, database, server, challenge type, and metrics settings are **not** reloaded by ``SIGHUP``. Changes to these settings require a full process restart.
 
 Background Workers
 ------------------

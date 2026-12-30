@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -187,3 +189,15 @@ class TestConfigRecordsItsSource:
         config._source_path = ""
         with pytest.raises(RuntimeError, match="no source file"):
             config.reload_settings()
+
+
+def test_the_documentation_lists_the_sections_applied_live():
+    """It used to promise that ``metrics.enabled`` is reloaded."""
+    app, _ = _app(_data(metrics={"enabled": False}), _data(metrics={"enabled": True}))
+    assert reload_app_config(app) == ([], ["metrics"])
+
+    guide = Path(__file__).resolve().parents[2] / "docs" / "deployment.rst"
+    text = guide.read_text(encoding="utf-8")
+    table = text[text.index("* - Safely Reloaded") : text.index("``POST /api/system/reload``")]
+    reloaded = re.findall(r"^   \* - ``([^`]+)``", table, re.MULTILINE)
+    assert reloaded == ["logging.level", "security.rate_limits", "notifications"]
