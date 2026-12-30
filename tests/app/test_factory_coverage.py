@@ -315,6 +315,13 @@ class TestAdminBootstrap:
             _, container = self._create_admin_app(bootstrap_return=None)
         container.admin_service.bootstrap_admin.assert_called_once()
         mock_err.write.assert_not_called()
+        container.notification_service.wait_until_delivered.assert_not_called()
+
+    def test_the_email_to_the_initial_admin_is_sent_before_the_fork(self):
+        """The gunicorn master cannot record the outcome once it has forked."""
+        with patch("acmeeh.app.factory.sys"):
+            _, container = self._create_admin_app(bootstrap_return="S3cretP@ss!")
+        container.notification_service.wait_until_delivered.assert_called_once()
 
     def test_bootstrap_returns_password_writes_stderr(self):
         """When bootstrap_admin returns a password, it is printed to stderr."""

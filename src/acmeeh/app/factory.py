@@ -433,6 +433,9 @@ def create_app(  # noqa: C901, PLR0915
                     "\n",
                 )
                 sys.stderr.flush()
+                # gunicorn forks after this: the workers reset the connection pool, and the
+                # master could not record that the e-mail was sent.
+                container.notification_service.wait_until_delivered(30)
 
     # -- Config hot-reload (SIGHUP) -----------------------------------------
     shutdown_coordinator.register_reload_signal()
