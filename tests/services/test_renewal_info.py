@@ -430,14 +430,19 @@ class TestAkiMatches:
         assert _aki_matches(self._cert("not a certificate"), "AQEB.Qg") is False
 
 
-def test_a_requested_renewal_opens_the_window_at_once():
+@pytest.mark.parametrize(
+    ("remaining", "window"),
+    [(timedelta(days=89), timedelta(hours=1)), (timedelta(minutes=20), timedelta(minutes=10))],
+)
+def test_a_requested_renewal_opens_the_window_at_once(remaining, window):
+    """It closes before the certificate expires, even if that is soon."""
     now = datetime.now(UTC)
     requested = now - timedelta(minutes=5)
     cert = FakeCert(
         id=uuid4(),
         serial_number="ab",
         not_before_cert=now - timedelta(days=1),
-        not_after_cert=now + timedelta(days=89),
+        not_after_cert=requested + remaining,
         renewal_requested_at=requested,
     )
     repo = SimpleNamespace(find_by_serial=lambda serial: cert if serial == "ab" else None)
@@ -445,6 +450,6 @@ def test_a_requested_renewal_opens_the_window_at_once():
     cert_id = base64.urlsafe_b64encode(b"aki.ab").decode().rstrip("=")
     assert service.get_renewal_info(cert_id)["suggestedWindow"] == {
         "start": requested.isoformat(),
-        "end": (requested + timedelta(hours=1)).isoformat(),
+        "end": (requested + window).isoformat(),
     }
     assert service.should_renew(cert_id)

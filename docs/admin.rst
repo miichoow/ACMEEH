@@ -2516,7 +2516,7 @@ chain changes. The certificates stay valid. *admin*
 
 The request reaches the clients through :rfc:`9773` (ARI), so it needs ``ari.enabled``. From then on
 the suggested renewal window of these certificates starts at the time of the request and lasts one
-hour; a client that asks later sees a window in the past, which also means "renew now". Clients only
+hour, or half of the time left before they expire if that is shorter; a client that asks later sees a window in the past, which also means "renew now". Clients only
 notice at their next check, up to ``ari.retry_after_seconds`` later (6 hours by default), and some
 check only once a day. A client without ARI support never notices: contact its owner.
 

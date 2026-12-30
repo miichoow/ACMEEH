@@ -163,7 +163,8 @@ class RenewalInfoService:
         # An administrator asked for the renewal
         if cert.renewal_requested_at is not None:
             window_start_dt = cert.renewal_requested_at
-            window_end_dt = window_start_dt + timedelta(hours=1)
+            remaining = cert.not_after_cert - window_start_dt
+            window_end_dt = window_start_dt + min(timedelta(hours=1), remaining / 2)
 
         # A revoked certificate must be replaced right away
         if cert.revoked_at is not None:
