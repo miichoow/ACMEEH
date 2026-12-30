@@ -1957,9 +1957,21 @@ Search and list certificates with filtering and pagination.
    * - ``domain``
      - string
      - Filter by SAN domain value
+   * - ``eab_kid``
+     - string
+     - Certificates of the accounts created with this EAB credential
+   * - ``public_key_fingerprint``
+     - string
+     - Certificates issued for this public key (SHA-256 in hexadecimal, see below)
    * - ``expiring_before``
      - ISO 8601
      - Find certificates expiring before this date
+   * - ``issued_before``
+     - ISO 8601
+     - Certificates whose validity starts before this date (UTC when it has no offset)
+   * - ``issued_after``
+     - ISO 8601
+     - Certificates whose validity starts after this date (UTC when it has no offset)
    * - ``limit``
      - integer
      - Maximum results to return (default: 50)
@@ -1978,6 +1990,7 @@ Search and list certificates with filtering and pagination.
        "order_id": "220e8400-e29b-41d4-a716-446655440070",
        "serial_number": "01A2B3C4D5E6F7",
        "fingerprint": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+       "public_key_fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
        "not_before": "2025-06-15T10:00:00Z",
        "not_after": "2025-09-13T10:00:00Z",
        "revoked_at": null,
@@ -1991,6 +2004,7 @@ Search and list certificates with filtering and pagination.
        "order_id": "220e8400-e29b-41d4-a716-446655440071",
        "serial_number": "02B3C4D5E6F7A8",
        "fingerprint": "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3",
+       "public_key_fingerprint": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
        "not_before": "2025-05-01T08:00:00Z",
        "not_after": "2025-07-30T08:00:00Z",
        "revoked_at": "2025-06-10T16:30:00Z",
@@ -2006,6 +2020,22 @@ Search and list certificates with filtering and pagination.
 
    Link: <https://acme.example.com/api/certificates?limit=50&offset=50>; rel="next"
 
+**When a private key has leaked,** every certificate issued for that key has to go, including
+renewals that kept the key. Compute the fingerprint of the public key from the key itself or from
+any of its certificates:
+
+.. code-block:: bash
+
+   openssl pkey -in leaked.key -pubout -outform DER | openssl dgst -sha256
+   openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256
+
+Then search with ``public_key_fingerprint``, and pass the same value in the ``filter`` of
+``POST /api/certificates/bulk-revoke`` to revoke what you found. ``public_key_fingerprint`` is
+``null`` for certificates issued by versions of ACMEEH that did not record it yet, and the search
+cannot find those.
+
+**Error 400:** a filter, ``limit`` or ``offset`` is invalid.
+
 **GET** ``/api/certificates/{serial}``
 
 Get a specific certificate by serial number. *admin, auditor*
@@ -2020,6 +2050,7 @@ Get a specific certificate by serial number. *admin, auditor*
      "order_id": "220e8400-e29b-41d4-a716-446655440070",
      "serial_number": "01A2B3C4D5E6F7",
      "fingerprint": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+     "public_key_fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
      "not_before": "2025-06-15T10:00:00Z",
      "not_after": "2025-09-13T10:00:00Z",
      "revoked_at": null,
@@ -2060,6 +2091,7 @@ Look up a certificate by its SHA-256 fingerprint (hex-encoded).
      "order_id": "220e8400-e29b-41d4-a716-446655440070",
      "serial_number": "01A2B3C4D5E6F7",
      "fingerprint": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+     "public_key_fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
      "not_before": "2025-06-15T10:00:00Z",
      "not_after": "2025-09-13T10:00:00Z",
      "revoked_at": null,
@@ -2102,6 +2134,8 @@ to preview which certificates would be affected before committing.
    }
 
 All filter fields are optional and can be combined. At least one filter field must be provided.
+The filter also takes ``expiring_before`` and ``public_key_fingerprint``, with the same meaning as in
+``GET /api/certificates``. Only certificates that are neither revoked nor expired are considered.
 The ``reason`` field uses RFC 5280 revocation reason codes:
 
 .. list-table::

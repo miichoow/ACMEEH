@@ -116,3 +116,28 @@ def test_update_eab_label_is_stored_with_its_audit_entry(pg):
     repo.revoke(cred.id)
     assert repo.update_label(cred.id, "later", build) is None
     assert repo.find_by_id(cred.id).label == "new"
+
+
+def test_certificate_search_by_key_eab_and_issue_date(pg):
+    kid = f"kid-{uuid4()}"
+    credential = EabCredentialRepository(pg).create(
+        EabCredential(id=uuid4(), kid=kid, hmac_key="x")
+    )
+    bound, other = insert_account(pg), insert_account(pg)
+    pg.execute("UPDATE accounts SET eab_credential_id = %s WHERE id = %s", (credential.id, bound))
+    expiry = now() + timedelta(days=30)
+    old = insert_certificate(pg, bound, not_after=expiry, not_before=now() - timedelta(days=5))
+    recent = insert_certificate(pg, other, not_after=expiry, not_before=now())
+    pg.execute("UPDATE certificates SET public_key_fingerprint = %s WHERE id = %s", ("k", recent))
+
+    def ids(**filters):
+        return [c.id for c in CertificateRepository(pg).search(filters)]
+
+    yesterday = now() - timedelta(days=1)
+    assert ids(eab_kid=kid) == [old]
+    assert ids(eab_kid="unknown") == []
+    assert ids(public_key_fingerprint="k") == [recent]
+    assert ids(public_key_fingerprint="other") == []
+    assert ids(issued_before=yesterday) == [old]
+    assert ids(issued_after=yesterday) == [recent]
+    assert ids(eab_kid=kid, public_key_fingerprint="k") == []

@@ -69,6 +69,7 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _USERNAME_BAD_RE = _re.compile(r"[\s\x00-\x1f\x7f]")
+_SHA256_RE = _re.compile(r"[0-9a-f]{64}")
 _EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
@@ -165,6 +166,16 @@ def _parse_identifier_param(name: str) -> str | None:
         return _normalize_idn(value)
     except AcmeProblem:
         return value
+
+
+def _normalize_sha256(value: str, name: str) -> str:
+    """Return a SHA-256 hash as stored: 64 lower case hex digits, without colons."""
+    digest = value.strip().lower().replace(":", "")
+    if not _SHA256_RE.fullmatch(digest):
+        raise AcmeProblem(
+            "about:blank", f"'{name}' must be a SHA-256 hash in hexadecimal", status=400
+        )
+    return digest
 
 
 def _parse_int_param(name: str) -> int | None:
@@ -1644,6 +1655,7 @@ def search_certificates() -> ResponseReturnValue:
         "serial",
         "fingerprint",
         "domain",
+        "eab_kid",
     ):
         val = request.args.get(key)
         if val:
@@ -1666,12 +1678,16 @@ def search_certificates() -> ResponseReturnValue:
     if cert_status:
         filters["status"] = cert_status
 
-    # Validate expiring_before as ISO 8601
-    expiring_before = request.args.get("expiring_before")
-    if expiring_before:
-        # Hand PostgreSQL the parsed value: Python accepts ISO forms (week dates...) it does not
-        parsed = _parse_iso_datetime(expiring_before, "expiring_before")
-        filters["expiring_before"] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
+    key_hash = request.args.get("public_key_fingerprint")
+    if key_hash:
+        filters["public_key_fingerprint"] = _normalize_sha256(key_hash, "public_key_fingerprint")
+
+    for key in ("expiring_before", "issued_before", "issued_after"):
+        val = request.args.get(key)
+        if val:
+            # Hand PostgreSQL the parsed value: Python accepts ISO forms (week dates...) it does not
+            parsed = _parse_iso_datetime(val, key)
+            filters[key] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
 
     limit, offset = _validate_pagination_params(page_settings)
 
@@ -1958,6 +1974,7 @@ _BULK_REVOKE_FILTER_KEYS = frozenset(
     {
         "account_id",
         "domain",
+        "public_key_fingerprint",
         "serial_number",
         "serial_numbers",
         "issued_before",
@@ -1984,6 +2001,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
                 "account_id": "...",
                 "serial_numbers": [...],
                 "domain": "...",
+                "public_key_fingerprint": "...",
                 "issued_before": "...",
                 "issued_after": "...",
                 "expiring_before": "..."
@@ -2081,6 +2099,10 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             msg = "about:blank"
             raise AcmeProblem(msg, "'domain' must be a host name", status=400)
         search_filters["domain"] = domain
+    if filt.get("public_key_fingerprint"):
+        search_filters["public_key_fingerprint"] = _normalize_sha256(
+            filt["public_key_fingerprint"], "public_key_fingerprint"
+        )
     for key, search_key in (
         ("issued_before", "issued_before"),
         ("issued_after", "issued_after"),

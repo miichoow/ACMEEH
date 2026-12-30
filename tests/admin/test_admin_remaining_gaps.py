@@ -106,6 +106,7 @@ class FakeCertificate:
     san_values: list | None = None
     revoked_at: datetime | None = None
     revocation_reason: RevocationReason | None = None
+    public_key_fingerprint: str | None = None
     created_at: datetime = datetime(1970, 1, 1)
 
 

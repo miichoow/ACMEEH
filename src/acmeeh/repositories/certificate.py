@@ -228,7 +228,8 @@ class CertificateRepository(BaseRepository[Certificate]):
         """Search certificates with dynamic filters.
 
         Supported filter keys: account_id, serial, fingerprint, status,
-        domain (SAN match), expiring_before, issued_before, issued_after.
+        domain (SAN match), expiring_before, issued_before, issued_after,
+        public_key_fingerprint, eab_kid (of the account).
         """
         db = Database.get_instance()
         conditions = []
@@ -243,6 +244,15 @@ class CertificateRepository(BaseRepository[Certificate]):
         if "fingerprint" in filters:
             conditions.append("fingerprint = %s")
             params.append(filters["fingerprint"])
+        if "public_key_fingerprint" in filters:
+            conditions.append("public_key_fingerprint = %s")
+            params.append(filters["public_key_fingerprint"])
+        if "eab_kid" in filters:
+            conditions.append(
+                "account_id IN (SELECT a.id FROM accounts a "
+                "JOIN admin.eab_credentials e ON e.id = a.eab_credential_id WHERE e.kid = %s)"
+            )
+            params.append(filters["eab_kid"])
         if "status" in filters:
             status = filters["status"]
             if status == "revoked":

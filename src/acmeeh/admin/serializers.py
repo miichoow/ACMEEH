@@ -220,6 +220,7 @@ def serialize_certificate(cert) -> dict:
         "order_id": str(cert.order_id),
         "serial_number": cert.serial_number,
         "fingerprint": cert.fingerprint,
+        "public_key_fingerprint": cert.public_key_fingerprint,
         "not_before": cert.not_before_cert.isoformat(),
         "not_after": cert.not_after_cert.isoformat(),
         "revoked_at": cert.revoked_at.isoformat() if cert.revoked_at else None,
