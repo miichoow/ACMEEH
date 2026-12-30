@@ -226,6 +226,7 @@ See the [full configuration reference](docs/configuration.rst) for all settings.
 | `acmeeh -c config.yaml ca test-sign` | Test CA signing with ephemeral CSR |
 | `acmeeh -c config.yaml crl rebuild` | Force CRL rebuild |
 | `acmeeh -c config.yaml admin create-user --username admin --email admin@example.com` | Create admin user |
+| `acmeeh -c config.yaml admin reset-password --username admin` | Give an admin user a new password |
 | `acmeeh -c config.yaml inspect order <id>` | Inspect an order |
 | `acmeeh -c config.yaml inspect certificate <id>` | Inspect a certificate |
 | `acmeeh -c config.yaml inspect account <id>` | Inspect an account |

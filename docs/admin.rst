@@ -61,8 +61,17 @@ Use the CLI to create the first admin user before starting the server:
    PYTHONPATH=src python -m acmeeh -c config.yaml admin create-user \
        --username admin --email admin@example.com --role admin
 
-This prints a generated password to stdout. Store it securely --- it cannot be retrieved
-later. If lost, use the ``POST /api/me/reset-password`` endpoint or create a new user.
+This prints a generated password to stdout. Store it securely, because it cannot be retrieved
+later. If it is lost, ask another administrator to reset it
+(``POST /api/users/{user_id}/reset-password``). When there is no other administrator, run this on
+the server:
+
+.. code-block:: bash
+
+   PYTHONPATH=src python -m acmeeh -c config.yaml admin reset-password --username admin
+
+The command prints the new password to stdout and invalidates the tokens of that user. It does not
+enable a disabled user, and a login lockout still has to run out.
 
 
 Authentication

@@ -97,6 +97,11 @@ def _build_parser() -> argparse.ArgumentParser:
     create_user.add_argument("--email", required=True, help="Email address")
     create_user.add_argument("--role", default="auditor", help="Role (admin/auditor)")
 
+    reset_password = admin_sub.add_parser(
+        "reset-password", help="Give an admin user a new generated password"
+    )
+    reset_password.add_argument("--username", required=True, help="Username")
+
     # inspect
     inspect_parser = subparsers.add_parser("inspect", help="Inspect ACME resources")
     inspect_sub = inspect_parser.add_subparsers(dest="inspect_command")

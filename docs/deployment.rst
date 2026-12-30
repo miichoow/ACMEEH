@@ -73,6 +73,8 @@ Subcommands
      - Force CRL rebuild (requires ``crl.enabled: true``)
    * - ``admin create-user --username NAME --email ADDR [--role ROLE]``
      - Create an admin user
+   * - ``admin reset-password --username NAME``
+     - Give an admin user a new generated password and print it; exits 1 when there is no such user
    * - ``inspect order <uuid>``
      - Print an order with its authorizations and challenges, as JSON
    * - ``inspect certificate <uuid-or-serial>``
