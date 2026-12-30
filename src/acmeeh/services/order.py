@@ -331,11 +331,7 @@ class OrderService:
             seconds=self._order_settings.authorization_expiry_seconds,
         )
 
-        # Enabled challenge types
-        enabled_types = [
-            ChallengeType(t) for t in self._challenge_settings.enabled if not t.startswith("ext:")
-        ]
-
+        enabled_types = self._enabled_challenge_types()
         auto_accept = self._challenge_settings.auto_accept
         if not auto_accept:
             self._require_applicable_challenges(parsed, enabled_types)
@@ -393,6 +389,12 @@ class OrderService:
                 INVALID_PROFILE,
                 f"Unknown certificate profile '{profile}'; offered: {sorted(self._profile_names)}",
             )
+
+    def _enabled_challenge_types(self) -> list[ChallengeType]:
+        """Return the enabled built-in challenge types."""
+        return [
+            ChallengeType(t) for t in self._challenge_settings.enabled if not t.startswith("ext:")
+        ]
 
     def _require_applicable_challenges(
         self,
@@ -821,6 +823,41 @@ class OrderService:
             self._enforce_account_allowlist(account_id, parsed)
         return parsed[0]
 
+    def check_identifier(
+        self, account_id: UUID, identifier_type: str, value: str
+    ) -> tuple[Identifier | None, list[dict[str, str]]]:
+        """Apply the ``newOrder`` rules to one identifier, without any side effect.
+
+        Returns it as an order would store it (``None`` if the policy refuses it) and
+        what stands in the way: the ``rule``, the ACME error ``type`` and its ``detail``.
+        """
+        problems: list[dict[str, str]] = []
+
+        def refused(rule: str, exc: AcmeProblem) -> None:
+            problems.append({"rule": rule, "type": exc.error_type, "detail": exc.detail or ""})
+
+        try:
+            parsed = self._parse_identifiers([{"type": identifier_type, "value": value}])
+        except AcmeProblem as exc:
+            refused("policy", exc)
+            return None, problems
+        if self._policy.enforce_account_allowlist and self._outside_allowlist(
+            self._allowlist_of(account_id), parsed
+        ):
+            refused(
+                "allowlist",
+                AcmeProblem(
+                    REJECTED_IDENTIFIER,
+                    f"Account is not authorized to request identifier '{parsed[0].value}'",
+                ),
+            )
+        if not self._challenge_settings.auto_accept:
+            try:
+                self._require_applicable_challenges(parsed, self._enabled_challenge_types())
+            except AcmeProblem as exc:
+                refused("challenge", exc)
+        return parsed[0], problems
+
     def get_authorization_ids(self, order_id: UUID) -> list[UUID]:
         """Return authorization IDs linked to an order."""
         return self._orders.find_authorization_ids(order_id)
@@ -1016,12 +1053,8 @@ class OrderService:
             canonical.encode("utf-8"),
         ).hexdigest()
 
-    def _enforce_account_allowlist(
-        self,
-        account_id: UUID,
-        identifiers: list[Identifier],
-    ) -> None:
-        """Check each identifier against the account's allowlist."""
+    def _allowlist_of(self, account_id: UUID) -> list[tuple[str, str]]:
+        """Return the (type, value) pairs the account may order."""
         if self._allowlist_repo is None:
             raise AcmeProblem(
                 SERVER_INTERNAL,
@@ -1031,9 +1064,44 @@ class OrderService:
                 status=500,
             )
 
-        allowed = self._allowlist_repo.find_allowed_values_for_account(
-            account_id,
-        )
+        return self._allowlist_repo.find_allowed_values_for_account(account_id)
+
+    def _outside_allowlist(
+        self, allowed: list[tuple[str, str]], identifiers: list[Identifier]
+    ) -> list[Identifier]:
+        """Return the identifiers that no entry of *allowed* covers."""
+        allowed_dns = [v for t, v in allowed if t == "dns"]
+        # IPs compare in canonical form (RFC 5952): "2001:DB8::1" and "2001:0db8::1" are one address
+        allowed_ips = {canonical_ip(v) for t, v in allowed if t == "ip"} - {None}
+
+        rejected = []
+        for ident in identifiers:
+            if ident.type == IdentifierType.IP:
+                if canonical_ip(ident.value) not in allowed_ips:
+                    rejected.append(ident)
+            else:
+                # DNS: a wildcard identifier is only covered by a wildcard
+                # entry; a plain entry such as "example.com" must not
+                # authorise "*.example.com".
+                is_wildcard = ident.value.startswith(_WILDCARD_PREFIX)
+                base_domain = ident.value.removeprefix(
+                    _WILDCARD_PREFIX,
+                )
+                if not any(
+                    (not is_wildcard or pattern.startswith(_WILDCARD_PREFIX))
+                    and self._domain_matches(base_domain, pattern)
+                    for pattern in allowed_dns
+                ):
+                    rejected.append(ident)
+        return rejected
+
+    def _enforce_account_allowlist(
+        self,
+        account_id: UUID,
+        identifiers: list[Identifier],
+    ) -> None:
+        """Check each identifier against the account's allowlist."""
+        allowed = self._allowlist_of(account_id)
         if not allowed:
             # No allowlist entries -> nothing is allowed
             if identifiers:
@@ -1058,30 +1126,7 @@ class OrderService:
                 )
             return
 
-        allowed_dns = [v for t, v in allowed if t == "dns"]
-        # IPs compare in canonical form (RFC 5952): "2001:DB8::1" and "2001:0db8::1" are one address
-        allowed_ips = {canonical_ip(v) for t, v in allowed if t == "ip"} - {None}
-
-        rejected = []
-        for ident in identifiers:
-            if ident.type == IdentifierType.IP:
-                if canonical_ip(ident.value) not in allowed_ips:
-                    rejected.append(ident)
-            else:
-                # DNS: a wildcard identifier is only covered by a wildcard
-                # entry; a plain entry such as "example.com" must not
-                # authorise "*.example.com".
-                is_wildcard = ident.value.startswith(_WILDCARD_PREFIX)
-                base_domain = ident.value.removeprefix(
-                    _WILDCARD_PREFIX,
-                )
-                if not any(
-                    (not is_wildcard or pattern.startswith(_WILDCARD_PREFIX))
-                    and self._domain_matches(base_domain, pattern)
-                    for pattern in allowed_dns
-                ):
-                    rejected.append(ident)
-
+        rejected = self._outside_allowlist(allowed, identifiers)
         if rejected:
             log.warning(
                 "Allowlist denied %d identifier(s) for account %s: %s",

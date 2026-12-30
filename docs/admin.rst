@@ -1900,6 +1900,58 @@ The audit log keeps the former and the new addresses under ``replace_account_con
 
 **Error 404:** account not found. **Error 409:** the account is revoked or deactivated.
 
+**GET** ``/api/accounts/{account_id}/check-identifier``
+
+Find out whether an account may order a certificate for a name, and if not, why. Nothing is
+created and nobody is notified. *admin, auditor*
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 15 65
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``value``
+     - string
+     - **Required.** Domain, wildcard (``*.example.com``) or IP address
+   * - ``type``
+     - string
+     - ``dns`` or ``ip``. By default ``ip`` for an IP address and ``dns`` for anything else
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "identifier": {"type": "dns", "value": "www.example.com"},
+     "allowed": false,
+     "problems": [
+       {
+         "rule": "allowlist",
+         "type": "urn:ietf:params:acme:error:rejectedIdentifier",
+         "detail": "Account is not authorized to request identifier 'www.example.com'"
+       }
+     ]
+   }
+
+``type`` and ``detail`` are the error that the ACME client receives. ``rule`` says where to look:
+
+- ``account``: the account is revoked or deactivated.
+- ``policy``: the name is malformed, or ``security.identifier_policy`` refuses it. The other rules
+  about the name are then not checked.
+- ``allowlist``: no allowed identifier of the account covers the name. Only checked when
+  ``enforce_account_allowlist`` is ``true``.
+- ``challenge``: no enabled challenge type can validate the name, for example a wildcard without
+  ``dns-01``.
+
+``allowed`` only covers these rules. An order can still fail because of a quota, a rate limit, a
+failed challenge, a CAA record or the CSR profile.
+
+**Error 400:** ``value`` is missing or ``type`` is invalid.
+
+**Error 404:** no ACME account with that ID.
+
 **POST** ``/api/accounts/{account_id}/revoke``
 
 Revoke one ACME account. Body (optional): ``reason`` (255 characters, on one line) and

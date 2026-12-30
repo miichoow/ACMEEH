@@ -43,11 +43,17 @@ from acmeeh.admin.serializers import (
 )
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
-from acmeeh.app.errors import ALREADY_REVOKED, AcmeProblem
+from acmeeh.app.errors import ALREADY_REVOKED, UNAUTHORIZED, AcmeProblem
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
 from acmeeh.ca.probe import sign_probe_certificate
 from acmeeh.core.jws import contains_invalid_text
-from acmeeh.core.types import AdminRole, AuthorizationStatus, OrderStatus, RevocationReason
+from acmeeh.core.types import (
+    AccountStatus,
+    AdminRole,
+    AuthorizationStatus,
+    OrderStatus,
+    RevocationReason,
+)
 from acmeeh.logging import security_events
 from acmeeh.services.certificate import ADMIN_REVOCATION_REASONS
 from acmeeh.services.order import _normalize_idn
@@ -1632,6 +1638,44 @@ def replace_account_contacts(account_id: UUID) -> ResponseReturnValue:
         ip_address=request.remote_addr,
     )
     return get_account(account_id)
+
+
+@admin_bp.route("/accounts/<uuid:account_id>/check-identifier", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def check_account_identifier(account_id: UUID) -> ResponseReturnValue:
+    """Tell whether an account may order an identifier, and if not, why."""
+    value = request.args.get("value", "")
+    if not value:
+        raise AcmeProblem("about:blank", "'value' is required", status=400)
+    kind = request.args.get("type")
+    if kind is None:
+        try:
+            _ip_address(value)
+            kind = "ip"
+        except ValueError:
+            kind = "dns"
+    elif kind not in ("dns", "ip"):
+        raise AcmeProblem("about:blank", "'type' must be 'dns' or 'ip'", status=400)
+
+    account = _get_admin_service().get_account(account_id)[0]
+    identifier, problems = get_container().order_service.check_identifier(account_id, kind, value)
+    if account.status != AccountStatus.VALID:
+        problems.insert(
+            0,
+            {
+                "rule": "account",
+                "type": UNAUTHORIZED,
+                "detail": f"The account is {account.status.value}",
+            },
+        )
+    return jsonify(
+        {
+            "identifier": {"type": kind, "value": identifier.value if identifier else value},
+            "allowed": not problems,
+            "problems": problems,
+        }
+    )
 
 
 @admin_bp.route("/accounts/<uuid:account_id>/revoke", methods=["POST"])
