@@ -2923,6 +2923,32 @@ Both lists describe the process that answers. For the others, look at their log 
 only in the server log because it may quote the file. A node whose own file is not valid keeps its
 settings and logs the error.
 
+**POST** ``/api/ca/circuit-breaker/reset``
+
+Close the CA circuit breaker, so that the server calls the CA again without waiting for
+``ca.circuit_breaker_recovery_timeout``. *admin*
+
+The breaker opens after several CA failures in a row and then refuses to sign or revoke for a while.
+Use this endpoint once the CA works again; ``POST /api/ca/test-sign`` can tell. If the CA still fails,
+the breaker opens again after ``ca.circuit_breaker_failure_threshold`` failures.
+
+Each process has its own breaker. The one that answers is reset first and the others follow within
+about 5 seconds, on every node.
+
+The body may have a ``description`` for the audit log, where the action is ``reset_circuit_breaker``.
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "previous_state": "open",
+     "state": "closed"
+   }
+
+Both values describe the process that answers. ``previous_state`` can be ``closed`` while the breaker
+of another process was open.
+
 **POST** ``/api/ca/test-sign``
 
 Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day and with the

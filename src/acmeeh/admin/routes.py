@@ -2192,6 +2192,27 @@ def reload_config() -> ResponseReturnValue:
     return jsonify(result)
 
 
+@admin_bp.route("/ca/circuit-breaker/reset", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def reset_circuit_breaker() -> ResponseReturnValue:
+    """Have every process call the CA again without waiting for the recovery timeout."""
+    container = get_container()
+    if container.control_worker is None or not isinstance(
+        container.ca_backend, CircuitBreakerCABackend
+    ):
+        raise AcmeProblem("about:blank", "There is no circuit breaker to reset", status=503)
+    previous = container.control_worker.broadcast("circuit_breaker_reset")
+    _get_admin_service()._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "reset_circuit_breaker",
+        details={"previous_state": previous},
+        ip_address=request.remote_addr,
+    )
+    return jsonify({"previous_state": previous, "state": container.ca_backend.state})
+
+
 @admin_bp.route("/ca/test-sign", methods=["POST"])
 @require_admin_auth
 @require_role("admin")

@@ -354,11 +354,14 @@ def create_app(  # noqa: C901, PLR0915
         # -- Commands of the admin API, for every process -------------------
         from acmeeh.app.control import ControlWorker  # noqa: PLC0415
         from acmeeh.app.reload import reload_app_config  # noqa: PLC0415
+        from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend  # noqa: PLC0415
 
         container.control_worker = ControlWorker(container.server_settings)
         container.control_worker.register(
             "reload", lambda: reload_app_config(app), run_at_start=True
         )
+        if isinstance(container.ca_backend, CircuitBreakerCABackend):
+            container.control_worker.register("circuit_breaker_reset", container.ca_backend.reset)
 
         # -- Hook registry shutdown (process exit, not per-request) ---------
         atexit.register(container.hook_registry.shutdown)

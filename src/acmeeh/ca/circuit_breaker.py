@@ -109,6 +109,17 @@ class CircuitBreakerCABackend(CABackend):
         with self._lock:
             return self._state.value
 
+    def reset(self) -> str:
+        """Close the circuit and forget the failures; return the state it was in."""
+        with self._lock:
+            previous = self._state.value
+            self._state = _State.CLOSED
+            self._failure_count = 0
+            self._half_open_calls = 0
+        if previous != _State.CLOSED.value:
+            log.warning("CA circuit breaker: %s -> closed (reset by an administrator)", previous)
+        return previous
+
     def sign(
         self,
         csr: x509.CertificateSigningRequest,
