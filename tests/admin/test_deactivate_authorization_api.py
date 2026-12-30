@@ -107,3 +107,20 @@ def test_admins_only(api, store, role, status):
     authz = _add(store, AuthorizationStatus.VALID)
     assert api.post(f"/authorizations/{authz.id}/deactivate", role=role).status_code == status
     assert store[authz.id] == authz
+
+
+@pytest.mark.parametrize(
+    ("now", "invalidated"), [(OrderStatus.READY, 1), (OrderStatus.PROCESSING, 0)]
+)
+def test_an_order_that_moves_on_meanwhile(api, store, now, invalidated):
+    """The order was read as pending, but its last challenge has just been validated."""
+    authz = _add(store, AuthorizationStatus.VALID)
+    order = SimpleNamespace(id=uuid4(), status=OrderStatus.PENDING)
+    api.orders.find_orders_by_authorization.return_value = [order]
+    api.orders.transition_status.side_effect = lambda order_id, old, new, error: (
+        order if old == now else None
+    )
+    assert api.post(f"/authorizations/{authz.id}/deactivate").status_code == 200
+    assert api.audit_entries()[0].details["invalidated_orders"] == invalidated
+    attempts = [c.args[1] for c in api.orders.transition_status.call_args_list]
+    assert attempts == [OrderStatus.PENDING, OrderStatus.READY]

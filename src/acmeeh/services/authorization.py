@@ -243,18 +243,26 @@ class AuthorizationService:
             for order in orders:
                 if order.status not in (OrderStatus.PENDING, OrderStatus.READY):
                     continue
-                self._orders.transition_status(
-                    order.id,
-                    order.status,
-                    OrderStatus.INVALID,
-                    error={
-                        "type": "urn:ietf:params:acme:error:unauthorized",
-                        "detail": (
-                            f"Authorization deactivated by {by} for identifier "
-                            f"'{authz.identifier_value}'"
-                        ),
-                    },
+                error = {
+                    "type": UNAUTHORIZED,
+                    "detail": (
+                        f"Authorization deactivated by {by} for identifier "
+                        f"'{authz.identifier_value}'"
+                    ),
+                }
+                # A pending order may have become ready since it was read.
+                statuses = (
+                    (OrderStatus.PENDING, OrderStatus.READY)
+                    if order.status == OrderStatus.PENDING
+                    else (OrderStatus.READY,)
                 )
+                if not any(
+                    self._orders.transition_status(
+                        order.id, status, OrderStatus.INVALID, error=error
+                    )
+                    for status in statuses
+                ):
+                    continue
                 invalidated_count += 1
                 log.info(
                     "Invalidated order %s due to authz %s deactivation",
