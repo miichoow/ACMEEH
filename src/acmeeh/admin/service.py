@@ -127,6 +127,23 @@ def _renewal_column_required() -> Iterator[None]:
         ) from None
 
 
+@contextlib.contextmanager
+def _conflict_if_taken(detail: str) -> Iterator[None]:
+    """Answer 409 when the name was taken after the check that it was free."""
+    from psycopg.errors import UniqueViolation  # noqa: PLC0415
+    from pypgkit import RepositoryError  # noqa: PLC0415
+
+    from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+    try:
+        yield
+    except RepositoryError as exc:
+        # PyPGKit wraps the database error.
+        if not isinstance(exc.__cause__, UniqueViolation):
+            raise
+        raise AcmeProblem("urn:acmeeh:admin:error:conflict", detail, status=409) from None
+
+
 def _limit_for_display(max_accounts: int | None) -> int | str | None:
     """Return a stored account limit as the API shows it."""
     return "unlimited" if max_accounts == 0 else max_accounts
@@ -1060,7 +1077,8 @@ class AdminUserService:
             created_by=actor_id,
             max_accounts=max_accounts,
         )
-        cred = self._eab.create(cred)
+        with _conflict_if_taken(f"EAB kid '{kid}' already exists"):
+            cred = self._eab.create(cred)
 
         details: dict[str, Any] = {"kid": kid, "label": label}
         if max_accounts is not None:
