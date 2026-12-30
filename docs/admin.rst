@@ -183,7 +183,7 @@ The Admin API uses role-based access control. Each endpoint requires one or more
      - Full access: create/delete users, manage EAB credentials, manage identifier allowlists,
        manage CSR profiles, bulk-revoke certificates, manage notifications, CRL rebuild,
        CA test signing, system status, login lockouts, session revocation, password resets,
-       order cancellation, maintenance mode,
+       order cancellation, authorization deactivation, maintenance mode,
        audit log export
    * - ``auditor``
      - Read-only access: list and view users, view audit logs, list and view certificates,
@@ -761,7 +761,8 @@ the identifiers and the existing accounts do not change. *admin*
 Operation descriptions
 ^^^^^^^^^^^^^^^^^^^^^^
 
-Operations that change an EAB credential, an allowed identifier, an account or an order accept a
+Operations that change an EAB credential, an allowed identifier, an account, an order or an
+authorization accept a
 ``description`` in their JSON body (1024 characters at most), ``DELETE`` included. It is
 stored in the ``details`` of the audit entry and passed to the ``audit.entry`` hook. Never
 put a secret in it. A reverse proxy in front of the admin API must forward the body of
@@ -1938,6 +1939,31 @@ gets a new order. To stop it for good, revoke the account.
 
 **Error 409:** the order is ``valid``, ``invalid`` or ``processing``. In the last case the CA may
 already be issuing the certificate, so wait for the result and revoke the certificate if needed.
+
+
+ACME Authorizations
+-------------------
+
+An authorization records that an account has proved control of a domain or an IP address. While it is
+``valid`` and not expired, new orders of the same account reuse it without another challenge.
+
+**POST** ``/api/authorizations/{authorization_id}/deactivate``
+
+Deactivate an authorization, for example when a domain moves to another team. The account has to
+pass a challenge again before its next order for that name. The body may contain a ``description``
+for the audit log. *admin*
+
+Pending and ready orders that depend on the authorization become ``invalid``. Certificates already
+issued stay valid. The account owner is notified by e-mail when notifications are enabled.
+
+This does not ban the name: an account that still controls it can prove so again. To prevent that,
+remove the name from the allowed identifiers of the account.
+
+**Response 200:** the authorization with its challenges, as shown in ``GET /api/orders/{order_id}``.
+
+**Error 404:** no authorization with that ID.
+
+**Error 409:** the authorization is neither ``pending`` nor ``valid``.
 
 
 Certificates

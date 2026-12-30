@@ -16,6 +16,7 @@ from acmeeh.admin.service import AdminUserService
 from acmeeh.app.errors import register_error_handlers
 from acmeeh.config.settings import AdminApiSettings
 from acmeeh.core.types import AdminRole
+from acmeeh.services.authorization import AuthorizationService
 
 _SECRET = "test-harness-secret"
 
@@ -60,6 +61,12 @@ class AdminApi:
             order_repo=self.orders,
             authorization_repo=self.authorizations,
             challenge_repo=self.challenges,
+            authorization_service=AuthorizationService(
+                self.authorizations,
+                self.challenges,
+                order_repo=self.orders,
+                notifier=self.notification_service,
+            ),
         )
         self.container = SimpleNamespace(
             admin_service=self.service,

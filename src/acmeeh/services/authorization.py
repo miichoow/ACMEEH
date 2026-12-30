@@ -189,7 +189,36 @@ class AuthorizationService:
                 "Authorization does not belong to this account",
                 status=403,
             )
+        result, _ = self._deactivate(authz, "client")
+        if result is None:
+            raise AcmeProblem(
+                MALFORMED,
+                f"Authorization cannot be deactivated from status '{authz.status.value}'",
+            )
+        return result
 
+    def deactivate_by_admin(self, authz_id: UUID) -> tuple[Authorization, int]:
+        """Deactivate a pending or valid authorization, whatever its account.
+
+        Returns it with the number of open orders that became invalid.
+        """
+        authz = self._authz.find_by_id(authz_id)
+        if authz is None:
+            raise AcmeProblem("about:blank", "Authorization not found", status=404)
+        result, invalidated = self._deactivate(authz, "an administrator")
+        if result is None:
+            current = self._authz.find_by_id(authz_id) or authz
+            raise AcmeProblem(
+                "urn:acmeeh:admin:error:conflict",
+                "Only a pending or valid authorization can be deactivated; "
+                f"this one is '{current.status.value}'",
+                status=409,
+            )
+        return result, invalidated
+
+    def _deactivate(self, authz: Authorization, by: str) -> tuple[Authorization | None, int]:
+        """Deactivate *authz* and invalidate its open orders; ``None`` if it is in a final state."""
+        authz_id = authz.id
         # Try from pending first, then from valid
         result = self._authz.transition_status(
             authz_id,
@@ -203,12 +232,9 @@ class AuthorizationService:
                 AuthorizationStatus.DEACTIVATED,
             )
         if result is None:
-            raise AcmeProblem(
-                MALFORMED,
-                f"Authorization cannot be deactivated from status '{authz.status.value}'",
-            )
+            return None, 0
 
-        log.info("Deactivated authorization %s", authz_id)
+        log.info("Deactivated authorization %s (by %s)", authz_id, by)
 
         # RFC 8555 §7.1.6: deactivated authz → invalidate linked pending orders
         invalidated_count = 0
@@ -224,7 +250,7 @@ class AuthorizationService:
                     error={
                         "type": "urn:ietf:params:acme:error:unauthorized",
                         "detail": (
-                            "Authorization deactivated by client for identifier "
+                            f"Authorization deactivated by {by} for identifier "
                             f"'{authz.identifier_value}'"
                         ),
                     },
@@ -246,12 +272,13 @@ class AuthorizationService:
                         "identifier": authz.identifier_value,
                         "identifier_type": authz.identifier_type.value,
                         "invalidated_orders": invalidated_count,
+                        "deactivated_by": by,
                     },
                 )
             except Exception:  # noqa: BLE001
                 log.exception("Failed to send AUTHORIZATION_DEACTIVATED notification")
 
-        return result
+        return result, invalidated_count
 
     def create_pre_authorization(
         self,

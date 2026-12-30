@@ -282,6 +282,15 @@ class Container:
             order_repo=self.orders,
         )
 
+        self.authorization_service: AuthorizationService = _AuS(
+            self.authorizations,
+            self.challenges,
+            pre_authorization_lifetime_days=(settings.order.pre_authorization_lifetime_days),
+            order_repo=self.orders,
+            enabled_challenge_types=settings.challenges.enabled,
+            notifier=self.notification_service,
+        )
+
         if settings.admin_api.enabled:
             from acmeeh.admin.service import AdminUserService as _AUS  # noqa: E501, N814, PLC0415
 
@@ -309,6 +318,7 @@ class Container:
                 order_repo=self.orders,
                 authorization_repo=self.authorizations,
                 challenge_repo=self.challenges,
+                authorization_service=self.authorization_service,
             )
         self.order_service: OrderService = _OS(
             self.orders,
@@ -326,14 +336,6 @@ class Container:
             profile_names=tuple(settings.ca.profiles),
             validity_window_supported=self.ca_backend.supports_validity_window,
             max_validity_days=settings.ca.max_validity_days,
-        )
-        self.authorization_service: AuthorizationService = _AuS(
-            self.authorizations,
-            self.challenges,
-            pre_authorization_lifetime_days=(settings.order.pre_authorization_lifetime_days),
-            order_repo=self.orders,
-            enabled_challenge_types=settings.challenges.enabled,
-            notifier=self.notification_service,
         )
         self.challenge_service: ChallengeService = _ChS(
             self.challenges,

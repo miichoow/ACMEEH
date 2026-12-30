@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from acmeeh.repositories.notification import NotificationRepository
     from acmeeh.repositories.order import OrderRepository
     from acmeeh.services.account import AccountService
+    from acmeeh.services.authorization import AuthorizationService
     from acmeeh.services.notification import NotificationService
 
 log = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ class AdminUserService:
         order_repo: OrderRepository | None = None,
         authorization_repo: AuthorizationRepository | None = None,
         challenge_repo: ChallengeRepository | None = None,
+        authorization_service: AuthorizationService | None = None,
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
         self._hooks = hook_registry
@@ -141,6 +143,7 @@ class AdminUserService:
         self._orders = order_repo
         self._authorizations = authorization_repo
         self._challenges = challenge_repo
+        self._authorization_service = authorization_service
 
     def authenticate(
         self,
@@ -691,6 +694,36 @@ class AdminUserService:
             ip_address=ip_address,
         )
         return cancelled
+
+    # -- ACME authorizations --
+
+    def deactivate_authorization(
+        self,
+        authz_id: UUID,
+        *,
+        actor_id: UUID | None = None,
+        ip_address: str | None = None,
+    ) -> tuple[Authorization, list[Challenge]]:
+        """Deactivate an authorization, so that its account has to prove control again."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._authorization_service is None or self._challenges is None:
+            raise AcmeProblem(
+                "about:blank", "Authorization management is not available", status=503
+            )
+        authz, invalidated = self._authorization_service.deactivate_by_admin(authz_id)
+        self._log_action(
+            actor_id,
+            "deactivate_authorization",
+            details={
+                "authorization_id": str(authz_id),
+                "account_id": str(authz.account_id),
+                "identifier": f"{authz.identifier_type.value}:{authz.identifier_value}",
+                "invalidated_orders": invalidated,
+            },
+            ip_address=ip_address,
+        )
+        return authz, self._challenges.find_by_authorization(authz_id)
 
     # -- ACME account inspection --
 

@@ -1652,6 +1652,25 @@ def cancel_order(order_id: UUID) -> ResponseReturnValue:
 
 
 # -------------------------------------------------------------------
+# ACME authorizations
+# -------------------------------------------------------------------
+
+
+@admin_bp.route("/authorizations/<uuid:authz_id>/deactivate", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def deactivate_authorization(authz_id: UUID) -> ResponseReturnValue:
+    """Deactivate a pending or valid authorization and invalidate its open orders."""
+    authz, challenges = _get_admin_service().deactivate_authorization(
+        authz_id,
+        actor_id=g.admin_user.id,
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_authorization(authz, challenges))
+
+
+# -------------------------------------------------------------------
 # Certificate search & inventory
 # -------------------------------------------------------------------
 
