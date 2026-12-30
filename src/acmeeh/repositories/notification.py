@@ -170,14 +170,14 @@ class NotificationRepository(BaseRepository[Notification]):
             rows = db.fetch_all(
                 "SELECT * FROM notifications "
                 "WHERE status = %s "
-                "ORDER BY created_at DESC "
+                "ORDER BY created_at DESC, id DESC "
                 "LIMIT %s OFFSET %s",
                 (status, limit, offset),
                 as_dict=True,
             )
         else:
             rows = db.fetch_all(
-                "SELECT * FROM notifications ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                "SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
                 (limit, offset),
                 as_dict=True,
             )

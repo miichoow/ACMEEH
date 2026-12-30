@@ -274,7 +274,8 @@ class CertificateRepository(BaseRepository[Certificate]):
 
         where = " AND ".join(conditions) if conditions else "TRUE"
         query = (
-            f"SELECT * FROM certificates WHERE {where} ORDER BY created_at DESC LIMIT %s OFFSET %s"
+            f"SELECT * FROM certificates WHERE {where} "
+            "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s"
         )
         params.extend([limit, offset])
 
