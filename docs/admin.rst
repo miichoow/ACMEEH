@@ -2478,6 +2478,52 @@ If some certificates fail to revoke, they are listed in the ``errors`` array:
 
 **Error 400:** Missing ``filter`` field, empty filter object, or invalid reason code.
 
+**POST** ``/api/certificates/request-renewal``
+
+Ask the ACME clients to renew certificates now, for instance before you revoke them or when the CA
+chain changes. The certificates stay valid. *admin*
+
+The request reaches the clients through :rfc:`9773` (ARI), so it needs ``ari.enabled``. From then on
+the suggested renewal window of these certificates starts at the time of the request and lasts one
+hour; a client that asks later sees a window in the past, which also means "renew now". Clients only
+notice at their next check, up to ``ari.retry_after_seconds`` later (6 hours by default), and some
+check only once a day. A client without ARI support never notices: contact its owner.
+
+**Request body:**
+
+.. code-block:: json
+
+   {
+     "filter": {"issued_before": "2025-06-01T00:00:00Z"},
+     "dry_run": false,
+     "confirm_count": 120,
+     "description": "New intermediate CA"
+   }
+
+``filter`` works as in ``bulk-revoke``. When more than 100 certificates match, ``confirm_count`` has
+to be their exact number, which a dry run gives you. ``description`` is optional and goes to the audit
+log, under ``request_renewal``.
+
+**Response 200:**
+
+.. code-block:: json
+
+   {
+     "requested": 120
+   }
+
+With ``dry_run`` the response has the same fields as a dry run of ``bulk-revoke``, and nothing changes.
+
+You cannot withdraw a request. Sending it again moves the window to the current time. The date is in
+the ``renewal_requested_at`` field of the certificate, which stays set after the renewal because the
+new certificate is a separate one. To follow the progress, search for the new certificates.
+
+**Error 400:** the filter is missing, empty or not valid.
+
+**Error 409:** more than 100 certificates match and ``confirm_count`` is missing or wrong.
+
+**Error 503:** ARI is disabled, or the database schema is out of date.
+
 
 Notifications
 -------------

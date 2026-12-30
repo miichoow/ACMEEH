@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -34,6 +35,7 @@ class FakeCert:
     not_before_cert: datetime
     not_after_cert: datetime
     revoked_at: datetime | None = None
+    renewal_requested_at: datetime | None = None
     pem_chain: str = ""
 
 
@@ -426,3 +428,23 @@ class TestAkiMatches:
 
     def test_stored_pem_unreadable(self):
         assert _aki_matches(self._cert("not a certificate"), "AQEB.Qg") is False
+
+
+def test_a_requested_renewal_opens_the_window_at_once():
+    now = datetime.now(UTC)
+    requested = now - timedelta(minutes=5)
+    cert = FakeCert(
+        id=uuid4(),
+        serial_number="ab",
+        not_before_cert=now - timedelta(days=1),
+        not_after_cert=now + timedelta(days=89),
+        renewal_requested_at=requested,
+    )
+    repo = SimpleNamespace(find_by_serial=lambda serial: cert if serial == "ab" else None)
+    service = RenewalInfoService(repo, _ari_settings())
+    cert_id = base64.urlsafe_b64encode(b"aki.ab").decode().rstrip("=")
+    assert service.get_renewal_info(cert_id)["suggestedWindow"] == {
+        "start": requested.isoformat(),
+        "end": (requested + timedelta(hours=1)).isoformat(),
+    }
+    assert service.should_renew(cert_id)

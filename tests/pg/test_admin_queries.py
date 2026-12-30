@@ -153,3 +153,21 @@ def test_update_email(pg):
         assert users.update_email(user.id, email).email == email
         assert users.find_by_id(user.id).email == email
     assert users.update_email(uuid4(), "new@example.com") is None
+
+
+def test_request_renewal(pg):
+    repo = CertificateRepository(pg)
+    first, second = insert_account(pg), insert_account(pg)
+    later = now() + timedelta(days=30)
+    wanted = {insert_certificate(pg, first, not_after=later) for _ in range(2)}
+    others = [
+        insert_certificate(pg, first, not_after=later, revoked_at=now()),
+        insert_certificate(pg, first, not_after=now() - timedelta(days=1)),
+        insert_certificate(pg, second, not_after=later),
+    ]
+    filters = {"account_id": first, "status": "active"}
+    assert repo.count_matching(filters) == 2
+    assert repo.request_renewal(filters) == 2
+    assert repo.request_renewal({**filters, "serial_numbers": ["unknown"]}) == 0
+    assert all(repo.find_by_id(c).renewal_requested_at is not None for c in wanted)
+    assert all(repo.find_by_id(c).renewal_requested_at is None for c in others)

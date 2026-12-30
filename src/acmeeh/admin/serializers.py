@@ -231,5 +231,8 @@ def serialize_certificate(cert) -> dict:
         "revoked_at": cert.revoked_at.isoformat() if cert.revoked_at else None,
         "revocation_reason": cert.revocation_reason.name if cert.revocation_reason else None,
         "san_values": cert.san_values,
+        "renewal_requested_at": (
+            cert.renewal_requested_at.isoformat() if cert.renewal_requested_at else None
+        ),
         "created_at": cert.created_at.isoformat(),
     }

@@ -539,6 +539,8 @@ Get renewal information for a certificate. Requires ``ari.enabled: true``. Imple
      - Seconds until the renewal window starts (minimum 3600). Clients should retry after this interval.
 
 If the certificate is revoked, the suggested window starts immediately (``start`` is set to the current time).
+It starts at the time of the request when an administrator asked for the renewal
+(``POST /api/certificates/request-renewal`` in the admin API).
 
 Metrics
 ^^^^^^^

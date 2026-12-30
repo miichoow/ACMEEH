@@ -36,6 +36,7 @@ class CertificateRepository(BaseRepository[Certificate]):
             revocation_reason=RevocationReason(reason) if reason is not None else None,
             public_key_fingerprint=row.get("public_key_fingerprint"),
             san_values=row.get("san_values"),
+            renewal_requested_at=row.get("renewal_requested_at"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -219,21 +220,11 @@ class CertificateRepository(BaseRepository[Certificate]):
         assert row is not None  # noqa: S101 - an aggregate always returns a row
         return dict(row)
 
-    def search(
-        self,
-        filters: dict,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[Certificate]:
-        """Search certificates with dynamic filters.
-
-        Supported filter keys: account_id, serial, fingerprint, status,
-        domain (SAN match), expiring_before, issued_before, issued_after,
-        public_key_fingerprint, eab_kid (of the account).
-        """
-        db = Database.get_instance()
+    @staticmethod
+    def _search_conditions(filters: dict[str, Any]) -> tuple[str, list[Any]]:  # noqa: C901, PLR0912
+        """Return the WHERE clause of a search and its parameters."""
         conditions = []
-        params = []
+        params: list[Any] = []
 
         if "account_id" in filters:
             conditions.append("account_id = %s")
@@ -282,7 +273,22 @@ class CertificateRepository(BaseRepository[Certificate]):
             conditions.append("not_before_cert > %s")
             params.append(filters["issued_after"])
 
-        where = " AND ".join(conditions) if conditions else "TRUE"
+        return " AND ".join(conditions) if conditions else "TRUE", params
+
+    def search(
+        self,
+        filters: dict,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Certificate]:
+        """Search certificates with dynamic filters.
+
+        Supported filter keys: account_id, serial, fingerprint, status,
+        domain (SAN match), expiring_before, issued_before, issued_after,
+        public_key_fingerprint, eab_kid (of the account).
+        """
+        db = Database.get_instance()
+        where, params = self._search_conditions(filters)
         query = (
             f"SELECT * FROM certificates WHERE {where} "
             "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s"
@@ -291,3 +297,19 @@ class CertificateRepository(BaseRepository[Certificate]):
 
         rows = db.fetch_all(query, tuple(params), as_dict=True)
         return [self._row_to_entity(r) for r in rows]
+
+    def count_matching(self, filters: dict[str, Any]) -> int:
+        """Count the certificates that :meth:`search` finds."""
+        where, params = self._search_conditions(filters)
+        return Database.get_instance().fetch_value(
+            f"SELECT count(*) FROM certificates WHERE {where}", tuple(params)
+        )
+
+    def request_renewal(self, filters: dict[str, Any]) -> int:
+        """Record that the matching certificates have to be renewed now; return their number."""
+        where, params = self._search_conditions(filters)
+        return Database.get_instance().fetch_value(
+            "WITH requested AS (UPDATE certificates SET renewal_requested_at = now() "
+            f"WHERE {where} RETURNING 1) SELECT count(*) FROM requested",
+            tuple(params),
+        )

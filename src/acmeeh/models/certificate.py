@@ -28,5 +28,6 @@ class Certificate:
     revocation_reason: RevocationReason | None = None
     public_key_fingerprint: str | None = None
     san_values: list | None = None
+    renewal_requested_at: datetime | None = None
     created_at: datetime = _EPOCH
     updated_at: datetime = _EPOCH

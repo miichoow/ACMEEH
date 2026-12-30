@@ -645,6 +645,34 @@ class AdminUserService:
             raise AcmeProblem("about:blank", "Certificate not found", status=404)
         return cert
 
+    def preview_renewal(self, filters: dict[str, Any]) -> tuple[int, list[str]]:
+        """Count the matching certificates and return the first serial numbers."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Certificate search not available", status=503)
+        count = self._cert_repo.count_matching(filters)
+        return count, [c.serial_number for c in self._cert_repo.search(filters, 100)]
+
+    def request_renewal(self, filters: dict[str, Any]) -> int:
+        """Ask for the renewal of the matching certificates; return their number."""
+        from psycopg.errors import UndefinedColumn  # noqa: PLC0415
+
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Certificate search not available", status=503)
+        try:
+            return self._cert_repo.request_renewal(filters)
+        except UndefinedColumn:
+            # database.auto_setup is off: nothing else needs this column.
+            raise AcmeProblem(
+                "about:blank",
+                "The database schema is out of date: run 'acmeeh db migrate' "
+                "with database.auto_setup enabled",
+                status=503,
+            ) from None
+
     # -- Statistics --
 
     def get_stats(self) -> dict[str, dict[str, int]]:

@@ -51,6 +51,7 @@ class FakeCertificate:
     not_before_cert: datetime
     not_after_cert: datetime
     san_values: list | None = None
+    renewal_requested_at: datetime | None = None
     revoked_at: datetime | None = None
     revocation_reason: RevocationReason | None = None
     public_key_fingerprint: str | None = None

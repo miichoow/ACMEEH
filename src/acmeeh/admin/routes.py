@@ -2197,7 +2197,7 @@ def set_maintenance_mode() -> ResponseReturnValue:
 # -------------------------------------------------------------------
 
 
-_BULK_REVOKE_FILTER_KEYS = frozenset(
+_BULK_FILTER_KEYS = frozenset(
     {
         "account_id",
         "domain",
@@ -2209,49 +2209,18 @@ _BULK_REVOKE_FILTER_KEYS = frozenset(
         "expiring_before",
     }
 )
-_BULK_REVOKE_CONFIRM_THRESHOLD = 100
+_BULK_CONFIRM_THRESHOLD = 100
 
 
-@admin_bp.route(
-    "/certificates/bulk-revoke",
-    methods=["POST"],
-)
-@require_admin_auth
-@require_role("admin")
-def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, PLR0915
-    """Revoke multiple certificates matching a filter.
+def _bulk_certificate_filter(  # noqa: C901, PLR0912
+    data: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the ``filter`` of a bulk request as received, and as the repository takes it.
 
-    Body::
-
-        {
-            "filter": {
-                "account_id": "...",
-                "serial_numbers": [...],
-                "domain": "...",
-                "public_key_fingerprint": "...",
-                "issued_before": "...",
-                "issued_after": "...",
-                "expiring_before": "..."
-            },
-            "reason": 4,
-            "dry_run": false,
-            "confirm_count": 120
-        }
-
-    Unknown filter keys and empty filters are rejected.  When more than
-    ``_BULK_REVOKE_CONFIRM_THRESHOLD`` certificates match, the request
-    must repeat the matching count in ``confirm_count`` (run a dry run
-    first to obtain it).
+    Unknown keys and empty filters are refused.  Only active certificates match.
     """
-    data = _json_body()
-    if not data or "filter" not in data:
-        msg = "about:blank"
-        raise AcmeProblem(
-            msg,
-            "Request body must include 'filter' object",
-            status=400,
-        )
-
+    if "filter" not in data:
+        raise AcmeProblem("about:blank", "Request body must include 'filter' object", status=400)
     filt = data["filter"]
     if not isinstance(filt, dict):
         msg = "about:blank"
@@ -2260,19 +2229,19 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             "'filter' must be a JSON object",
             status=400,
         )
-    unknown = sorted(set(filt) - _BULK_REVOKE_FILTER_KEYS)
+    unknown = sorted(set(filt) - _BULK_FILTER_KEYS)
     if unknown:
         msg = "about:blank"
         raise AcmeProblem(
             msg,
             f"Unknown filter key(s): {', '.join(unknown)}. "
-            f"Allowed: {', '.join(sorted(_BULK_REVOKE_FILTER_KEYS))}",
+            f"Allowed: {', '.join(sorted(_BULK_FILTER_KEYS))}",
             status=400,
         )
     # Type-check every criterion first: a value of another type (false, 0, {}) would pass a
     # "not empty" test and then be ignored when the query is built, leaving only
     # "status = active", i.e. every active certificate.
-    for key in sorted(_BULK_REVOKE_FILTER_KEYS):
+    for key in sorted(_BULK_FILTER_KEYS):
         value = filt.get(key)
         if value is None:
             continue
@@ -2283,36 +2252,13 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
         elif not isinstance(value, str):
             msg = "about:blank"
             raise AcmeProblem(msg, f"'{key}' must be a string", status=400)
-    if not any(filt.get(k) for k in _BULK_REVOKE_FILTER_KEYS):
+    if not any(filt.get(k) for k in _BULK_FILTER_KEYS):
         msg = "about:blank"
         raise AcmeProblem(
             msg,
             "'filter' must contain at least one non-empty criterion",
             status=400,
         )
-    reason_code = data.get("reason")
-    dry_run = data.get("dry_run", False)
-
-    rev_reason = None
-    if reason_code is not None:
-        try:
-            if isinstance(reason_code, bool) or not isinstance(reason_code, int):
-                raise ValueError(reason_code)  # noqa: TRY301
-            rev_reason = RevocationReason(reason_code)
-            if rev_reason not in ADMIN_REVOCATION_REASONS:
-                raise ValueError(reason_code)  # noqa: TRY301
-        except ValueError:
-            msg = "about:blank"
-            codes = ", ".join(str(int(r)) for r in sorted(ADMIN_REVOCATION_REASONS))
-            raise AcmeProblem(
-                msg,
-                f"Invalid revocation reason code: {reason_code}; allowed codes: {codes}",
-                status=400,
-            ) from None
-
-    container = get_container()
-
-    # Build query filters for certificate search
     search_filters: dict[str, Any] = {}
     if filt.get("account_id"):
         try:
@@ -2358,6 +2304,74 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
 
     # Default to active (non-revoked, non-expired) certificates
     search_filters["status"] = "active"
+    return filt, search_filters
+
+
+def _require_confirm_count(data: dict[str, Any], count: int) -> None:
+    """Have the caller repeat *count* when a bulk request matches many certificates."""
+    if count > _BULK_CONFIRM_THRESHOLD and data.get("confirm_count") != count:
+        raise AcmeProblem(
+            "about:blank",
+            f"{count} certificates match; repeat the request with "
+            f"'confirm_count': {count} to confirm",
+            status=409,
+        )
+
+
+@admin_bp.route(
+    "/certificates/bulk-revoke",
+    methods=["POST"],
+)
+@require_admin_auth
+@require_role("admin")
+def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
+    """Revoke multiple certificates matching a filter.
+
+    Body::
+
+        {
+            "filter": {
+                "account_id": "...",
+                "serial_numbers": [...],
+                "domain": "...",
+                "public_key_fingerprint": "...",
+                "issued_before": "...",
+                "issued_after": "...",
+                "expiring_before": "..."
+            },
+            "reason": 4,
+            "dry_run": false,
+            "confirm_count": 120
+        }
+
+    Unknown filter keys and empty filters are rejected.  When more than
+    ``_BULK_CONFIRM_THRESHOLD`` certificates match, the request
+    must repeat the matching count in ``confirm_count`` (run a dry run
+    first to obtain it).
+    """
+    data = _json_body() or {}
+    filt, search_filters = _bulk_certificate_filter(data)
+    reason_code = data.get("reason")
+    dry_run = data.get("dry_run", False)
+
+    rev_reason = None
+    if reason_code is not None:
+        try:
+            if isinstance(reason_code, bool) or not isinstance(reason_code, int):
+                raise ValueError(reason_code)  # noqa: TRY301
+            rev_reason = RevocationReason(reason_code)
+            if rev_reason not in ADMIN_REVOCATION_REASONS:
+                raise ValueError(reason_code)  # noqa: TRY301
+        except ValueError:
+            msg = "about:blank"
+            codes = ", ".join(str(int(r)) for r in sorted(ADMIN_REVOCATION_REASONS))
+            raise AcmeProblem(
+                msg,
+                f"Invalid revocation reason code: {reason_code}; allowed codes: {codes}",
+                status=400,
+            ) from None
+
+    container = get_container()
 
     # Get matching certificates
     certs = _get_admin_service().search_certificates(
@@ -2378,14 +2392,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             }
         )
 
-    if len(certs) > _BULK_REVOKE_CONFIRM_THRESHOLD and data.get("confirm_count") != len(certs):
-        msg = "about:blank"
-        raise AcmeProblem(
-            msg,
-            f"{len(certs)} certificates match; repeat the request with "
-            f"'confirm_count': {len(certs)} to confirm",
-            status=409,
-        )
+    _require_confirm_count(data, len(certs))
 
     log.warning(
         "Bulk revocation by %s: filter=%s matching=%d",
@@ -2449,3 +2456,31 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901, PLR0912, P
             "total_matched": len(certs),
         }
     )
+
+
+@admin_bp.route("/certificates/request-renewal", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def request_renewal() -> ResponseReturnValue:
+    """Ask the ACME clients, through ARI, to renew the matching certificates now."""
+    data = _json_body() or {}
+    filt, search_filters = _bulk_certificate_filter(data)
+    dry_run = _require_strict_bool(data, "dry_run") if "dry_run" in data else False
+    if get_container().renewal_info_service is None:
+        raise AcmeProblem(
+            "about:blank", "ARI is not enabled: no client would see the request", status=503
+        )
+    service = _get_admin_service()
+    count, serials = service.preview_renewal(search_filters)
+    if dry_run:
+        return jsonify({"dry_run": True, "matching_certificates": count, "serial_numbers": serials})
+    _require_confirm_count(data, count)
+    requested = service.request_renewal(search_filters)
+    service._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "request_renewal",
+        details={"filter": filt, "requested": requested},
+        ip_address=request.remote_addr,
+    )
+    return jsonify({"requested": requested})

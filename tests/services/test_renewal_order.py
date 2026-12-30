@@ -804,6 +804,7 @@ class FakeRenewalCert:
     not_before_cert: datetime
     not_after_cert: datetime
     revoked_at: datetime | None = None
+    renewal_requested_at: datetime | None = None
 
 
 class RenewalCertRepo:

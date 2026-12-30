@@ -783,3 +783,24 @@ $$;
 INSERT INTO schema_migrations (version)
 VALUES ('013_eab_lifecycle')
 ON CONFLICT (version) DO NOTHING;
+
+-- =========================================================================
+-- Renewal requested by an administrator, announced to the clients through ARI
+-- =========================================================================
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'certificates'
+          AND column_name = 'renewal_requested_at'
+    ) THEN
+        ALTER TABLE certificates
+            ADD COLUMN renewal_requested_at TIMESTAMPTZ;
+    END IF;
+END;
+$$;
+
+INSERT INTO schema_migrations (version)
+VALUES ('014_renewal_requested_at')
+ON CONFLICT (version) DO NOTHING;
