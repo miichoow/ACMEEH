@@ -83,3 +83,21 @@ def test_unknown_user(api, users):
 def test_admins_only(api, users, role, status):
     assert _patch(api, api.auditor.id, {"email": NEW}, role=role).status_code == status
     api.users.update_email.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [
+        ("update_email", {"email": NEW}),
+        ("update_role", {"role": "admin"}),
+        ("update_enabled", {"enabled": False}),
+        ("update_role", {"role": "admin", "email": NEW}),
+    ],
+)
+def test_a_user_deleted_meanwhile_is_not_found(api, users, method, body):
+    """The user was read, then another administrator deleted them."""
+    getattr(api.users, method).side_effect = None
+    getattr(api.users, method).return_value = None
+    assert _patch(api, api.auditor.id, body).status_code == 404
+    assert api.audit_entries() == []
+    api.notification_service.notify.assert_not_called()

@@ -1334,9 +1334,9 @@ def full_service(svc_user_repo, svc_audit_repo, svc_settings):
 
 
 class TestResetPasswordUpdateFails:
-    """reset_password raises 500 when update_password returns None."""
+    """reset_password raises 404 when update_password returns None."""
 
-    def test_update_password_returns_none_raises_500(
+    def test_update_password_returns_none_raises_404(
         self,
         bare_service,
         svc_user_repo,
@@ -1348,8 +1348,8 @@ class TestResetPasswordUpdateFails:
 
         with pytest.raises(AcmeProblem) as exc_info:
             bare_service.reset_password(user.id)
-        assert exc_info.value.status == 500
-        assert "update password" in exc_info.value.detail.lower()
+        assert exc_info.value.status == 404
+        assert "not found" in exc_info.value.detail.lower()
 
 
 # ---------------------------------------------------------------------------

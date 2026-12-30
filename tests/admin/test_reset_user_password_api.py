@@ -66,3 +66,9 @@ def test_admins_only(passwords, role, status):
     path = f"/users/{passwords.admin.id}/reset-password"
     assert passwords.post(path, role=role).status_code == status
     passwords.users.update_password.assert_not_called()
+
+
+def test_a_user_deleted_meanwhile_is_not_found(api):
+    api.users.update_password.return_value = None
+    assert api.post(f"/users/{api.auditor.id}/reset-password").status_code == 404
+    assert api.audit_entries() == []

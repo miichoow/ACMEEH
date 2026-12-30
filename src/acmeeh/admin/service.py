@@ -316,16 +316,22 @@ class AdminUserService:
                 )
             self._ensure_not_last_admin(user)
 
+        def still_there(updated: AdminUser | None) -> AdminUser:
+            """Refuse a user whom another administrator deleted since they were read."""
+            if updated is None:
+                raise AcmeProblem("about:blank", "User not found", status=404)
+            return updated
+
         details: dict[str, Any] = {}
         if enabled is not None and enabled != user.enabled:
-            user = self._users.update_enabled(user_id, enabled)
+            user = still_there(self._users.update_enabled(user_id, enabled))
             details["enabled"] = enabled
         if role is not None and role != user.role:
-            user = self._users.update_role(user_id, role)
+            user = still_there(self._users.update_role(user_id, role))
             details["role"] = role.value
         previous_email = user.email
         if email is not None and email != previous_email:
-            user = self._users.update_email(user_id, email)
+            user = still_there(self._users.update_email(user_id, email))
             details["email"] = email
             details["previous_email"] = previous_email
 
@@ -433,13 +439,8 @@ class AdminUserService:
         plain_password = generate_password(self._settings.password_length)
         pw_hash = hash_password(plain_password)
         updated_user = self._users.update_password(user_id, pw_hash)
-        if updated_user is None:
-            msg = "about:blank"
-            raise AcmeProblem(
-                msg,
-                "Failed to update password",
-                status=500,
-            )
+        if updated_user is None:  # Deleted by another administrator since they were read
+            raise AcmeProblem("about:blank", "User not found", status=404)
 
         self._log_action(
             actor_id,
