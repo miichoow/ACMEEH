@@ -84,7 +84,7 @@ log = logging.getLogger(__name__)
 
 _USERNAME_BAD_RE = _re.compile(r"[\s\x00-\x1f\x7f]")
 _SHA256_RE = _re.compile(r"[0-9a-f]{64}")
-_EMAIL_RE = _re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_EMAIL_RE = _re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
 
 def _json_body() -> Any:  # noqa: ANN401
@@ -139,7 +139,7 @@ def _validate_username(val: str) -> None:
 
 def _validate_email(val: str) -> None:
     """Basic email validation (must have @ and dot in domain)."""
-    if not _EMAIL_RE.match(val):
+    if not _EMAIL_RE.fullmatch(val):
         raise AcmeProblem("about:blank", "Invalid email address", status=400)
 
 

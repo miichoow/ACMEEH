@@ -68,7 +68,7 @@ def test_the_same_address_changes_nothing(api, users):
 
 
 @pytest.mark.parametrize(
-    "email", ["", "nobody", "a b@example.com", 3, None, "a@b.c" * 200, "a\0@b.c"]
+    "email", ["", "nobody", "a b@example.com", 3, None, "a@b.c" * 200, "a\0@b.c", f"{NEW}\n"]
 )
 def test_invalid_address(api, users, email):
     assert _patch(api, api.auditor.id, {"email": email}).status_code == 400
