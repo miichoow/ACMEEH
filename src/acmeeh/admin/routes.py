@@ -43,7 +43,7 @@ from acmeeh.admin.serializers import (
 )
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
-from acmeeh.app.errors import AcmeProblem
+from acmeeh.app.errors import ALREADY_REVOKED, AcmeProblem
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
 from acmeeh.ca.probe import sign_probe_certificate
 from acmeeh.core.jws import contains_invalid_text
@@ -1910,6 +1910,37 @@ def get_certificate_by_fingerprint(
 def get_certificate_by_id(cert_id: UUID) -> ResponseReturnValue:
     """Get a certificate by its ID, the ``certificate_id`` of an order."""
     return jsonify(serialize_certificate(_get_admin_service().get_certificate(cert_id)))
+
+
+@admin_bp.route("/certificates/<serial>/revoke", methods=["POST"])
+@require_admin_auth
+@require_role("admin")
+@with_description
+def revoke_certificate(serial: str) -> ResponseReturnValue:
+    """Revoke one certificate."""
+    reason = (_json_body() or {}).get("reason")
+    service = _get_admin_service()
+    cert = service.get_certificate_by_serial(serial)
+    try:
+        get_container().certificate_service.revoke_by_admin(cert, reason)
+    except AcmeProblem as exc:
+        if exc.error_type != ALREADY_REVOKED:
+            raise
+        raise AcmeProblem(
+            "urn:acmeeh:admin:error:conflict", "The certificate is already revoked", status=409
+        ) from None
+    service._log_action(  # noqa: SLF001
+        g.admin_user.id,
+        "revoke_certificate",
+        details={
+            "certificate_id": str(cert.id),
+            "serial_number": cert.serial_number,
+            "account_id": str(cert.account_id),
+            "reason": RevocationReason(reason or 0).name,
+        },
+        ip_address=request.remote_addr,
+    )
+    return jsonify(serialize_certificate(service.get_certificate(cert.id)))
 
 
 # -------------------------------------------------------------------

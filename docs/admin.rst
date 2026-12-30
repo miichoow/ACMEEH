@@ -820,7 +820,7 @@ Operation descriptions
 ^^^^^^^^^^^^^^^^^^^^^^
 
 Operations that change an EAB credential, an allowed identifier, an account, an order or an
-authorization accept a
+authorization, and the revocation of a single certificate, accept a
 ``description`` in their JSON body (1024 characters at most), ``DELETE`` included. It is
 stored in the ``details`` of the audit entry and passed to the ``audit.entry`` hook. Never
 put a secret in it. A reverse proxy in front of the admin API must forward the body of
@@ -2306,6 +2306,32 @@ returns, so use it to go from an order to the certificate it produced. *admin, a
 **Response 200:** the certificate, as returned by ``GET /api/certificates/{serial}``.
 
 **Error 404:** no certificate with that ID.
+
+**POST** ``/api/certificates/{serial}/revoke``
+
+Revoke one certificate. For several at once, use ``POST /api/certificates/bulk-revoke``. *admin*
+
+.. code-block:: json
+
+   {
+     "reason": 4,
+     "description": "INC-1234: replaced by a new certificate"
+   }
+
+Both fields are optional. ``reason`` is an RFC 5280 code, with the same restrictions as in
+``bulk-revoke``. The CA is told, the hooks run, and the account owner is notified by e-mail when
+notifications are enabled.
+
+**Response 200:** the revoked certificate, as returned by ``GET /api/certificates/{serial}``.
+
+**Error 400:** the reason code is not accepted.
+
+**Error 404:** no certificate with that serial number. Write it as the API shows it.
+
+**Error 409:** the certificate is already revoked.
+
+**Error 503:** the external CA could not revoke the certificate. It is still valid; try again
+later.
 
 **POST** ``/api/certificates/bulk-revoke``
 
