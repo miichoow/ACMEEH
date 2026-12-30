@@ -54,11 +54,13 @@ class ExpirationWorker:
         self._db = db
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._wanted = False  # started, even if the settings leave it nothing to do
         self._metrics = metrics
         self._consecutive_failures = 0
 
     def start(self) -> None:
         """Start the background worker thread."""
+        self._wanted = True
         if not self._settings.enabled or not self._settings.expiration_warning_days:
             log.debug(
                 "Expiration worker not started: notifications disabled or no warning thresholds configured"
@@ -86,6 +88,7 @@ class ExpirationWorker:
 
     def stop(self) -> None:
         """Signal the worker to stop and wait for it."""
+        self._wanted = False
         self._stop_event.set()
         if self._thread is not None:
             # Short timeout: the thread is a daemon and will die with the
@@ -97,9 +100,12 @@ class ExpirationWorker:
     def apply_settings(self, settings: NotificationSettings) -> None:
         """Follow *settings* from now on, instead of after the wait in progress.
 
-        The current thread ends after the work it is doing.
+        The current thread ends after the work it is doing.  Nothing starts in a process
+        that does not run the worker, such as the gunicorn master.
         """
         self._settings = settings
+        if not self._wanted:
+            return
         self._stop_event.set()
         self._stop_event = threading.Event()
         self._thread = None

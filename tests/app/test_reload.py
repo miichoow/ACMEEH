@@ -216,6 +216,21 @@ def test_a_replaced_worker_thread_ends_even_if_it_had_not_begun(workers):
         worker._run(replaced)  # would not return with the event of the next thread
 
 
+def test_the_gunicorn_master_does_not_get_worker_threads():
+    """On ``kill -HUP`` it reloads the configuration too, but only its children work."""
+    app, _ = _app(_data(), _data(notifications={"retry_interval_seconds": 60}))
+    container = app.extensions["container"]
+    settings = app.config["ACMEEH_SETTINGS"].notifications
+    both = [
+        ExpirationWorker(MagicMock(), container.notification_service, settings),
+        NotificationRetryWorker(container.notification_service, settings),
+    ]
+    container.expiration_worker, container.notification_retry_worker = both
+    reload_app_config(app)
+    assert [w._thread for w in both] == [None, None]
+    assert [w._settings.retry_interval_seconds for w in both] == [60, 60]
+
+
 def test_nothing_to_do(caplog):
     data = _data(logging={"level": "INFO"})
     app, current = _app(data, data)
