@@ -100,7 +100,10 @@ def test_order_is_printed_with_its_challenges(capsys):
     assert shown["retry_count"] == 3
 
 
-def test_certificate_is_printed(capsys):
+@pytest.mark.parametrize(
+    "reason", [RevocationReason.SUPERSEDED, RevocationReason.UNSPECIFIED, None]
+)
+def test_certificate_is_printed(reason, capsys):
     cert = Certificate(
         id=uuid4(),
         account_id=uuid4(),
@@ -111,7 +114,7 @@ def test_certificate_is_printed(capsys):
         not_before_cert=NOW,
         not_after_cert=NOW,
         revoked_at=NOW,
-        revocation_reason=RevocationReason.SUPERSEDED,
+        revocation_reason=reason,
         san_values=["www.example.com"],
     )
     certs = MagicMock()
@@ -119,7 +122,7 @@ def test_certificate_is_printed(capsys):
     _run("certificate", "0abc", certificates=certs)
     out = json.loads(capsys.readouterr().out)
     assert out["serial_number"] == "0abc"
-    assert out["revocation_reason"] == "SUPERSEDED"
+    assert out["revocation_reason"] == (reason.name if reason is not None else None)
     assert out["san_values"] == ["www.example.com"]
 
 

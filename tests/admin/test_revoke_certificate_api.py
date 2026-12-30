@@ -50,6 +50,12 @@ def cert(api):
     return certificate
 
 
+def test_the_reason_unspecified_is_shown(api, cert):
+    """Its code is 0, which is not the absence of a reason."""
+    body = api.post("/certificates/0a1b/revoke", json={"reason": 0}).get_json()
+    assert body["revocation_reason"] == "UNSPECIFIED"
+
+
 def test_revoke(api, cert):
     resp = api.post("/certificates/0a1b/revoke", json={"reason": 4, "description": "INC-1"})
     assert resp.status_code == 200

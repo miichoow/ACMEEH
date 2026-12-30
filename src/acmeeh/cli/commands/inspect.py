@@ -137,7 +137,9 @@ def _inspect_certificate(db, resource_id: str) -> None:
         "not_before": str(cert.not_before_cert) if cert.not_before_cert else None,
         "not_after": str(cert.not_after_cert) if cert.not_after_cert else None,
         "revoked_at": str(cert.revoked_at) if cert.revoked_at else None,
-        "revocation_reason": cert.revocation_reason.name if cert.revocation_reason else None,
+        "revocation_reason": (
+            cert.revocation_reason.name if cert.revocation_reason is not None else None
+        ),
         "san_values": cert.san_values,
         "public_key_fingerprint": cert.public_key_fingerprint,
         "created_at": str(cert.created_at) if cert.created_at else None,
