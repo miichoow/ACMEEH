@@ -8,7 +8,7 @@ Safe to apply live:
 
 * ``logging.level``
 * ``security.rate_limits`` (same backend, limiter already running)
-* ``notifications`` (the notification service re-reads its settings)
+* ``notifications`` (the notification service and its two workers follow)
 """
 
 from __future__ import annotations
@@ -65,6 +65,8 @@ def reload_app_config(app: Flask) -> tuple[list[str], list[str]]:
     notifier = getattr(container, "notification_service", None)
     if new.notifications != current.notifications and notifier is not None:
         notifier._settings = new.notifications  # noqa: SLF001
+        for name in ("expiration_worker", "notification_retry_worker"):
+            getattr(container, name).apply_settings(new.notifications)
         updates["notifications"] = new.notifications
         applied.append("notifications")
 

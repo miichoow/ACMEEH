@@ -73,6 +73,7 @@ class ExpirationWorker:
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run,
+            args=(self._stop_event,),
             name="expiration-worker",
             daemon=True,
         )
@@ -93,16 +94,28 @@ class ExpirationWorker:
             self._thread.join(timeout=5)
             log.info("Expiration worker stopped")
 
-    def _run(self) -> None:
-        """Main worker loop."""
+    def apply_settings(self, settings: NotificationSettings) -> None:
+        """Follow *settings* from now on, instead of after the wait in progress.
+
+        The current thread ends after the work it is doing.
+        """
+        self._settings = settings
+        self._stop_event.set()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self.start()
+
+    def _run(self, stop: threading.Event | None = None) -> None:
+        """Main worker loop, until *stop*: apply_settings() gives the next thread another one."""
+        stop = stop or self._stop_event
         from acmeeh.db.init import advisory_lock, is_pool_healthy, log_pool_stats  # noqa: PLC0415
 
         interval = self._settings.expiration_check_interval_seconds
-        while not self._stop_event.is_set():
+        while not stop.is_set():
             # Yield to request-handling threads when pool is stressed.
             if self._db is not None and not is_pool_healthy(self._db):
                 log.debug("Expiration worker: pool under pressure — skipping cycle")
-                self._stop_event.wait(timeout=interval * 2)
+                stop.wait(timeout=interval * 2)
                 continue
 
             work = None
@@ -125,7 +138,7 @@ class ExpirationWorker:
                 if self._db is not None:
                     log_pool_stats(self._db, "expiration_worker")
                 backoff = min(interval * (2**self._consecutive_failures), interval * 8)
-                self._stop_event.wait(timeout=backoff)
+                stop.wait(timeout=backoff)
                 continue
 
             # Send notifications without holding the advisory lock.
@@ -144,7 +157,7 @@ class ExpirationWorker:
             else:
                 self._consecutive_failures = 0
 
-            self._stop_event.wait(timeout=interval)
+            stop.wait(timeout=interval)
 
     def _collect_expiring(self, conn=None) -> list[tuple[int, list]]:
         """Collect expiring certificates per threshold (fast, under advisory lock)."""

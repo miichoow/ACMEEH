@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -14,6 +15,8 @@ from flask import Flask
 from acmeeh.app.reload import reload_app_config
 from acmeeh.config.acmeeh_config import _SCHEMA_PATH, AcmeehConfig
 from acmeeh.config.settings import build_settings
+from acmeeh.services.expiration_worker import ExpirationWorker
+from acmeeh.services.notification_retry_worker import NotificationRetryWorker
 
 BASE = {
     "server": {"external_url": "https://acme.example.com"},
@@ -139,6 +142,75 @@ def test_notification_settings_reach_the_service():
     service = app.extensions["container"].notification_service
     assert service._settings.max_retries == 9
     assert app.config["ACMEEH_SETTINGS"].notifications.max_retries == 9
+
+
+@pytest.fixture()
+def workers():
+    """Build the two workers that follow the notification settings, and stop them afterwards."""
+    built = []
+
+    def build(app):
+        container = app.extensions["container"]
+        settings = app.config["ACMEEH_SETTINGS"].notifications
+        certs = MagicMock()
+        certs.find_expiring.return_value = []
+        container.expiration_worker = ExpirationWorker(
+            certs, container.notification_service, settings
+        )
+        container.notification_retry_worker = NotificationRetryWorker(
+            container.notification_service, settings
+        )
+        built.extend([container.expiration_worker, container.notification_retry_worker])
+        for worker in built:
+            worker.start()
+        return built
+
+    yield build
+    for worker in built:
+        worker.stop()
+
+
+def test_notification_settings_reach_the_running_workers(workers):
+    """The interval counts at once: the wait in progress may be a day long."""
+    app, _ = _app(
+        _data(notifications={"expiration_warning_days": [30]}),
+        _data(notifications={"expiration_warning_days": [60, 7], "retry_interval_seconds": 60}),
+    )
+    expiration, retry = workers(app)
+    before = [expiration._thread, retry._thread]
+
+    reload_app_config(app)
+
+    assert expiration._settings.expiration_warning_days == (60, 7)
+    assert retry._settings.retry_interval_seconds == 60
+    for thread in before:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert expiration._thread.is_alive()
+    assert retry._thread.is_alive()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_workers_follow_the_notifications_switched_on_or_off(workers, enabled):
+    app, _ = _app(
+        _data(notifications={"enabled": not enabled}), _data(notifications={"enabled": enabled})
+    )
+    both = workers(app)
+    old = [w._thread for w in both]
+
+    reload_app_config(app)
+
+    for thread in filter(None, old):
+        thread.join(timeout=5)
+    assert [w._thread is not None and w._thread.is_alive() for w in both] == [enabled] * 2
+
+
+def test_a_replaced_worker_thread_ends_even_if_it_had_not_begun(workers):
+    app, _ = _app(_data(), _data())
+    for worker in workers(app):
+        replaced = threading.Event()
+        replaced.set()
+        worker._run(replaced)  # would not return with the event of the next thread
 
 
 def test_nothing_to_do(caplog):
