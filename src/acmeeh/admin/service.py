@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from acmeeh.config.settings import AdminApiSettings
     from acmeeh.models.account import Account, AccountContact
     from acmeeh.models.authorization import Authorization
+    from acmeeh.models.certificate import Certificate
     from acmeeh.models.challenge import Challenge
     from acmeeh.models.notification import Notification
     from acmeeh.models.order import Order
@@ -580,6 +581,17 @@ class AdminUserService:
                 "Certificate not found",
                 status=404,
             )
+        return cert
+
+    def get_certificate(self, cert_id: UUID) -> Certificate:
+        """Get a certificate by the ID that orders refer to."""
+        from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
+
+        if self._cert_repo is None:
+            raise AcmeProblem("about:blank", "Certificate search not available", status=503)
+        cert = self._cert_repo.find_by_id(cert_id)
+        if cert is None:
+            raise AcmeProblem("about:blank", "Certificate not found", status=404)
         return cert
 
     # -- Statistics --

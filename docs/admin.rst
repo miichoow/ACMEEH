@@ -2070,6 +2070,15 @@ Look up a certificate by its SHA-256 fingerprint (hex-encoded).
 
 **Error 404:** No certificate found with the given fingerprint.
 
+**GET** ``/api/certificates/by-id/{certificate_id}``
+
+Look up a certificate by its ID. This is the ``certificate_id`` that ``GET /api/orders/{order_id}``
+returns, so use it to go from an order to the certificate it produced. *admin, auditor*
+
+**Response 200:** the certificate, as returned by ``GET /api/certificates/{serial}``.
+
+**Error 404:** no certificate with that ID.
+
 **POST** ``/api/certificates/bulk-revoke``
 
 Revoke multiple certificates at once using flexible filter criteria. Supports a dry-run mode

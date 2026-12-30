@@ -1741,6 +1741,14 @@ def get_certificate_by_fingerprint(
     return jsonify(serialize_certificate(cert))
 
 
+@admin_bp.route("/certificates/by-id/<uuid:cert_id>", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def get_certificate_by_id(cert_id: UUID) -> ResponseReturnValue:
+    """Get a certificate by its ID, the ``certificate_id`` of an order."""
+    return jsonify(serialize_certificate(_get_admin_service().get_certificate(cert_id)))
+
+
 # -------------------------------------------------------------------
 # Audit log export & enhanced search
 # -------------------------------------------------------------------
