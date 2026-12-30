@@ -2863,6 +2863,36 @@ The hooks that come with ACMEEH (audit webhook, audit syslog and CT) handle thei
 write them to the server log and ``errors`` stays at 0. A hook of yours is counted when it raises an
 exception.
 
+**GET** ``/api/system/config``
+
+Get the settings that the server uses, defaults included. *admin*
+
+**Response 200** (shortened):
+
+.. code-block:: json
+
+   {
+     "hostname": "acme-1",
+     "pid": 4242,
+     "settings": {
+       "logging": {"level": "INFO", "format": "json"},
+       "ca": {
+         "backend": "external",
+         "external": {"sign_url": "https://ca.example.com/sign", "auth_header": "Authorization"}
+       }
+     },
+     "hidden": ["admin_api.token_secret", "ca.external.auth_value", "database.password"]
+   }
+
+``settings`` has the structure of the configuration file, except that the ``class`` of a hook is
+called ``class_path``. URLs are shown without their login and query string. ``hidden`` lists the
+settings that are left out: passwords, keys and tokens, the free-form ``config`` of hooks and
+challenge handlers, and the URLs that often contain a secret (audit webhook, outgoing proxy). A
+setting is listed there whether or not it has a value.
+
+As with ``GET /api/system/status``, the answer comes from one process of one node. The nodes of a
+cluster each read their own file, so ask every node when you compare them.
+
 **POST** ``/api/ca/test-sign``
 
 Ask the CA to sign a certificate for ``test.acmeeh.internal``, valid for one day and with the

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json as _json
 import logging
+import os as _os
 import re as _re
+import socket as _socket
 import time as _time
 import unicodedata as _unicodedata
 from datetime import UTC as _UTC
@@ -45,6 +47,7 @@ from acmeeh.admin.serializers import (
     serialize_order,
 )
 from acmeeh.admin.service import storable_text
+from acmeeh.admin.system_config import describe_config
 from acmeeh.admin.system_status import collect_system_status
 from acmeeh.app.context import get_container
 from acmeeh.app.errors import ALREADY_REVOKED, UNAUTHORIZED, AcmeProblem
@@ -2144,6 +2147,20 @@ def get_system_status() -> ResponseReturnValue:
             get_container(),
             current_app.extensions.get("shutdown_coordinator"),
         )
+    )
+
+
+@admin_bp.route("/system/config", methods=["GET"])
+@require_admin_auth
+@require_role("admin")
+def get_system_config() -> ResponseReturnValue:
+    """Return the settings in use in this process, without the secrets."""
+    return jsonify(
+        {
+            "hostname": _socket.gethostname(),
+            "pid": _os.getpid(),
+            **describe_config(current_app.config["ACMEEH_SETTINGS"]),
+        }
     )
 
 
