@@ -2710,6 +2710,18 @@ whether each subsystem works; this endpoint gives the details. *admin*
        "cleanup_worker": "running",
        "expiration_worker": "running",
        "notification_retry_worker": "running"
+     },
+     "hooks": {
+       "dispatched": 42,
+       "errors": 1,
+       "loaded": [
+         {
+           "class": "mycompany.hooks.CmdbHook",
+           "events": ["certificate.issuance", "certificate.revocation"],
+           "dispatched": 42,
+           "errors": 1
+         }
+       ]
      }
    }
 
@@ -2725,6 +2737,10 @@ only changes state when a signing or revocation request arrives.
 ``health`` is ``healthy``, ``pressure`` (three free connections or fewer) or ``critical`` (none
 free and requests waiting). A worker is ``running``, ``stopped``, ``not_started``, or
 ``disabled`` in the configuration.
+
+``hooks`` counts the hook calls that ended since the process started. ``errors`` are the calls that
+failed after all their retries; the server log has the reasons. A call that hangs is in neither
+count. Disabled hooks are not listed.
 
 **POST** ``/api/ca/test-sign``
 

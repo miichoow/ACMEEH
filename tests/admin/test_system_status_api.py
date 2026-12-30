@@ -10,6 +10,8 @@ import pytest
 
 from acmeeh import __version__
 from acmeeh.ca.circuit_breaker import CircuitBreakerCABackend
+from acmeeh.config.settings import HookSettings
+from acmeeh.hooks.registry import HookRegistry
 
 
 def _worker(alive: bool | None) -> SimpleNamespace:
@@ -23,6 +25,7 @@ def system(api, monkeypatch):
     api.raw_backend = MagicMock()
     api.container.ca_backend = CircuitBreakerCABackend(api.raw_backend, MagicMock())
     api.container.db = MagicMock()
+    api.container.hook_registry = HookRegistry(HookSettings(30, 2, 0, None, ()))
     api.container.challenge_worker = None
     api.container.cleanup_worker = _worker(True)
     api.container.expiration_worker = _worker(False)
@@ -57,6 +60,7 @@ def test_status(system):
         "expiration_worker": "stopped",
         "notification_retry_worker": "not_started",
     }
+    assert body["hooks"] == {"dispatched": 0, "errors": 0, "loaded": []}
 
 
 def test_status_does_not_contact_the_ca(system):

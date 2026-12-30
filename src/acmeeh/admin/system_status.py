@@ -51,4 +51,5 @@ def collect_system_status(
         },
         "database_pool": {"health": pool_health, **pool_stats},
         "workers": {name: _worker_state(getattr(container, name, None)) for name in _WORKERS},
+        "hooks": container.hook_registry.stats(),
     }

@@ -52,6 +52,8 @@ class _LoadedHook:
     instance: Hook
     entry: HookEntrySettings
     subscribed_events: frozenset = field(default_factory=frozenset)
+    dispatch_count: int = 0
+    error_count: int = 0
 
 
 class HookRegistry:
@@ -87,6 +89,23 @@ class HookRegistry:
         """Total number of hook dispatches that ended in error."""
         with self._lock:
             return self._error_count
+
+    def stats(self) -> dict[str, Any]:
+        """Return the completed and failed calls of this process, in total and per hook."""
+        with self._lock:
+            return {
+                "dispatched": self._dispatch_count,
+                "errors": self._error_count,
+                "loaded": [
+                    {
+                        "class": h.entry.class_path,
+                        "events": sorted(h.subscribed_events),
+                        "dispatched": h.dispatch_count,
+                        "errors": h.error_count,
+                    }
+                    for h in self._hooks
+                ],
+            }
 
     @property
     def is_shutdown(self) -> bool:
@@ -330,8 +349,7 @@ class HookRegistry:
             # Future itself raised (e.g. cancelled) — shouldn't happen
             # in normal operation but guard defensively.
             with self._lock:
-                self._dispatch_count += 1
-                self._error_count += 1
+                self._count(loaded, failed=True)
             log.exception(
                 "Hook future failed unexpectedly",
                 extra={
@@ -342,9 +360,7 @@ class HookRegistry:
             return
 
         with self._lock:
-            self._dispatch_count += 1
-            if result["outcome"] == "error":
-                self._error_count += 1
+            self._count(loaded, failed=result["outcome"] == "error")
 
         extra = {
             "hook_name": result["hook_name"],
@@ -382,6 +398,14 @@ class HookRegistry:
                 result["duration_ms"],
                 extra=extra,
             )
+
+    def _count(self, loaded: _LoadedHook, *, failed: bool) -> None:
+        """Count a completed call; the caller holds the lock."""
+        self._dispatch_count += 1
+        loaded.dispatch_count += 1
+        if failed:
+            self._error_count += 1
+            loaded.error_count += 1
 
     def _write_dead_letter(self, result: dict) -> None:
         """Append a failed hook result to the dead-letter log file."""
