@@ -49,3 +49,27 @@ def _assert_refused(resp, profiles, detail):
 )
 def test_the_type_and_size_of_the_description(api, profiles, method, path, description, detail):
     _assert_refused(_write(api, method, path, description=description), profiles, detail)
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES)
+@pytest.mark.parametrize("char", ["\x1b", "\x9b", "\r", "\u2028", "\u202e", "\u200b"], ids=ascii)
+@pytest.mark.parametrize("field", ["name", "description"])
+def test_control_characters_are_refused(api, profiles, method, path, field, char):
+    resp = _write(api, method, path, **{field: f"a{char}b"})
+    detail = f"'{field}' must not contain control or invisible characters"
+    _assert_refused(resp, profiles, detail)
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES)
+@pytest.mark.parametrize("char", ["\n", "\t"], ids=ascii)
+def test_the_name_is_a_single_line(api, profiles, method, path, char):
+    resp = _write(api, method, path, name=f"a{char}b")
+    _assert_refused(resp, profiles, "'name' must not contain control or invisible characters")
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES)
+def test_the_description_can_have_several_lines(api, profiles, method, path):
+    resp = _write(api, method, path, name="Réseau A", description="Été\r\n\tfin")
+    assert resp.status_code in (200, 201)
+    body = resp.get_json()
+    assert (body["name"], body["description"]) == ("Réseau A", "Été\n\tfin")

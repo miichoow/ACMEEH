@@ -147,6 +147,17 @@ def _require_printable(val: str, field: str) -> None:
         )
 
 
+def _profile_name_and_description(data: dict[str, Any]) -> tuple[str, str]:
+    """Return the name and the description of a CSR profile; only the latter has several lines."""
+    name = _require_str(data, "name", max_length=255)
+    if not name:
+        raise AcmeProblem("about:blank", "'name' is required", status=400)
+    _require_printable(name, "name")
+    description = _require_str(data, "description", max_length=10000).replace("\r\n", "\n")
+    _require_printable(description.replace("\n", "").replace("\t", ""), "description")
+    return name, description
+
+
 def _validate_email(val: str) -> None:
     """Basic email validation (must have @ and dot in domain)."""
     if not _EMAIL_RE.fullmatch(val):
@@ -1253,14 +1264,7 @@ def create_csr_profile() -> ResponseReturnValue:
             status=400,
         )
 
-    name = _require_str(data, "name", max_length=255)
-    if not name:
-        msg = "about:blank"
-        raise AcmeProblem(
-            msg,
-            "'name' is required",
-            status=400,
-        )
+    name, description = _profile_name_and_description(data)
 
     profile_data = data.get("profile_data")
     if not isinstance(profile_data, dict):
@@ -1270,10 +1274,6 @@ def create_csr_profile() -> ResponseReturnValue:
             "'profile_data' must be a JSON object",
             status=400,
         )
-
-    description = (
-        _require_str(data, "description", max_length=10000) if "description" in data else ""
-    )
 
     container = get_container()
     profile = _get_admin_service().create_csr_profile(
@@ -1360,14 +1360,7 @@ def update_csr_profile(
             status=400,
         )
 
-    name = _require_str(data, "name", max_length=255)
-    if not name:
-        msg = "about:blank"
-        raise AcmeProblem(
-            msg,
-            "'name' is required",
-            status=400,
-        )
+    name, description = _profile_name_and_description(data)
 
     profile_data = data.get("profile_data")
     if not isinstance(profile_data, dict):
@@ -1377,10 +1370,6 @@ def update_csr_profile(
             "'profile_data' must be a JSON object",
             status=400,
         )
-
-    description = (
-        _require_str(data, "description", max_length=10000) if "description" in data else ""
-    )
 
     container = get_container()
     profile = _get_admin_service().update_csr_profile(

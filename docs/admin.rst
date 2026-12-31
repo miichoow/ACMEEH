@@ -1282,7 +1282,8 @@ Create a new CSR profile. *admin*
      "updated_at": "2025-06-15T10:20:00Z"
    }
 
-**Error 400:** Missing ``name`` or ``profile_data`` field.
+**Error 400:** Missing ``name`` or ``profile_data`` field, or a ``name`` or ``description`` with
+control or invisible characters. The description may have line breaks and tabs.
 
 **GET** ``/api/csr-profiles/{profile_id}``
 
@@ -1349,7 +1350,8 @@ Update a CSR profile. This is a full replacement --- all fields must be provided
      "updated_at": "2025-06-15T14:00:00Z"
    }
 
-**Error 400:** Missing ``name`` or ``profile_data`` field.
+**Error 400:** Missing ``name`` or ``profile_data`` field, or a ``name`` or ``description`` with
+control or invisible characters. The description may have line breaks and tabs.
 
 **Error 404:** CSR profile not found.
 
