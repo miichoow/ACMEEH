@@ -2348,6 +2348,7 @@ _BULK_FILTER_KEYS = frozenset(
     {
         "account_id",
         "domain",
+        "eab_kid",
         "public_key_fingerprint",
         "serial_number",
         "serial_numbers",
@@ -2419,6 +2420,8 @@ def _bulk_certificate_filter(  # noqa: C901, PLR0912
             msg = "about:blank"
             raise AcmeProblem(msg, "'domain' must be a host name", status=400)
         search_filters["domain"] = domain
+    if filt.get("eab_kid"):
+        search_filters["eab_kid"] = filt["eab_kid"]
     if filt.get("public_key_fingerprint"):
         search_filters["public_key_fingerprint"] = _normalize_sha256(
             filt["public_key_fingerprint"], "public_key_fingerprint"
@@ -2481,6 +2484,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
                 "account_id": "...",
                 "serial_numbers": [...],
                 "domain": "...",
+                "eab_kid": "...",
                 "public_key_fingerprint": "...",
                 "issued_before": "...",
                 "issued_after": "...",

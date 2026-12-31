@@ -85,3 +85,25 @@ def test_bulk_revoke_refuses_a_malformed_key(api, key):
     assert _bulk_revoke(api, key).status_code == 400
     api.certificates.search.assert_not_called()
     api.container.certificate_service.revoke_by_admin.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["bulk-revoke", "request-renewal"])
+def test_bulk_requests_by_eab(api, path):
+    api.container.renewal_info_service = object()
+    api.certificates.search.return_value = [_certificate()]
+    api.certificates.count_matching.return_value = 1
+    body = {"filter": {"eab_kid": "team-a"}, "dry_run": True}
+    resp = api.post(f"/certificates/{path}", json=body)
+    assert resp.status_code == 200
+    assert resp.get_json()["matching_certificates"] == 1
+    assert api.certificates.search.call_args.args[0] == {"eab_kid": "team-a", "status": "active"}
+
+
+@pytest.mark.parametrize("path", ["bulk-revoke", "request-renewal"])
+@pytest.mark.parametrize("kid", ["", 5, False, ["team-a"]])
+def test_bulk_requests_refuse_a_malformed_eab(api, path, kid):
+    """It must never fall back to every active certificate."""
+    api.container.renewal_info_service = object()
+    resp = api.post(f"/certificates/{path}", json={"filter": {"eab_kid": kid}, "dry_run": True})
+    assert resp.status_code == 400
+    api.certificates.search.assert_not_called()

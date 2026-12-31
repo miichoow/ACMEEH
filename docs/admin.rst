@@ -814,7 +814,9 @@ the identifiers and the existing accounts do not change. *admin*
       have no kid: check those too.
    3. Revoke the unknown accounts (``POST /api/accounts/{id}/revoke``).
    4. Revoke their certificates (``POST /api/certificates/bulk-revoke`` with
-      ``account_id``, first with ``dry_run``): they stay valid otherwise.
+      ``account_id``, first with ``dry_run``): they stay valid otherwise. If you cannot tell which
+      accounts are legitimate, filter on ``eab_kid`` instead: that covers the certificates of every
+      account created with the credential.
 
 Operation descriptions
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -2439,8 +2441,8 @@ to preview which certificates would be affected before committing.
    }
 
 All filter fields are optional and can be combined. At least one filter field must be provided.
-The filter also takes ``expiring_before`` and ``public_key_fingerprint``, with the same meaning as in
-``GET /api/certificates``. Only certificates that are neither revoked nor expired are considered.
+The filter also takes ``expiring_before``, ``public_key_fingerprint`` and ``eab_kid``, with the same
+meaning as in ``GET /api/certificates``. Only certificates that are neither revoked nor expired are considered.
 The ``reason`` field uses RFC 5280 revocation reason codes:
 
 .. list-table::
