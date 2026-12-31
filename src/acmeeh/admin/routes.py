@@ -1378,7 +1378,9 @@ def update_csr_profile(
             status=400,
         )
 
-    description = data.get("description", "")
+    description = (
+        _require_str(data, "description", max_length=10000) if "description" in data else ""
+    )
 
     container = get_container()
     profile = _get_admin_service().update_csr_profile(
