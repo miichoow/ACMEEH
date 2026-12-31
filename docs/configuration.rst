@@ -1446,7 +1446,14 @@ nonce
    * - ``audit_consumed``
      - boolean
      - ``false``
-     - Log consumed nonces in audit trail
+     - Record every consumed nonce, with its date and the address of the client, in the
+       ``nonce_audit`` table. That is one row per ACME request; read them with
+       ``GET /api/nonce-audit``
+   * - ``audit_max_age_days``
+     - integer
+     - ``90``
+     - Delete these records after this number of days (1 to 36500), even when ``audit_consumed``
+       is off
    * - ``max_age_seconds``
      - integer
      - ``min(expiry_seconds, 300)``

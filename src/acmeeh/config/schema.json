@@ -576,6 +576,7 @@
         "gc_interval_seconds": { "$ref": "#/$defs/positive_integer", "default": 300 },
         "length":              { "type": "integer", "minimum": 16, "maximum": 128, "default": 32 },
         "audit_consumed":      { "type": "boolean", "default": false },
+        "audit_max_age_days":  { "type": "integer", "minimum": 1, "maximum": 36500, "default": 90 },
         "max_age_seconds":     { "$ref": "#/$defs/positive_integer", "default": 300 }
       }
     },

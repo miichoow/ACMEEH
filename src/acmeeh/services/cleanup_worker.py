@@ -111,6 +111,19 @@ class CleanupWorker:
                 )
             )
 
+        # Consumed nonces.  Also when recording is off: it may have been on before.
+        if db is not None and settings is not None:
+            self._tasks.append(
+                _CleanupTask(
+                    name="nonce_audit_retention",
+                    interval_seconds=settings.nonce.gc_interval_seconds,
+                    func=lambda conn: self._nonce_audit_retention(
+                        conn or db,
+                        settings.nonce.audit_max_age_days,
+                    ),
+                )
+            )
+
         # Order expiry
         if order_repo is not None and settings is not None:
             self._tasks.append(
@@ -343,6 +356,18 @@ class CleanupWorker:
         deleted = nonce_service.gc(conn=conn)
         if deleted:
             log.debug("Nonce GC: removed %d expired nonces", deleted)
+
+    @staticmethod
+    def _nonce_audit_retention(db: Any, max_age_days: int) -> None:
+        """Delete the records of nonces consumed before the retention period."""
+        cutoff = datetime.now(UTC) - timedelta(days=max_age_days)
+        CleanupWorker._batched_delete(
+            db,
+            table="nonce_audit",
+            where_clause="consumed_at < %s",
+            params=(cutoff,),
+            label="Nonce audit retention",
+        )
 
     @staticmethod
     def _order_expiry(order_repo: OrderRepository, conn=None) -> None:

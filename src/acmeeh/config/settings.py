@@ -1001,6 +1001,7 @@ class NonceSettings:
     length: int
     audit_consumed: bool
     max_age_seconds: int
+    audit_max_age_days: int = 90
 
 
 def _build_nonce(data: dict | None) -> NonceSettings:
@@ -1012,6 +1013,7 @@ def _build_nonce(data: dict | None) -> NonceSettings:
         length=d.get("length", 32),
         audit_consumed=d.get("audit_consumed", False),
         max_age_seconds=d.get("max_age_seconds", min(expiry, 300)),
+        audit_max_age_days=d.get("audit_max_age_days", 90),
     )
 
 

@@ -408,6 +408,8 @@ Cleanup Worker
 Runs multiple independent maintenance tasks, each on its own interval:
 
 - **Nonce garbage collection** --- ``nonce.gc_interval_seconds`` (default: 300)
+- **Nonce audit retention** --- ``nonce.gc_interval_seconds`` (default: 300), deletes the records
+  older than ``nonce.audit_max_age_days`` (default: 90)
 - **Order expiry** --- ``order.cleanup_interval_seconds`` (default: 3600)
 - **Stale processing recovery** --- ``order.stale_processing_threshold_seconds`` (default: 600)
 - **Audit log retention** --- purges old audit records per configured retention period

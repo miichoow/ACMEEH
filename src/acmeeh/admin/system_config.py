@@ -97,7 +97,10 @@ _SHOWN_BY_SECTION = {
     ),
     "hooks": "timeout_seconds max_workers max_retries dead_letter_log",
     "hooks.registered.*": "class_path enabled events timeout_seconds",
-    "nonce": "expiry_seconds gc_interval_seconds length audit_consumed max_age_seconds",
+    "nonce": (
+        "expiry_seconds gc_interval_seconds length audit_consumed max_age_seconds "
+        "audit_max_age_days"
+    ),
     "order": (
         "expiry_seconds authorization_expiry_seconds cleanup_interval_seconds "
         "stale_processing_threshold_seconds pre_authorization_lifetime_days "
