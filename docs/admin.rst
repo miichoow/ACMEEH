@@ -637,7 +637,7 @@ The server only records them while ``nonce.audit_consumed`` is ``true``, and del
      }
    ]
 
-``client_ip`` is ``null`` in the records made before ACMEEH 2.6.0. New records come in while you
+``client_ip`` is ``null`` in the records made before ACMEEH 2.6.1. New records come in while you
 read, so set ``until`` when you follow the pages of a busy server.
 
 
@@ -2878,7 +2878,7 @@ whether each subsystem works; this endpoint gives the details. *admin*
 .. code-block:: json
 
    {
-     "version": "2.6.0",
+     "version": "2.6.1",
      "hostname": "acme-node-1",
      "pid": 4121,
      "shutting_down": false,
