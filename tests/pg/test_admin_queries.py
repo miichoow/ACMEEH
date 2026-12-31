@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from uuid import uuid4
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from psycopg.types.json import Jsonb
 from tests.pg.helpers import insert_account, insert_certificate, insert_order, now
 
 from acmeeh.admin.models import AdminUser, AuditLogEntry, EabCredential
 from acmeeh.admin.repository import AdminUserRepository, EabCredentialRepository
+from acmeeh.admin.routes import _normalize_identifier
 from acmeeh.admin.service import AdminUserService
 from acmeeh.core.types import AdminRole
 from acmeeh.repositories.account import AccountRepository
 from acmeeh.repositories.certificate import CertificateRepository
 from acmeeh.repositories.order import OrderRepository
+from acmeeh.services.certificate import _extract_san_values
 
 pytestmark = pytest.mark.postgres
 
@@ -143,6 +149,27 @@ def test_certificate_search_by_key_eab_and_issue_date(pg):
     assert ids(issued_before=yesterday) == [old]
     assert ids(issued_after=yesterday) == [recent]
     assert ids(eab_kid=kid, public_key_fingerprint="k") == []
+
+
+@pytest.mark.parametrize("typed", ["MÜNCHEN.example.", "2001:DB8:0:0:0:0:0:1"])
+def test_certificate_search_by_a_name_that_is_not_in_its_stored_form(pg, typed):
+    names = [
+        x509.DNSName("xn--mnchen-3ya.example"),
+        x509.IPAddress(ip_address("2001:db8::1")),
+    ]
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([]))
+        .add_extension(x509.SubjectAlternativeName(names), critical=False)
+        .sign(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256())
+    )
+    cert = insert_certificate(pg, insert_account(pg), not_after=now() + timedelta(days=30))
+    pg.execute(
+        "UPDATE certificates SET san_values = %s WHERE id = %s",
+        (Jsonb(_extract_san_values(csr)), cert),
+    )
+    found = CertificateRepository(pg).search({"domain": _normalize_identifier(typed, "domain")})
+    assert [c.id for c in found] == [cert]
 
 
 def test_update_email(pg):

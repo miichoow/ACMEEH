@@ -155,16 +155,14 @@ def _parse_iso_datetime(val: str, field: str) -> _datetime:
         )
 
 
-def _parse_identifier_param(name: str) -> str | None:
-    """Return an identifier query parameter in the form orders store it.
+def _normalize_identifier(raw: str, name: str) -> str:
+    """Return an identifier in the form orders and certificates store it.
 
     That is the RFC 5952 form of an IPv6 address, and lower case A-labels for a
     domain.  A name that has no such form is only lowercased: it matches nothing,
-    or an order created before the syntax was checked.
+    or an entry created before the syntax was checked.
     """
-    raw = request.args.get(name, "").strip()
-    if not raw:
-        return None
+    raw = raw.strip()
     try:
         return str(_ip_address(raw))
     except ValueError:
@@ -175,6 +173,12 @@ def _parse_identifier_param(name: str) -> str | None:
         return _normalize_idn(value)
     except AcmeProblem:
         return value
+
+
+def _parse_identifier_param(name: str) -> str | None:
+    """Return an identifier query parameter in its stored form, or ``None`` when blank."""
+    raw = request.args.get(name, "")
+    return _normalize_identifier(raw, name) if raw.strip() else None
 
 
 def _normalize_sha256(value: str, name: str) -> str:
@@ -1882,6 +1886,8 @@ def _certificate_filters() -> dict[str, Any]:
         val = request.args.get(key)
         if val:
             filters[key] = val
+    if "domain" in filters:
+        filters["domain"] = _normalize_identifier(filters["domain"], "domain")
     if "account_id" in filters:
         try:
             filters["account_id"] = str(_UUID(filters["account_id"]))
@@ -2443,11 +2449,7 @@ def _bulk_certificate_filter(  # noqa: C901, PLR0912
             msg = "about:blank"
             raise AcmeProblem(msg, "'account_id' must be a UUID", status=400) from None
     if filt.get("domain"):
-        domain = filt["domain"].strip().lower().rstrip(".")
-        if not domain:
-            msg = "about:blank"
-            raise AcmeProblem(msg, "'domain' must be a host name", status=400)
-        search_filters["domain"] = domain
+        search_filters["domain"] = _normalize_identifier(filt["domain"], "domain")
     if filt.get("eab_kid"):
         search_filters["eab_kid"] = filt["eab_kid"]
     if filt.get("public_key_fingerprint"):

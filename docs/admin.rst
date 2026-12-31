@@ -2255,7 +2255,9 @@ Search and list certificates with filtering and pagination.
      - Filter by status (``active``, ``revoked``, ``expired``)
    * - ``domain``
      - string
-     - Filter by SAN domain value
+     - Certificates that contain this name. The match is exact: ``example.com`` finds neither
+       ``www.example.com`` nor ``*.example.com``. An IP address or a Unicode name
+       (``bücher.example``) works too.
    * - ``eab_kid``
      - string
      - Certificates of the accounts created with this EAB credential
@@ -2490,8 +2492,8 @@ to preview which certificates would be affected before committing.
    }
 
 All filter fields are optional and can be combined. At least one filter field must be provided.
-The filter also takes ``expiring_before``, ``public_key_fingerprint`` and ``eab_kid``, with the same
-meaning as in ``GET /api/certificates``. Only certificates that are neither revoked nor expired are considered.
+The filter also takes ``expiring_before``, ``public_key_fingerprint`` and ``eab_kid``. These
+three and ``domain`` have the same meaning as in ``GET /api/certificates``. Only certificates that are neither revoked nor expired are considered.
 The ``reason`` field uses RFC 5280 revocation reason codes:
 
 .. list-table::
