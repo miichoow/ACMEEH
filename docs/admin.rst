@@ -764,7 +764,9 @@ Create a new EAB credential. The ``hmac_key`` is only returned in this response.
    Provide the ``kid`` and ``hmac_key`` to the ACME client for use
    during account registration with External Account Binding.
 
-**Error 400:** Missing ``kid`` field.
+**Error 400:** Missing ``kid`` field, or a ``kid`` or ``label`` with control or invisible characters
+(line breaks, tabs, terminal escapes, zero-width characters). Credentials created before this check
+keep working, so a client should still filter what it displays.
 
 **GET** ``/api/eab/{cred_id}``
 
@@ -830,9 +832,9 @@ Change the label of the credential, or how many ACME accounts may be created wit
 
    {"label": "Web cluster", "max_accounts": 3, "description": "INC-1234: three-node cluster"}
 
-``label`` is a text of 255 characters at most, for people only. An empty string removes it. The
-audit log records label changes as ``update_eab_label`` and limit changes as
-``update_eab_policy``.
+``label`` is a text of 255 characters at most, for people only, without control or
+invisible characters. An empty string removes it. The audit log records label changes as
+``update_eab_label`` and limit changes as ``update_eab_policy``.
 
 ``max_accounts`` is a positive integer, ``"unlimited"``, or ``null`` to follow
 ``acme.eab_reusable``. Every account ever created counts, including revoked and

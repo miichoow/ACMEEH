@@ -137,6 +137,16 @@ def _validate_username(val: str) -> None:
             )
 
 
+def _require_printable(val: str, field: str) -> None:
+    """Refuse control and invisible characters: they forge log lines or alter a terminal."""
+    if any(_unicodedata.category(ch) in ("Cc", "Cf", "Co", "Zl", "Zp") for ch in val):
+        raise AcmeProblem(
+            "about:blank",
+            f"'{field}' must not contain control or invisible characters",
+            status=400,
+        )
+
+
 def _validate_email(val: str) -> None:
     """Basic email validation (must have @ and dot in domain)."""
     if not _EMAIL_RE.fullmatch(val):
@@ -800,8 +810,10 @@ def create_eab() -> ResponseReturnValue:
             "'kid' is required",
             status=400,
         )
+    _require_printable(kid, "kid")
 
     label = _require_str(data, "label", max_length=EAB_LABEL_MAX_LENGTH) if "label" in data else ""
+    _require_printable(label, "label")
 
     limit = {}
     if "max_accounts" in data:
@@ -839,6 +851,7 @@ def update_eab(cred_id: UUID) -> ResponseReturnValue:
         raise AcmeProblem("about:blank", "'label' or 'max_accounts' is required", status=400)
     # Check both values before writing either of them.
     label = _require_str(data, "label", max_length=EAB_LABEL_MAX_LENGTH)
+    _require_printable(label, "label")
     max_accounts = _parse_max_accounts(data.get("max_accounts"))
 
     service = _get_admin_service()
