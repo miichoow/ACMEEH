@@ -2382,8 +2382,10 @@ _BULK_FILTER_KEYS = frozenset(
     }
 )
 _BULK_CONFIRM_THRESHOLD = 100
-# A sync gunicorn worker is killed after server.timeout: one request cannot revoke without end.
 _BULK_REVOKE_LIMIT = 10_000
+# A sync gunicorn worker is killed after server.timeout, without an answer or an audit entry.
+# One request stops at half of it, and at this many seconds: clients and proxies give up too.
+_BULK_REVOKE_SECONDS = 15
 
 
 def _bulk_certificate_filter(  # noqa: C901, PLR0912
@@ -2525,8 +2527,10 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
     ``_BULK_CONFIRM_THRESHOLD`` certificates match, the request
     must repeat the matching count in ``confirm_count`` (run a dry run
     first to obtain it).  At most ``_BULK_REVOKE_LIMIT`` certificates
-    are handled; ``remaining`` counts the others.
+    are handled, and fewer when time runs out; ``remaining`` counts
+    the others.
     """
+    started = _time.monotonic()
     data = _json_body() or {}
     filt, search_filters = _bulk_certificate_filter(data)
     reason_code = data.get("reason")
@@ -2578,18 +2582,22 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
     _require_confirm_count(data, total)
 
     log.warning(
-        "Bulk revocation by %s: filter=%s matching=%d remaining=%d",
+        "Bulk revocation by %s: filter=%s matching=%d",
         g.admin_user.username,
         filt,
         total,
-        remaining,
     )
 
     # Perform revocation through the certificate service so the CA
     # backend, hooks, notifications and metrics are honoured.
     revoked_count = 0
     errors = []
-    for cert in certs:
+    deadline = started + min(container.settings.server.timeout / 2, _BULK_REVOKE_SECONDS)
+    for done, cert in enumerate(certs):
+        # At least one, so that repeating the request always gets further.
+        if done and _time.monotonic() >= deadline:
+            remaining += len(certs) - done
+            break
         try:
             container.certificate_service.revoke_by_admin(
                 cert,

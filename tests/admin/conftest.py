@@ -75,7 +75,7 @@ class AdminApi:
             admin_user_repo=self.users,
             settings=SimpleNamespace(
                 admin_api=settings,
-                server=SimpleNamespace(external_url="https://acme.test"),
+                server=SimpleNamespace(external_url="https://acme.test", timeout=30),
             ),
         )
         self.app = Flask("test")

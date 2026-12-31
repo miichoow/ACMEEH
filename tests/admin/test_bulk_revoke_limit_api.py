@@ -49,3 +49,35 @@ def test_nothing_remains_below_the_limit(api, monkeypatch):
     resp = api.post(URL, json={**BODY, "confirm_count": 5})
     assert resp.get_json() == {"revoked": 5, "errors": [], "total_matched": 5, "remaining": 0}
     assert "remaining" not in api.audit_entries()[0].details
+
+
+@pytest.mark.parametrize(
+    ("timeout", "seconds_each", "revoked"),
+    [
+        (30, 6, 3),  # 15 seconds, although the worker has 30
+        (300, 6, 3),  # never more than 15: clients and proxies do not wait longer
+        (4, 1, 2),
+        (1, 60, 1),  # always one, otherwise repeating the request would lead nowhere
+        (30, 1, 5),
+    ],
+)
+def test_it_stops_before_the_worker_is_killed(api, monkeypatch, timeout, seconds_each, revoked):
+    monkeypatch.setattr(routes, "_BULK_REVOKE_LIMIT", 10)
+    api.container.settings.server.timeout = timeout
+    clock = [1000.0]
+    monkeypatch.setattr(routes, "_time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def revoke(cert, reason):
+        clock[0] += seconds_each
+
+    api.container.certificate_service.revoke_by_admin.side_effect = revoke
+    data = api.post(URL, json={**BODY, "confirm_count": 5}).get_json()
+    assert data == {
+        "revoked": revoked,
+        "errors": [],
+        "total_matched": 5,
+        "remaining": 5 - revoked,
+    }
+    (entry,) = api.audit_entries()
+    assert entry.details["revoked"] == revoked
+    assert entry.details.get("remaining", 0) == 5 - revoked

@@ -2546,13 +2546,13 @@ and removeFromCRL only exists in delta CRLs (RFC 5280 §5.3.1).
      "remaining": 0
    }
 
-One request handles at most 10,000 certificates, the most recent first. ``matching_certificates``,
+One request handles at most 10,000 certificates, the most recent first. It also starts no new
+revocation after 15 seconds, or after half of ``server.timeout`` if that is shorter, because gunicorn
+kills a sync worker that takes longer than ``server.timeout``. ``matching_certificates``,
 ``total_matched`` and ``confirm_count`` always count every match; ``remaining`` is the number of
-certificates that the request left alone because of this limit. Send the request again, with the
-new count in ``confirm_count``, until ``remaining`` is 0.
-
-A sync gunicorn worker is stopped after ``server.timeout`` seconds (30 by default), which a large
-revocation can exceed. What was revoked by then stays revoked: run a dry run to see what is left.
+certificates that the request did not get to. Send the request again, with the new count in
+``confirm_count``, until ``remaining`` is 0. ``acmeeh-admin`` does this for you. Certificates listed
+in ``errors`` still match, so they count again in the next request.
 
 If some certificates fail to revoke, they are listed in the ``errors`` array:
 

@@ -389,7 +389,7 @@ class StubContainer:
 class _FakeSettings:
     def __init__(self, admin_api):
         self.admin_api = admin_api
-        self.server = SimpleNamespace(external_url="https://acme.test")
+        self.server = SimpleNamespace(external_url="https://acme.test", timeout=30)
 
 
 # ---------------------------------------------------------------------------

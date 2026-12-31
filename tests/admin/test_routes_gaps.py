@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -133,6 +134,7 @@ class StubContainer:
 class _FakeSettings:
     def __init__(self, admin_api):
         self.admin_api = admin_api
+        self.server = SimpleNamespace(timeout=30)
 
 
 # ---------------------------------------------------------------------------

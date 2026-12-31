@@ -33,6 +33,7 @@ class _Container:
         self.admin_service = admin_service
         self.admin_user_repo = _UserRepo(user)
         self.settings = SimpleNamespace(
+            server=SimpleNamespace(timeout=30),
             admin_api=AdminApiSettings(
                 enabled=True,
                 base_path="/api",
@@ -42,7 +43,7 @@ class _Container:
                 password_length=20,
                 default_page_size=50,
                 max_page_size=100,
-            )
+            ),
         )
         self.certificates = MagicMock()
         self.crl_manager = None
