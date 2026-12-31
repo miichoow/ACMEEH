@@ -241,7 +241,7 @@ def require_jws(
                     ) from exc
 
             # 6. Consume nonce
-            if not container.nonce_service.consume(jws.nonce):
+            if not container.nonce_service.consume(jws.nonce, request.remote_addr):
                 raise AcmeProblem(BAD_NONCE, "Invalid or expired nonce")
 
             # 7. Key resolution

@@ -295,7 +295,7 @@ class TestNonceServiceConsume:
         svc = NonceService(repo, settings)
 
         assert svc.consume("good-nonce") is True
-        repo.consume.assert_called_once_with("good-nonce")
+        repo.consume.assert_called_once_with("good-nonce", None)
 
     def test_unknown_nonce_rejected(self):
         repo = MagicMock()

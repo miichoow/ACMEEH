@@ -53,6 +53,7 @@ class TestNonceNotBurnedWhenDatabaseIsDown:
         _post_to_account(container)
 
         container.nonce_service.consume.assert_called_once()
+        assert container.nonce_service.consume.call_args.args[1] == "127.0.0.1"
 
     def test_works_without_a_gate(self):
         container = _container()

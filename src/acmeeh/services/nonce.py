@@ -153,17 +153,18 @@ class NonceService:
         self._repo.create(nonce)
         return token
 
-    def consume(self, nonce_value: str) -> bool:
+    def consume(self, nonce_value: str, client_ip: str | None = None) -> bool:
         """Consume a nonce (exactly-once semantics).
 
         The nonce must exist in the database and not be past its
         ``expires_at`` timestamp.  Both conditions are enforced
         atomically by the repository's ``DELETE … WHERE expires_at >
-        now() RETURNING`` query — a single DB round-trip.
+        now() RETURNING`` query — a single DB round-trip.  *client_ip*
+        goes to the audit table when ``nonce.audit_consumed`` is on.
 
         Returns True if the nonce was valid and consumed, False otherwise.
         """
-        return self._repo.consume(nonce_value)
+        return self._repo.consume(nonce_value, client_ip)
 
     def gc(self, *, conn=None) -> int:
         """Garbage-collect expired nonces.
