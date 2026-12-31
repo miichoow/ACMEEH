@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from acmeeh.repositories.authorization import AuthorizationRepository
     from acmeeh.repositories.certificate import CertificateRepository
     from acmeeh.repositories.challenge import ChallengeRepository
+    from acmeeh.repositories.nonce import NonceRepository
     from acmeeh.repositories.notification import NotificationRepository
     from acmeeh.repositories.order import OrderRepository
     from acmeeh.services.account import AccountService
@@ -172,6 +173,7 @@ class AdminUserService:
         order_repo: OrderRepository | None = None,
         authorization_repo: AuthorizationRepository | None = None,
         challenge_repo: ChallengeRepository | None = None,
+        nonce_repo: NonceRepository | None = None,
         authorization_service: AuthorizationService | None = None,
     ) -> None:
         """Initialize the admin user service with repositories and settings."""
@@ -193,6 +195,7 @@ class AdminUserService:
         self._orders = order_repo
         self._authorizations = authorization_repo
         self._challenges = challenge_repo
+        self._nonces = nonce_repo
         self._authorization_service = authorization_service
 
     def authenticate(
@@ -1029,6 +1032,14 @@ class AdminUserService:
     ) -> list[Any]:
         """Search audit log with filters."""
         return self._audit.search(filters, limit, before_id)
+
+    def list_consumed_nonces(
+        self, filters: dict[str, Any], limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """List the nonces recorded by ``nonce.audit_consumed``, newest first."""
+        if self._nonces is None:
+            return []
+        return self._nonces.list_consumed(filters, limit, offset)
 
     # -- EAB credential management --
 

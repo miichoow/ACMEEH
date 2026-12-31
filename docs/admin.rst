@@ -591,6 +591,55 @@ records ``"truncated": true`` in that case.
    {"id":"aa0e...","user_id":"550e...","action":"user.create","target_user_id":"770e...","details":{"username":"operator","role":"auditor"},"ip_address":"10.0.1.50","created_at":"2025-06-15T09:00:00Z"}
    {"id":"bb0e...","user_id":null,"action":"auth.login_failed","target_user_id":null,"details":{"username":"unknown"},"ip_address":"192.168.1.100","created_at":"2025-06-14T22:30:00Z"}
 
+**GET** ``/api/nonce-audit``
+
+List the nonces that ACME clients have used, newest first. *admin, auditor*
+
+The server only records them while ``nonce.audit_consumed`` is ``true``, and deletes them after
+``nonce.audit_max_age_days`` (90 by default). Without records the list is empty.
+
+**Query parameters:**
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Type
+     - Description
+   * - ``nonce``
+     - string
+     - Filter by nonce (exact match)
+   * - ``client_ip``
+     - string
+     - Filter by client address (exact match, written as in the response)
+   * - ``since``
+     - ISO 8601
+     - Nonces used at or after this time (UTC when it has no offset)
+   * - ``until``
+     - ISO 8601
+     - Nonces used at or before this time (UTC when it has no offset)
+   * - ``limit``
+     - integer
+     - Maximum results to return (default: 50)
+   * - ``offset``
+     - integer
+     - Offset for pagination
+
+**Response 200:**
+
+.. code-block:: json
+
+   [
+     {
+       "nonce": "kP3vXo0mZ1c5Qe8hYw2rTg",
+       "client_ip": "10.0.1.50",
+       "consumed_at": "2026-12-31T09:00:00+00:00"
+     }
+   ]
+
+``client_ip`` is ``null`` in the records made before ACMEEH 2.6.0. New records come in while you
+read, so set ``until`` when you follow the pages of a busy server.
+
 
 External Account Binding (EAB)
 ------------------------------

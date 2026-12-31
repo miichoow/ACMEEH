@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from pypgkit import BaseRepository, Database
 
@@ -55,6 +56,31 @@ class NonceRepository(BaseRepository[Nonce]):
             )
 
         return consumed
+
+    def list_consumed(
+        self, filters: dict[str, Any], limit: int, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """Return the recorded consumptions, newest first.
+
+        Supported filters: ``nonce``, ``client_ip``, ``since`` and ``until`` (both inclusive).
+        """
+        conditions = [
+            condition
+            for key, condition in (
+                ("nonce", "nonce = %(nonce)s"),
+                ("client_ip", "client_ip = %(client_ip)s"),
+                ("since", "consumed_at >= %(since)s"),
+                ("until", "consumed_at <= %(until)s"),
+            )
+            if key in filters
+        ]
+        return Database.get_instance().fetch_all(
+            "SELECT nonce, client_ip, consumed_at FROM nonce_audit "
+            f"WHERE {' AND '.join(conditions) or 'TRUE'} "
+            "ORDER BY consumed_at DESC, nonce DESC LIMIT %(limit)s OFFSET %(offset)s",
+            {**filters, "limit": limit, "offset": offset},
+            as_dict=True,
+        )
 
     def bulk_create(self, nonces: list[Nonce]) -> int:
         """Bulk-insert nonces in a single multi-row INSERT.

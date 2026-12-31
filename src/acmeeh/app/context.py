@@ -322,6 +322,7 @@ class Container:
                 order_repo=self.orders,
                 authorization_repo=self.authorizations,
                 challenge_repo=self.challenges,
+                nonce_repo=self.nonces,
                 authorization_service=self.authorization_service,
             )
         self.order_service: OrderService = _OS(

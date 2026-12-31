@@ -701,6 +701,30 @@ def get_audit_log() -> ResponseReturnValue:
     return response
 
 
+@admin_bp.route("/nonce-audit", methods=["GET"])
+@require_admin_auth
+@require_role("admin", "auditor")
+def list_consumed_nonces() -> ResponseReturnValue:
+    """List the nonces recorded by ``nonce.audit_consumed``, newest first."""
+    filters: dict[str, Any] = {
+        key: request.args[key] for key in ("nonce", "client_ip") if request.args.get(key)
+    }
+    for key in ("since", "until"):
+        if request.args.get(key):
+            parsed = _parse_iso_datetime(request.args[key], key)
+            filters[key] = parsed if parsed.tzinfo else parsed.replace(tzinfo=_UTC)
+    limit, offset = _validate_pagination_params(get_container().settings.admin_api)
+    entries = _get_admin_service().list_consumed_nonces(filters, limit + 1, offset)
+    response = jsonify(
+        [{**e, "consumed_at": e["consumed_at"].isoformat()} for e in entries[:limit]]
+    )
+    if len(entries) > limit:
+        response.headers["Link"] = build_offset_link_header(
+            _listing_url(), request.args, offset, limit
+        )
+    return response
+
+
 # -------------------------------------------------------------------
 # EAB credential management
 # -------------------------------------------------------------------

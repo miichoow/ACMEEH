@@ -44,6 +44,7 @@ class AdminApi:
         self.accounts = MagicMock()
         self.eab = MagicMock()
         self.notifications = MagicMock()
+        self.nonces = MagicMock()
         self.notification_service = MagicMock()
         self.admin = self._user("admin", AdminRole.ADMIN)
         self.auditor = self._user("auditor", AdminRole.AUDITOR)
@@ -61,6 +62,7 @@ class AdminApi:
             order_repo=self.orders,
             authorization_repo=self.authorizations,
             challenge_repo=self.challenges,
+            nonce_repo=self.nonces,
             authorization_service=AuthorizationService(
                 self.authorizations,
                 self.challenges,
