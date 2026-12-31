@@ -2493,8 +2493,17 @@ and removeFromCRL only exists in delta CRLs (RFC 5280 §5.3.1).
    {
      "revoked": 5,
      "errors": [],
-     "total_matched": 5
+     "total_matched": 5,
+     "remaining": 0
    }
+
+One request handles at most 10,000 certificates, the most recent first. ``matching_certificates``,
+``total_matched`` and ``confirm_count`` always count every match; ``remaining`` is the number of
+certificates that the request left alone because of this limit. Send the request again, with the
+new count in ``confirm_count``, until ``remaining`` is 0.
+
+A sync gunicorn worker is stopped after ``server.timeout`` seconds (30 by default), which a large
+revocation can exceed. What was revoked by then stays revoked: run a dry run to see what is left.
 
 If some certificates fail to revoke, they are listed in the ``errors`` array:
 
@@ -2506,10 +2515,13 @@ If some certificates fail to revoke, they are listed in the ``errors`` array:
        {"serial_number": "04D5E6F7A8B9CA", "error": "already revoked"},
        {"serial_number": "05E6F7A8B9CADB", "error": "CA backend error"}
      ],
-     "total_matched": 5
+     "total_matched": 5,
+     "remaining": 0
    }
 
 **Error 400:** Missing ``filter`` field, empty filter object, or invalid reason code.
+
+**Error 409:** more than 100 certificates match and ``confirm_count`` is missing or wrong.
 
 **POST** ``/api/certificates/request-renewal``
 

@@ -2358,6 +2358,8 @@ _BULK_FILTER_KEYS = frozenset(
     }
 )
 _BULK_CONFIRM_THRESHOLD = 100
+# A sync gunicorn worker is killed after server.timeout: one request cannot revoke without end.
+_BULK_REVOKE_LIMIT = 10_000
 
 
 def _bulk_certificate_filter(  # noqa: C901, PLR0912
@@ -2498,7 +2500,8 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
     Unknown filter keys and empty filters are rejected.  When more than
     ``_BULK_CONFIRM_THRESHOLD`` certificates match, the request
     must repeat the matching count in ``confirm_count`` (run a dry run
-    first to obtain it).
+    first to obtain it).  At most ``_BULK_REVOKE_LIMIT`` certificates
+    are handled; ``remaining`` counts the others.
     """
     data = _json_body() or {}
     filt, search_filters = _bulk_certificate_filter(data)
@@ -2527,29 +2530,35 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
     # Get matching certificates
     certs = _get_admin_service().search_certificates(
         search_filters,
-        limit=10000,
+        limit=_BULK_REVOKE_LIMIT,
         offset=0,
     )
+    remaining = 0
+    if len(certs) == _BULK_REVOKE_LIMIT:
+        count = _get_admin_service().count_certificates(search_filters)
+        remaining = max(count - len(certs), 0)
 
     # Defence-in-depth: filter out already-revoked certificates
     certs = [c for c in certs if getattr(c, "revoked_at", None) is None]
+    total = len(certs) + remaining
 
     if dry_run:
         return jsonify(
             {
                 "dry_run": True,
-                "matching_certificates": len(certs),
+                "matching_certificates": total,
                 "serial_numbers": [c.serial_number for c in certs[:100]],
             }
         )
 
-    _require_confirm_count(data, len(certs))
+    _require_confirm_count(data, total)
 
     log.warning(
-        "Bulk revocation by %s: filter=%s matching=%d",
+        "Bulk revocation by %s: filter=%s matching=%d remaining=%d",
         g.admin_user.username,
         filt,
-        len(certs),
+        total,
+        remaining,
     )
 
     # Perform revocation through the certificate service so the CA
@@ -2596,6 +2605,7 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
             "reason": reason_name,
             "revoked": revoked_count,
             "errors": len(errors),
+            **({"remaining": remaining} if remaining else {}),
         },
         ip_address=request.remote_addr,
     )
@@ -2604,7 +2614,8 @@ def bulk_revoke_certificates() -> ResponseReturnValue:  # noqa: C901
         {
             "revoked": revoked_count,
             "errors": errors[:50] if errors else [],
-            "total_matched": len(certs),
+            "total_matched": total,
+            "remaining": remaining,
         }
     )
 

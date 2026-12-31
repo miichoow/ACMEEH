@@ -658,6 +658,10 @@ class AdminUserService:
             return []
         return self._cert_repo.search(filters, limit, offset)
 
+    def count_certificates(self, filters: dict[str, Any]) -> int:
+        """Count the certificates that :meth:`search_certificates` finds without a limit."""
+        return self._cert_repo.count_matching(filters) if self._cert_repo is not None else 0
+
     def get_certificate_by_serial(self, serial: str) -> Any:
         """Get a certificate by serial number."""
         from acmeeh.app.errors import AcmeProblem  # noqa: PLC0415
